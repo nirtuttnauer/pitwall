@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { ago, approx, clock, pct } from "../format.js";
 import { stepInfo } from "../model.js";
 import { ActionButton, ExtLink } from "./bits";
-import { setSettingsOpen } from "./store";
+import { openSettings } from "./store";
 import type { Bay, Model, NodeInfo, Target } from "./types";
 
 const level = (x: number, warm: number, hot: number) => (x > hot ? "hot" : x > warm ? "warm" : "");
@@ -145,7 +145,7 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
           <CardTitle>Add a runner target to get started</CardTitle>
           <CardDescription className="max-w-prose">A target is a Kubernetes cluster running Actions Runner Controller, reached over SSH. Pitwall reads its nodes, runner pods and repos from there.</CardDescription>
         </CardHeader>
-        <CardFooter><Button onClick={() => setSettingsOpen(true)}>Add a target</Button></CardFooter>
+        <CardFooter><Button onClick={() => openSettings(true)}>Add a target</Button></CardFooter>
       </Card>
     );
   }

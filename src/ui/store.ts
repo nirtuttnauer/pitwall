@@ -8,7 +8,8 @@ import { runAction } from "../actions.js";
 import { excerpt } from "../log.js";
 import { kind, stepInfo, runMs } from "../model.js";
 import { dur } from "../format.js";
-import type { Config, Job, LogView, Model, RawState, Screen, WindowKey } from "./types";
+import { saveTheme, savedTheme } from "./theme";
+import type { Config, Job, LogView, Model, Notify, RawState, Screen, Theme, WindowKey } from "./types";
 
 export const tauri = window.__TAURI__;
 
@@ -31,9 +32,15 @@ export interface State {
   windowKey: WindowKey;
   screen: Screen;
   queueOpen: boolean;
-  settingsOpen: boolean;
+  /** The target being edited on the Settings screen: its index, or "new". */
+  targetDialog: number | "new" | null;
+  theme: Theme;
+  notify: Notify;
   log: LogView | null;
   update: { version: string; busy: boolean; failed: boolean } | null;
+  /** The last manual "check for updates". */
+  updateCheck: "idle" | "checking" | "current" | "failed";
+  demo: boolean;
 }
 
 let state: State = {
@@ -47,9 +54,13 @@ let state: State = {
   windowKey: saved.get("pitwall:window", "6h") === "24h" ? "24h" : "6h",
   screen: saved.get("pitwall:screen", "now") === "insights" ? "insights" : "now",
   queueOpen: saved.get("pitwall:rail", "open") === "open",
-  settingsOpen: false,
+  targetDialog: null,
+  theme: savedTheme(),
+  notify: ((n) => (n === "failures" || n === "off" ? n : "all"))(saved.get("pitwall:notify", "all")),
   log: null,
   update: null,
+  updateCheck: "idle",
+  demo: false,
 };
 
 const listeners = new Set<() => void>();
@@ -167,7 +178,9 @@ export async function start() {
   demo = tauri ? await tauri.core.invoke("demo_mode").catch(() => null) : null;
   source = demo ? await demoSource() : tauri ? await tauriSource() : serverSource();
   const config = await source.loadConfig().catch(() => emptyConfig() as Config);
-  set({ config, settingsOpen: !config.targets.length, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
+  // With nothing to watch yet, start on Settings with a blank target open.
+  const first = !config.targets.length ? { screen: "settings" as Screen, targetDialog: "new" as const } : {};
+  set({ config, demo: !!demo, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
   source.begin?.();
   setupNotifications();
   checkForUpdate();
@@ -200,14 +213,24 @@ export function setWindow(windowKey: WindowKey) {
   sendPanel();
 }
 export function setScreen(screen: Screen) {
-  if (demo !== "insights") saved.set("pitwall:screen", screen);
+  if (demo !== "insights" && screen !== "settings") saved.set("pitwall:screen", screen);
   set({ screen });
 }
 export function setQueueOpen(queueOpen: boolean, remember = true) {
   if (remember) saved.set("pitwall:rail", queueOpen ? "open" : "closed");
   set({ queueOpen });
 }
-export const setSettingsOpen = (settingsOpen: boolean) => set({ settingsOpen });
+export const setTargetDialog = (targetDialog: State["targetDialog"]) => set({ targetDialog });
+/** Go to Settings, optionally straight into adding a target. */
+export const openSettings = (addTarget = false) => set({ screen: "settings", ...(addTarget ? { targetDialog: "new" as const } : {}) });
+export function setTheme(theme: Theme) {
+  saveTheme(theme);
+  set({ theme });
+}
+export function setNotify(notify: Notify) {
+  saved.set("pitwall:notify", notify);
+  set({ notify });
+}
 
 // ---------- Actions: re-run, cancel, log ----------
 
@@ -325,8 +348,8 @@ function notifyFinished(data: RawState) {
     for (const j of jobs) {
       const k = kind(j), prev = lastKind.get(j.id);
       lastKind.set(j.id, k);
-      if (first || !notifyReady || !(prev === "running" || prev === "queued")) continue;
-      if (k !== "success" && k !== "failure") continue;
+      if (first || !notifyReady || state.notify === "off" || !(prev === "running" || prev === "queued")) continue;
+      if (k !== "failure" && !(k === "success" && state.notify === "all")) continue;
       const failedAt = stepInfo(j)?.failed;
       tauri.core.invoke("plugin:notification|notify", {
         options: {
@@ -342,11 +365,20 @@ function notifyFinished(data: RawState) {
 // Checks GitHub Releases at start and every 6 hours; installing is always the user's click.
 
 async function checkForUpdate() {
-  if (!tauri || demo) return;
+  if (!tauri || demo) return false;
   try {
     const version = await tauri.core.invoke("check_update");
     set({ update: version ? { version, busy: false, failed: false } : null });
-  } catch { /* offline, or no release published yet */ }
+    return true;
+  } catch {
+    return false; // offline, or no release published yet
+  }
+}
+
+/** The "Check for updates" button: the same check, with its outcome shown. */
+export async function checkNow() {
+  set({ updateCheck: "checking" });
+  set({ updateCheck: (await checkForUpdate()) ? "current" : "failed" });
 }
 
 export async function installUpdate() {

@@ -1,0 +1,209 @@
+// Settings: the runner targets Pitwall watches, and how the app looks and notifies.
+
+import { useEffect, useState } from "react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { cn } from "@/lib/utils";
+import { newTarget, validateConfig } from "../config.js";
+import { ExtLink, Section } from "./bits";
+import { checkNow, installUpdate, saveConfig, setNotify, setTargetDialog, setTheme, tauri, useStore } from "./store";
+import type { Config, Model, Notify, TargetConfig, Theme } from "./types";
+
+type Draft = Omit<TargetConfig, "hosts" | "slotsPerNode"> & { hosts: string; slotsPerNode: string };
+const toDraft = (t: TargetConfig): Draft => ({ ...t, hosts: t.hosts.join(", "), slotsPerNode: t.slotsPerNode == null ? "" : String(t.slotsPerNode) });
+const fromDraft = (d: Draft): TargetConfig => ({
+  ...d,
+  hosts: d.hosts.split(",").map((h) => h.trim()).filter(Boolean),
+  label: d.label.trim(),
+  slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
+});
+const message = (e: unknown) => String((e as { message?: string })?.message ?? e);
+
+function Field({ id, name, hint, error, ...input }: { id: string; name: string; hint: React.ReactNode; error?: string } & React.ComponentProps<typeof Input>) {
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id}>{name}</Label>
+      <Input id={id} aria-invalid={!!error} spellCheck={false} autoCapitalize="off" {...input} />
+      <p className={cn("text-xs leading-snug", error ? "text-fail-ink" : "text-muted-foreground")}>{error ?? hint}</p>
+    </div>
+  );
+}
+
+/** Add or edit one target. Saving writes the whole list back with this target in place. */
+function TargetDialog() {
+  const { targetDialog, config } = useStore();
+  const [draft, setDraft] = useState<Draft>(() => toDraft(newTarget() as TargetConfig));
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const isNew = targetDialog === "new";
+  const index = isNew ? config.targets.length : targetDialog ?? 0;
+
+  useEffect(() => {
+    if (targetDialog === null) return;
+    setDraft(toDraft(isNew ? (newTarget() as TargetConfig) : config.targets[targetDialog as number]));
+    setErrors({});
+  }, [targetDialog]);
+
+  const edit = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const targets = [...config.targets];
+    targets[index] = fromDraft(draft);
+    const checked = validateConfig({ targets });
+    // Errors come back keyed "index.field"; only this target's are shown.
+    const mine = Object.fromEntries(Object.entries(checked.errors as Record<string, string>).filter(([k]) => k.startsWith(`${index}.`)).map(([k, v]) => [k.split(".")[1], v]));
+    setErrors(mine);
+    if (Object.keys(mine).length) return;
+    setSaving(true);
+    try {
+      await saveConfig(checked.config as Config);
+      setTargetDialog(null);
+    } catch (err) {
+      setErrors({ _: message(err) });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={targetDialog !== null} onOpenChange={(open) => { if (!open) setTargetDialog(null); }}>
+      <DialogContent className="sm:max-w-[520px]">
+        <form onSubmit={submit} noValidate className="grid gap-5">
+          <DialogHeader>
+            <DialogTitle>{isNew ? "Add a runner target" : `Edit ${draft.name || "target"}`}</DialogTitle>
+            <DialogDescription>A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4">
+            <Field id="t-name" name="Name" value={draft.name} onChange={(e) => edit({ name: e.target.value })} placeholder="Pi in the closet" error={errors.name} hint="What to call it in Pitwall." spellCheck />
+            <Field id="t-hosts" name="SSH hosts" className="font-mono text-[13px]" value={draft.hosts} onChange={(e) => edit({ hosts: e.target.value })} placeholder="my-pi.local, my-pi" error={errors.hosts}
+              hint="Aliases from ~/.ssh/config or host names, tried in order. Use the cluster's control-plane host." />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="t-label" name="Runner label" className="font-mono text-[13px]" value={draft.label} onChange={(e) => edit({ label: e.target.value })} placeholder="pi-k3s" error={errors.label}
+                hint={<>The <code className="font-mono">runs-on</code> label your workflows use.</>} />
+              <Field id="t-slots" name="Bays per node" type="number" min={1} max={32} value={draft.slotsPerNode} onChange={(e) => edit({ slotsPerNode: e.target.value })} placeholder="Auto" error={errors.slotsPerNode}
+                hint="Leave empty to size from each node's CPU." />
+            </div>
+            {errors._ && <p className="text-sm text-fail-ink">{errors._}</p>}
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setTargetDialog(null)}>Cancel</Button>
+            <Button type="submit" disabled={saving}>{isNew ? "Add target" : "Save"}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** One target: what it is, whether Pitwall reaches it, and the controls to change it. */
+function TargetRow({ t, index, m, onError }: { t: TargetConfig; index: number; m: Model | null; onError: (text: string) => void }) {
+  const { config } = useStore();
+  const [confirm, setConfirm] = useState(false);
+  const live = m?.targets.find((T) => T.id === t.id);
+  const save = (targets: TargetConfig[]) => saveConfig({ targets }).catch((e) => onError(message(e)));
+  const nodes = live?.nodes.length ?? 0;
+  const status = !t.enabled ? { text: "Not watched", tone: "text-muted-foreground", dot: "bg-idle/50" }
+    : !live || !live.checkedAt ? { text: "Connecting…", tone: "text-muted-foreground", dot: "bg-idle/50" }
+    : live.ok ? { text: `Connected · ${nodes} node${nodes === 1 ? "" : "s"} · ${live.slots} bay${live.slots === 1 ? "" : "s"}`, tone: "text-muted-foreground", dot: "bg-pass" }
+    : { text: "Can't reach it", tone: "text-fail-ink", dot: "bg-fail" };
+  return (
+    <li className="grid gap-2 border-t px-5 py-4 first:border-t-0">
+      <div className="flex items-center gap-3">
+        <i aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", status.dot)} />
+        <div className={cn("min-w-0 flex-1", !t.enabled && "opacity-60")}>
+          <div className="flex items-baseline gap-2">
+            <b className="truncate text-sm font-semibold">{t.name}</b>
+            <span className={cn("truncate text-xs", status.tone)}>{status.text}</span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+            {t.hosts.map((h) => <Badge key={h} variant="outline" className="font-mono font-normal">{h}</Badge>)}
+            <span className="ml-1 whitespace-nowrap">runs-on <span className="font-mono text-foreground/80">{t.label}</span> · {t.slotsPerNode ? `${t.slotsPerNode} bays per node` : "bays sized automatically"}</span>
+          </div>
+        </div>
+        <Switch checked={t.enabled} aria-label={`Watch ${t.name}`} onCheckedChange={(enabled) => save(config.targets.map((x, k) => (k === index ? { ...x, enabled } : x)))} />
+        <Button variant="ghost" size="icon-sm" aria-label={`Edit ${t.name}`} onClick={() => setTargetDialog(index)}><Pencil /></Button>
+        {confirm
+          ? <Button variant="destructive" size="sm" onBlur={() => setConfirm(false)} onClick={() => save(config.targets.filter((_, k) => k !== index))}>Remove?</Button>
+          : <Button variant="ghost" size="icon-sm" aria-label={`Remove ${t.name}`} onClick={() => setConfirm(true)}><Trash2 /></Button>}
+      </div>
+      {t.enabled && live && !live.ok && live.checkedAt && <p className="selectable ml-5 font-mono text-xs break-words text-fail-ink">{live.error}</p>}
+    </li>
+  );
+}
+
+/** A labelled setting with its control on the right. */
+function Setting({ name, note, children }: { name: string; note: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-t px-5 py-4 first:border-t-0">
+      <div className="min-w-0"><div className="text-sm font-medium">{name}</div><div className="text-xs text-muted-foreground">{note}</div></div>
+      {children}
+    </div>
+  );
+}
+
+function Choice<T extends string>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {
+  return (
+    <ToggleGroup type="single" variant="outline" size="sm" value={value} aria-label={label} onValueChange={(v) => { if (v) onChange(v as T); }}>
+      {options.map(([v, text]) => <ToggleGroupItem key={v} value={v} className="h-8 px-3 text-xs">{text}</ToggleGroupItem>)}
+    </ToggleGroup>
+  );
+}
+
+const CHECK_NOTE = { idle: "", checking: "Checking…", current: "You're up to date.", failed: "Couldn't check: no release found, or you're offline." };
+
+export function SettingsScreen({ m }: { m: Model | null }) {
+  const s = useStore();
+  const [error, setError] = useState("");
+  const targets = s.config.targets;
+  return (
+    <>
+      <Section title="Runner targets" note="the clusters Pitwall watches"
+        action={<Button size="sm" onClick={() => setTargetDialog("new")}><Plus />Add target</Button>}>
+        <Card className="gap-0 py-0">
+          {targets.length
+            ? <ul>{targets.map((t, i) => <TargetRow key={t.id} t={t} index={i} m={m} onError={setError} />)}</ul>
+            : <CardContent className="py-8 text-center text-sm text-muted-foreground">No targets yet. Add one for each cluster you want to watch.</CardContent>}
+        </Card>
+        {error && <p className="text-sm text-fail-ink">{error}</p>}
+        {s.demo && <p className="text-xs text-muted-foreground">This is the demo: changes to targets aren't saved.</p>}
+      </Section>
+
+      <Section title="General">
+        <Card className="gap-0 py-0">
+          <Setting name="Appearance" note="Follow the system, or stay light or dark.">
+            <Choice<Theme> label="Appearance" value={s.theme} onChange={setTheme} options={[["system", "System"], ["light", "Light"], ["dark", "Dark"]]} />
+          </Setting>
+          {tauri && (
+            <Setting name="Notifications" note="When a job Pitwall watched run finishes.">
+              <Choice<Notify> label="Notifications" value={s.notify} onChange={setNotify} options={[["all", "Every job"], ["failures", "Failures only"], ["off", "Off"]]} />
+            </Setting>
+          )}
+        </Card>
+      </Section>
+
+      <Section title="About">
+        <Card className="gap-0 py-0">
+          <Setting name={`Pitwall ${__APP_VERSION__}`} note={<>Source and releases on <ExtLink href="https://github.com/nirtuttnauer/pitwall" className="text-foreground/80">GitHub</ExtLink>.</>}>
+            {tauri && !s.demo && (
+              <div className="flex items-center gap-3">
+                <span className="text-xs text-muted-foreground">{s.update ? `Version ${s.update.version} is available.` : CHECK_NOTE[s.updateCheck]}</span>
+                {s.update
+                  ? <Button size="sm" disabled={s.update.busy} onClick={installUpdate}>{s.update.busy ? "Updating…" : "Update and restart"}</Button>
+                  : <Button size="sm" variant="outline" disabled={s.updateCheck === "checking"} onClick={checkNow}>Check for updates</Button>}
+              </div>
+            )}
+          </Setting>
+        </Card>
+      </Section>
+      <TargetDialog />
+    </>
+  );
+}

@@ -123,7 +123,7 @@ CI runs the same on every push.
 - `src/` — the logic, in plain JavaScript with tests: `poller.js` (shared by both versions),
   `model.js` (bays, ETAs, timeline, metrics), `insights.js`, `history.js` (stored history),
   `actions.js`, `log.js`, `config.js` (target format and validation), `format.js`
-- `src/ui/` — the interface, in React and TypeScript with shadcn/ui components
+- `src/ui/` — the interface (Now, Insights and Settings screens), in React and TypeScript with shadcn/ui components
   (`src/components/ui/`) and Tailwind: `store.ts` (state, data sources, actions), `app.tsx`
   (the shell), one file per screen part, and `panel.tsx` (the menu bar panel). Vite builds
   it into `dist/`
