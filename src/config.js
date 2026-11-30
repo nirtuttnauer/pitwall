@@ -35,7 +35,7 @@ export function validateConfig(input) {
     if (!out.name) errors[`${i}.name`] = "Give it a name.";
     if (!hosts.length) errors[`${i}.hosts`] = "Add at least one SSH host.";
     else if (hosts.length > 4) errors[`${i}.hosts`] = "Up to 4 hosts.";
-    else if (!hosts.every((h) => HOST.test(h))) errors[`${i}.hosts`] = "Use SSH aliases or host names, like my-pi or me@pi.local.";
+    else if (!hosts.every((h) => HOST.test(h))) errors[`${i}.hosts`] = "Use SSH aliases or host names, like my-pi or me@my-pi.local.";
     if (!LABEL.test(out.label)) errors[`${i}.label`] = "The runs-on label, like pi-k3s.";
     if (out.slotsPerNode !== null && !(Number.isInteger(out.slotsPerNode) && out.slotsPerNode >= 1 && out.slotsPerNode <= 32)) {
       errors[`${i}.slotsPerNode`] = "A whole number from 1 to 32, or leave empty for automatic.";

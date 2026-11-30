@@ -28,7 +28,7 @@ function card(t, i) {
     </div>
     ${errors[`${i}.name`] ? `<span class="f-err">${esc(errors[`${i}.name`])}</span>` : ""}
     <div class="t-fields">
-      ${field(i, "hosts", "SSH hosts", `<input name="hosts" value="${esc(t.hosts.join(", "))}" placeholder="my-pi-local, my-pi" spellcheck="false" autocapitalize="off"${bad("hosts")}>`, "Aliases from ~/.ssh/config or host names, tried in order. Use the cluster's control-plane host.")}
+      ${field(i, "hosts", "SSH hosts", `<input name="hosts" value="${esc(t.hosts.join(", "))}" placeholder="my-pi.local, my-pi" spellcheck="false" autocapitalize="off"${bad("hosts")}>`, "Aliases from ~/.ssh/config or host names, tried in order. Use the cluster's control-plane host.")}
       ${field(i, "label", "Runner label", `<input name="label" value="${esc(t.label)}" placeholder="pi-k3s" spellcheck="false" autocapitalize="off"${bad("label")}>`, "The <code>runs-on</code> label your workflows use for these runners.")}
       ${field(i, "slotsPerNode", "Bays per node", `<input name="slotsPerNode" type="number" min="1" max="32" value="${t.slotsPerNode ?? ""}" placeholder="Auto"${bad("slotsPerNode")}>`, "Leave on auto to size from each node's CPU and the runner pod's CPU request.")}
     </div>

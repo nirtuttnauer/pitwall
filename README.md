@@ -15,6 +15,29 @@ A dashboard for GitHub Actions jobs running on your own Kubernetes runners
 The desktop app also notifies you when a job it watched finishes, and shows the queue
 on its Dock badge.
 
+## Before you start
+
+On each cluster you want to watch:
+
+1. **Actions Runner Controller** with at least one runner scale set
+   ([GitHub's guide](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners-with-actions-runner-controller/quickstart-for-actions-runner-controller)).
+   Pi CI reads which repos the scale sets serve, so there's nothing to list by hand.
+2. **SSH without a password prompt** from your Mac to the cluster's control-plane host,
+   using a key (Pi CI connects with `BatchMode`, so it can't answer prompts). Check with
+   `ssh -o BatchMode=yes my-pi kubectl get nodes`.
+3. **A kubeconfig that SSH user can read.** Pi CI uses `$KUBECONFIG`, else `~/.kube/config`,
+   else k3s's `/etc/rancher/k3s/k3s.yaml`. k3s makes that file root-only, so copy it:
+
+   ```bash
+   mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config && chmod 600 ~/.kube/config
+   ```
+
+   Pi CI only reads (`kubectl get`), so a read-only kubeconfig is enough.
+4. *(Optional)* **metrics-server** for live CPU and memory per node. k3s includes it.
+
+On your Mac: Node 18+ and the [GitHub CLI](https://cli.github.com) logged in
+(`gh auth login`) with access to the repos' Actions.
+
 ## Targets
 
 A target is one cluster, reached over SSH. Add, edit and switch targets off in
@@ -23,7 +46,7 @@ A target is one cluster, reached over SSH. Add, edit and switch targets off in
 | Field         | Meaning                                                                 |
 | ------------- | ----------------------------------------------------------------------- |
 | Name          | What the dashboard calls it                                             |
-| SSH hosts     | Aliases from `~/.ssh/config` or host names, tried in order. Use the control-plane host; it must have `kubectl` (k3s's kubeconfig is used by default) |
+| SSH hosts     | Aliases from `~/.ssh/config` or host names, tried in order (say, LAN first, then Tailscale). Use the control-plane host |
 | Runner label  | The `runs-on` label your workflows use for these runners                |
 | Bays per node | Leave on auto, or set a fixed number                                    |
 
@@ -35,9 +58,7 @@ the browser version in `config.json` next to `server.js` (git-ignored).
 
 ## Run
 
-Both versions need a logged-in `gh` CLI and SSH access to each target.
-
-**Desktop app (Tauri).** Needs Rust and Node.
+**Desktop app (Tauri, macOS or Linux).** Also needs [Rust](https://rustup.rs).
 
 ```bash
 npm install
@@ -45,13 +66,13 @@ npm run dev      # run it
 npm run build    # make Pi CI.app in src-tauri/target/release/bundle/macos
 ```
 
-**In a browser.** Needs only Node 18+, no packages.
+**In a browser.** No packages to install.
 
 ```bash
 npm start
 ```
 
-Then open http://localhost:4377.
+Then open http://localhost:4377 and add a target in Settings.
 
 ## Layout
 
@@ -64,3 +85,15 @@ Then open http://localhost:4377.
   `ssh`; the page calls GitHub directly
 - `server.js` — the browser version: runs the same poller, serves `src/`, and saves
   targets through `/api/config` (accepted only from this page)
+
+## Troubleshooting
+
+The dashboard shows each target's error under its name. Common ones:
+
+| Error | Fix |
+| ----- | --- |
+| `Permission denied (publickey)` or `Host key verification failed` | Run `ssh my-pi` once by hand to accept the host key and check your key is loaded (`ssh-add -l`). |
+| `… can't read /etc/rancher/k3s/k3s.yaml` | Copy the kubeconfig to `~/.kube/config` (step 3 above). |
+| `No runner scale sets … is Actions Runner Controller installed?` | Install ARC and a scale set, or point the target at the right cluster. |
+| A target works but shows no jobs | The runner label must match your workflows' `runs-on`, and `gh` needs access to those repos. |
+| No CPU or memory on nodes | metrics-server isn't running; everything else still works. |
