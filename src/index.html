@@ -22,16 +22,16 @@
         <rect x="13.1" y="16.2" width="2.6" height="2" rx=".6" class="mark-q"/>
       </svg>
       <h1>Pi CI</h1>
-      <span class="host" id="host">my-pi</span>
-      <span class="vitals" id="vitals"></span>
     </div>
     <div class="links">
-      <span class="link wait" id="l-pi"><i></i>Pi</span>
-      <span class="link wait" id="l-gh"><i></i>GitHub</span>
+      <span class="link-list" id="links"></span>
       <span class="updated">updated <span id="updated" data-ago=""></span></span>
       <button type="button" class="rail-toggle" id="rail-toggle" aria-controls="rail" aria-expanded="true" title="Show or hide the queue (Q)">
         <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="2.5"/><path d="M10 2.5v11"/></svg>
         Queue<span class="badge" id="queue-badge"></span>
+      </button>
+      <button type="button" class="icon-btn gear" id="settings-open" aria-label="Settings" title="Targets and settings (⌘,)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v1.8M8 12.7v1.8M14.5 8h-1.8M3.3 8H1.5M12.6 3.4l-1.3 1.3M4.7 11.3l-1.3 1.3M12.6 12.6l-1.3-1.3M4.7 4.7L3.4 3.4"/></svg>
       </button>
     </div>
   </header>
@@ -39,8 +39,8 @@
   <div class="alert" id="alert" hidden></div>
 
   <section>
-    <h2>Bays <span class="count" id="bay-count"></span></h2>
-    <div class="bays" id="bays"></div>
+    <h2>Runners <span class="count" id="bay-count"></span></h2>
+    <div class="fleet" id="fleet"></div>
   </section>
 
   <section class="card activity">
@@ -72,6 +72,27 @@
 </aside>
 </div>
 <div class="scrim" id="scrim"></div>
+
+<dialog class="settings" id="settings" aria-labelledby="settings-title">
+  <form method="dialog" novalidate>
+    <header class="s-head">
+      <div>
+        <h2 id="settings-title">Runner targets</h2>
+        <p class="dim">Each target is a Kubernetes cluster with Actions Runner Controller. Pi CI connects over SSH and finds its nodes, runner pods and repos.</p>
+      </div>
+    </header>
+    <div class="t-list"></div>
+    <div class="s-error"></div>
+    <footer class="s-foot">
+      <button type="button" class="btn" data-add>
+        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>Add target
+      </button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" data-cancel>Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </footer>
+  </form>
+</dialog>
 <div class="tip" id="tip" hidden></div>
 <script type="module" src="app.js"></script>
 </body>

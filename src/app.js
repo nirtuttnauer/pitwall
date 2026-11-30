@@ -3,6 +3,8 @@
 import { buildModel, kind, stepInfo, runMs } from "./model.js";
 import { dur } from "./format.js";
 import * as view from "./views.js";
+import { emptyConfig, validateConfig } from "./config.js";
+import { initSettings, openSettings } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -17,27 +19,55 @@ const open = new Set();
 const showAll = new Set();
 const now = () => Date.now() + skew;
 
-// ---------- Data source ----------
-// In the Tauri app the poller runs here, with Rust doing the SSH and `gh` calls.
-// In a browser, server.js runs the poller and this page reads /api/state.
+// ---------- Data source + config ----------
+// In the Tauri app the poller runs here, with Rust doing SSH, `gh` and the config file.
+// In a browser, server.js runs the poller and this page talks to its /api endpoints.
 
 const tauri = window.__TAURI__;
-let readState;
+let config = emptyConfig();
+let readState, loadConfig, saveConfig;
 
 if (tauri) {
   document.documentElement.classList.add("tauri");
   const { invoke } = tauri.core;
   const { createPoller } = await import("./poller.js");
-  const poller = createPoller({ piSnapshot: () => invoke("pi_snapshot"), ghToken: () => invoke("gh_token") });
-  poller.start();
+  const poller = createPoller({
+    piSnapshot: (hosts) => invoke("pi_snapshot", { hosts }),
+    ghToken: () => invoke("gh_token"),
+    getConfig: () => config,
+  });
+  loadConfig = async () => validateConfig(await invoke("load_config")).config;
+  saveConfig = async (next) => {
+    await invoke("save_config", { config: next });
+    config = next;
+    poller.reload();
+  };
   readState = async () => ({ ...poller.state, now: Date.now() });
+  config = await loadConfig().catch(() => emptyConfig());
+  poller.start();
 } else {
+  loadConfig = async () => (await fetch("/api/config", { cache: "no-store" })).json();
+  saveConfig = async (next) => {
+    const res = await fetch("/api/config", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-Pi-CI": "1" },
+      body: JSON.stringify(next),
+    });
+    const body = await res.json();
+    if (!res.ok) throw body.errors ? { errors: body.errors } : new Error(body.error ?? `server ${res.status}`);
+    config = body;
+  };
   readState = async () => {
     const res = await fetch("/api/state", { cache: "no-store" });
     if (!res.ok) throw new Error(`server ${res.status}`);
     return res.json();
   };
+  config = await loadConfig().catch(() => emptyConfig());
 }
+
+initSettings($("settings"), saveConfig);
+const showSettings = () => openSettings(config, { addFirst: true });
+if (!config.targets.length) showSettings();
 
 // ---------- Rendering ----------
 
@@ -53,45 +83,39 @@ function render() {
   if (!data) return;
   const t = now();
   const m = buildModel(data, t, view.windowMs(windowKey));
-  const { pi, github } = data;
+  const { github } = data;
 
   // Connection
-  $("host").textContent = pi.host || "my-pi";
-  patch($("vitals"), pi.ok ? view.vitals(pi.vitals) : "");
-  setLink($("l-pi"), pi, `Pi reachable over ${pi.host}`);
-  setLink($("l-gh"), github, `GitHub · ${github.rateRemaining ?? "?"} API calls left this hour`);
-  const errs = [
-    !pi.ok && pi.checkedAt && `Can't reach the Pi — ${pi.error}`,
-    !github.ok && github.checkedAt && `GitHub — ${github.error}`,
-  ].filter(Boolean);
+  patch($("links"), view.links(m, github));
+  const errs = !github.ok && github.checkedAt ? [`GitHub — ${github.error}`] : [];
   patch($("alert"), errs.map((e) => `<p>${e.replace(/[<>&]/g, "")}</p>`).join(""));
   $("alert").hidden = !errs.length;
 
   // Sections
-  $("bay-count").textContent = `${m.runningCount} of ${m.bays.length} busy`;
-  patch($("bays"), view.bays(m));
-  $("queue-count").textContent = m.queue.length ? `${m.queue.length} waiting` : "";
-  $("queue-badge").textContent = m.queue.length || "";
+  $("bay-count").textContent = m.targets.length ? `${m.runningCount} of ${m.totalSlots} busy` : "";
+  patch($("fleet"), view.fleet(m));
+  $("queue-count").textContent = m.queueCount ? `${m.queueCount} waiting` : "";
+  $("queue-badge").textContent = m.queueCount || "";
   patch($("queue"), view.queue(m));
   patch($("windows"), view.activityHead(windowKey));
   const tl = $("timeline");
   if (!github.checkedAt) {
     // First GitHub fetch still running: show placeholders, not zeros.
     patch($("metrics"), view.skeleton.stats());
-    patch(tl, view.skeleton.timeline(m.slots));
+    patch(tl, view.skeleton.timeline(Math.min(m.totalSlots, 4)));
     tl._sig = null;
     patch($("repos"), view.skeleton.repos());
   } else {
     patch($("metrics"), view.metrics(m));
     // Bar positions depend on the time, so redraw the timeline once a minute or when jobs change.
-    const tlSig = `${windowKey}|${Math.floor(t / 60e3)}|${sig(m.lanes)}`;
+    const tlSig = `${windowKey}|${Math.floor(t / 60e3)}|${m.targets.map((T) => T.name + sig(T.lanes)).join("#")}`;
     if (tl._sig !== tlSig) {
       tl._sig = tlSig;
       patch(tl, view.timeline(m, t));
     }
     patch($("repos"), view.repos(m, open, showAll));
   }
-  const checked = Math.max(pi.checkedAt || 0, github.checkedAt || 0);
+  const checked = Math.max(0, github.checkedAt || 0, ...data.targets.map((T) => T.checkedAt || 0));
   if (checked) $("updated").dataset.ago = checked;
 
   updateChrome(m);
@@ -100,21 +124,16 @@ function render() {
 
 const sig = (lanes) => lanes.map((l) => l.map((s) => `${s.job.id}:${s.job.kind}:${s.end}`).join(",")).join("|");
 
-function setLink(el, src, okTitle) {
-  el.className = "link " + (src.ok ? "ok" : src.checkedAt ? "bad" : "wait");
-  el.title = src.ok ? okTitle : src.error;
-}
-
 // Window title and Dock badge follow the queue (app only).
 let lastChrome = "";
 function updateChrome(m) {
   if (!tauri) return;
-  const key = `${m.runningCount}/${m.queue.length}`;
+  const key = `${m.runningCount}/${m.queueCount}`;
   if (key === lastChrome) return;
   lastChrome = key;
   const win = tauri.window.getCurrentWindow();
-  win.setTitle(m.runningCount || m.queue.length ? `Pi CI · ${m.runningCount} running · ${m.queue.length} queued` : "Pi CI").catch(() => {});
-  win.setBadgeCount(m.queue.length || undefined).catch(() => {});
+  win.setTitle(m.runningCount || m.queueCount ? `Pi CI · ${m.runningCount} running · ${m.queueCount} queued` : "Pi CI").catch(() => {});
+  win.setBadgeCount(m.queueCount || undefined).catch(() => {});
 }
 
 // ---------- Notifications (app only) ----------
@@ -177,7 +196,10 @@ $("scrim").addEventListener("click", () => setRail(false));
 
 // ---------- Interaction ----------
 
+$("settings-open").addEventListener("click", showSettings);
+
 document.addEventListener("click", (e) => {
+  if (e.target.closest("[data-open-settings]")) return showSettings();
   const win = e.target.closest("[data-window]");
   if (win) {
     windowKey = win.dataset.window;
@@ -200,6 +222,9 @@ document.addEventListener("click", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  // Shortcuts never fire while typing or while the settings dialog is open.
+  if (e.target.closest?.("input, textarea, select, dialog")) return;
+  if (e.key === "," && e.metaKey) { e.preventDefault(); return showSettings(); }
   if (e.key.toLowerCase() === "q" && !e.metaKey && !e.ctrlKey && !e.altKey) return setRail(!railOpen());
   if (e.key === "Escape" && narrow.matches && railOpen()) return setRail(false);
   const row = e.target.closest?.(".r-row");

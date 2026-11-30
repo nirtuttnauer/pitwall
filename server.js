@@ -1,24 +1,25 @@
 #!/usr/bin/env node
-// Pi CI — browser version. Polls the Pi and GitHub in the background (src/poller.js)
-// and serves the dashboard on localhost. The Tauri app in src-tauri/ runs the same page
-// and poller without this server.
+// Pi CI — browser version. Polls each configured target and GitHub in the background
+// (src/poller.js) and serves the dashboard on localhost. The Tauri app in src-tauri/ runs
+// the same page and poller without this server.
 //
 // Usage:  node server.js        then open http://localhost:4377
-// Env:    PORT, PI_HOSTS (comma list, tried in order), RUNNER_LABEL, PI_SLOTS
+// Targets are edited in the page's settings and saved to config.json (git-ignored).
 
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile, rename } from "node:fs/promises";
 import { promisify } from "node:util";
 import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPoller } from "./src/poller.js";
+import { validateConfig, isValidHost, emptyConfig } from "./src/config.js";
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, "src");
 const PORT = Number(process.env.PORT || 4377);
-const PI_HOSTS = (process.env.PI_HOSTS || "my-pi-local,my-pi").split(",").map((h) => h.trim()).filter(Boolean);
+const CONFIG = join(HERE, "config.json");
 const REPO_CACHE = join(HERE, ".repos.json");
 
 const sshOpts = [
@@ -30,11 +31,12 @@ const sshOpts = [
 ];
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
 
-async function piSnapshot() {
+async function piSnapshot(hosts) {
   const errs = [];
-  for (const host of PI_HOSTS) {
+  for (const host of hosts) {
+    if (!isValidHost(host)) { errs.push(`${host}: not a valid SSH host`); continue; }
     try {
-      const { stdout } = await run("ssh", [...sshOpts, host, remote], { timeout: 15_000, maxBuffer: 32 << 20 });
+      const { stdout } = await run("ssh", [...sshOpts, host, remote], { timeout: 20_000, maxBuffer: 64 << 20 });
       return { host, stdout };
     } catch (e) {
       errs.push(`${host}: ${(e.stderr || e.message || String(e)).toString().trim().split("\n").pop()}`);
@@ -43,17 +45,18 @@ async function piSnapshot() {
   throw new Error(errs.join(" · "));
 }
 
-let repos = [];
-try { repos = JSON.parse(await readFile(REPO_CACHE, "utf8")); } catch {}
+let config = emptyConfig();
+try { config = validateConfig(JSON.parse(await readFile(CONFIG, "utf8"))).config; } catch {}
+let repoCache = {};
+try { repoCache = JSON.parse(await readFile(REPO_CACHE, "utf8")); } catch {}
 
 const poller = createPoller({
   piSnapshot,
   ghToken: async () => (await run("gh", ["auth", "token"])).stdout,
+  getConfig: () => config,
   headers: { "User-Agent": "pi-ci-dashboard" },
-  repos,
-  onRepos: (r) => writeFile(REPO_CACHE, JSON.stringify(r)).catch(() => {}),
-  ...(process.env.RUNNER_LABEL && { label: process.env.RUNNER_LABEL }),
-  ...(process.env.PI_SLOTS && { slots: Number(process.env.PI_SLOTS) }),
+  repoCache,
+  onRepos: (cache) => writeFile(REPO_CACHE, JSON.stringify(cache)).catch(() => {}),
 });
 poller.start();
 
@@ -63,14 +66,50 @@ const TYPES = {
   ".css": "text/css; charset=utf-8",
 };
 
+const json = (res, status, body) => {
+  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.end(JSON.stringify(body));
+};
+
+async function readBody(req, limit = 64 * 1024) {
+  let size = 0;
+  const chunks = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw new Error("too large");
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
 createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
-  if (path === "/api/state") {
-    res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-    res.end(JSON.stringify({ ...poller.state, now: Date.now() }));
-    return;
+
+  if (path === "/api/state") return json(res, 200, { ...poller.state, now: Date.now() });
+
+  if (path === "/api/config" && req.method === "GET") return json(res, 200, config);
+  if (path === "/api/config" && req.method === "PUT") {
+    // Only this page may save: a custom header forces a CORS preflight that other sites
+    // can't pass, and the Origin, when sent, must be this server.
+    const origin = req.headers.origin;
+    if (req.headers["x-pi-ci"] !== "1" || (origin && origin !== `http://localhost:${PORT}` && origin !== `http://127.0.0.1:${PORT}`)) {
+      return json(res, 403, { error: "Forbidden" });
+    }
+    try {
+      const { config: next, errors } = validateConfig(JSON.parse(await readBody(req)));
+      if (Object.keys(errors).length) return json(res, 400, { errors });
+      await writeFile(`${CONFIG}.tmp`, JSON.stringify(next, null, 2));
+      await rename(`${CONFIG}.tmp`, CONFIG);
+      config = next;
+      poller.reload();
+      return json(res, 200, config);
+    } catch {
+      return json(res, 400, { error: "Couldn't read that configuration." });
+    }
   }
+
   // Static files from src/ only: a flat name with a known type, no subfolders or "..".
+  if (req.method !== "GET") return res.writeHead(405).end();
   const name = path === "/" ? "index.html" : path.slice(1);
   const type = TYPES[extname(name)];
   if (!type || !/^[\w.-]+$/.test(name) || name.startsWith(".")) return res.writeHead(404).end();

@@ -1,5 +1,6 @@
-// Turns the poller's raw state into what the screen shows: bays, queue with start
-// estimates, timeline lanes, metrics for a time window, and per-repo summaries.
+// Turns the poller's raw state into what the screen shows: per target, its nodes and
+// their bays, the queue with start estimates and timeline lanes; plus metrics for a time
+// window and per-repo summaries across all targets.
 
 const t = (s) => (s ? Date.parse(s) : NaN);
 const median = (xs) => quantile(xs, 0.5);
@@ -38,8 +39,14 @@ const counted = (j) => j.status === "completed" && j.conclusion !== "skipped" &&
 export const waitMs = (j) => t(j.startedAt) - t(j.createdAt);
 export const runMs = (j) => t(j.completedAt) - t(j.startedAt);
 
+/** Bays a node offers: the target's override, else how many runner requests fit in ~95% of its CPU. */
+function nodeSlots(target, node) {
+  if (!node.ready || !node.schedulable) return 0;
+  if (target.slotsPerNode) return target.slotsPerNode;
+  return target.runnerCpuM > 0 ? Math.max(1, Math.floor((node.cpuM * 0.95) / target.runnerCpuM)) : 1;
+}
+
 export function buildModel(data, now, windowMs) {
-  const slots = Math.max(1, data.pi.slots || 2);
   const all = Object.entries(data.jobs).flatMap(([full, js]) => js.map((j) => ({ ...j, repo: full.split("/")[1], kind: kind(j) })));
 
   // Typical run time per job name, falling back to the repo's, for ETAs.
@@ -51,59 +58,90 @@ export function buildModel(data, now, windowMs) {
     for (const k of [`${j.repo}::${j.name}`, j.repo]) (runsBy.get(k) ?? runsBy.set(k, []).get(k)).push(d);
   }
   const expected = (j) => median(runsBy.get(`${j.repo}::${j.name}`) ?? runsBy.get(j.repo) ?? []);
-
-  // ---- Bays: one per live runner pod, padded to the Pi-wide capacity
-  const running = all.filter((j) => j.kind === "running").sort((a, b) => t(a.startedAt) - t(b.startedAt));
-  const byRunner = new Map(running.filter((j) => j.runner).map((j) => [j.runner, j]));
-  const live = data.pi.pods.filter((p) => p.phase === "Running" || p.phase === "Pending");
-  const occupants = live.map((pod) => ({ pod, job: byRunner.get(pod.name) }));
-  for (const j of running) if (!occupants.some((o) => o.job?.id === j.id)) occupants.push({ job: j });
-  occupants.sort((a, b) => (t(a.job?.startedAt) || t(a.pod?.startedAt)) - (t(b.job?.startedAt) || t(b.pod?.startedAt)));
   const lastDone = all.filter((j) => j.completedAt).reduce((m, j) => Math.max(m, t(j.completedAt)), NaN);
-  const bayCount = Math.max(slots, occupants.length);
-  const bays = Array.from({ length: bayCount }, (_, i) => {
-    const o = occupants[i];
-    if (!o) return { idle: true, lastDone };
-    const since = t(o.job?.startedAt) || t(o.pod?.startedAt);
-    return { idle: false, job: o.job, pod: o.pod, repo: o.job?.repo ?? o.pod?.repo, since, expected: o.job ? expected(o.job) : NaN };
-  });
-
-  // ---- Queue, oldest first, with a rough start estimate: each queued job takes the
-  // next bay to free up (running jobs free at start + typical run).
-  const queued = all.filter((j) => j.kind === "queued").sort((a, b) => t(a.createdAt) - t(b.createdAt));
-  const freeAt = bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (Number.isFinite(b.expected) ? b.expected : 10 * 60e3))));
-  const queue = queued.map((j) => {
-    const i = freeAt.indexOf(Math.min(...freeAt));
-    const startsAt = freeAt[i];
-    const exp = expected(j);
-    freeAt[i] = startsAt + (Number.isFinite(exp) ? exp : 10 * 60e3);
-    return { job: j, since: t(j.createdAt), startsAt };
-  });
-
-  // ---- Timeline lanes for the window, one per bay. Each job goes to the bay that freed up
-  // first; GitHub timestamps can overlap back-to-back jobs by a few seconds, so overlaps
-  // never open extra lanes.
   const from = now - windowMs;
-  const spans = all
-    .filter((j) => j.startedAt)
-    .map((j) => ({ job: j, start: t(j.startedAt), end: j.completedAt ? t(j.completedAt) : now }))
-    .filter((s) => s.end >= from && s.end - s.start > 0)
-    .sort((a, b) => a.start - b.start);
-  const laneEnds = Array(slots).fill(-Infinity);
-  const lanes = Array.from({ length: slots }, () => []);
-  for (const s of spans) {
-    const li = laneEnds.indexOf(Math.min(...laneEnds));
-    laneEnds[li] = Math.max(laneEnds[li], s.end);
-    lanes[li].push(s);
-  }
 
-  // ---- Metrics for the window
+  // ---- Per target: nodes with bays, the queue, and timeline lanes
+  const targets = data.targets.map((T) => {
+    const jobs = all.filter((j) => j.targetId === T.id);
+    const running = jobs.filter((j) => j.kind === "running").sort((a, b) => t(a.startedAt) - t(b.startedAt));
+    const byRunner = new Map(running.filter((j) => j.runner).map((j) => [j.runner, j]));
+    const live = T.pods.filter((p) => p.phase === "Running" || p.phase === "Pending");
+
+    const nodes = T.nodes.map((n) => ({
+      ...n,
+      slots: nodeSlots(T, n),
+      occupants: [],
+      vitals: T.vitals && (T.vitals.hostname === n.name || T.nodes.length === 1) ? T.vitals : null,
+    }));
+    const nodeByName = new Map(nodes.map((n) => [n.name, n]));
+    const waiting = []; // runner pods the scheduler hasn't placed yet
+    for (const pod of live) {
+      const o = { pod, job: byRunner.get(pod.name) };
+      if (pod.node && nodeByName.has(pod.node)) nodeByName.get(pod.node).occupants.push(o);
+      else waiting.push(o);
+    }
+    // Running jobs GitHub knows about but whose pod we didn't see: put them where there's room.
+    for (const j of running) {
+      if (nodes.some((n) => n.occupants.some((o) => o.job?.id === j.id))) continue;
+      const n = nodes.find((x) => x.occupants.length < x.slots) ?? nodes[0];
+      n?.occupants.push({ job: j });
+    }
+    for (const n of nodes) {
+      n.occupants.sort((a, b) => (t(a.job?.startedAt) || t(a.pod?.startedAt)) - (t(b.job?.startedAt) || t(b.pod?.startedAt)));
+      n.bays = Array.from({ length: Math.max(n.slots, n.occupants.length) }, (_, i) => {
+        const o = n.occupants[i];
+        if (!o) return { idle: true, lastDone };
+        const since = t(o.job?.startedAt) || t(o.pod?.startedAt);
+        return { idle: false, job: o.job, pod: o.pod, repo: o.job?.repo ?? o.pod?.repo, since, expected: o.job ? expected(o.job) : NaN };
+      });
+      n.busy = n.occupants.length;
+    }
+    const bays = nodes.flatMap((n) => n.bays);
+    const slots = bays.length; // a target that's down offers none
+
+    // Queue, oldest first: each queued job takes the next bay to free up.
+    const freeAt = bays.length
+      ? bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (Number.isFinite(b.expected) ? b.expected : 10 * 60e3))))
+      : [now];
+    const queue = jobs
+      .filter((j) => j.kind === "queued")
+      .sort((a, b) => t(a.createdAt) - t(b.createdAt))
+      .map((j) => {
+        const i = freeAt.indexOf(Math.min(...freeAt));
+        const startsAt = freeAt[i];
+        const exp = expected(j);
+        freeAt[i] = startsAt + (Number.isFinite(exp) ? exp : 10 * 60e3);
+        return { job: j, since: t(j.createdAt), startsAt };
+      });
+
+    // Timeline lanes, one per bay. Each job goes to the lane that freed up first; GitHub
+    // timestamps can overlap back-to-back jobs by a few seconds, so overlaps never add lanes.
+    const spans = jobs
+      .filter((j) => j.startedAt)
+      .map((j) => ({ job: j, start: t(j.startedAt), end: j.completedAt ? t(j.completedAt) : now }))
+      .filter((s) => s.end >= from && s.end - s.start > 0)
+      .sort((a, b) => a.start - b.start);
+    const laneCount = Math.max(1, slots);
+    const laneEnds = Array(laneCount).fill(-Infinity);
+    const lanes = Array.from({ length: laneCount }, () => []);
+    for (const s of spans) {
+      const li = laneEnds.indexOf(Math.min(...laneEnds));
+      laneEnds[li] = Math.max(laneEnds[li], s.end);
+      lanes[li].push(s);
+    }
+
+    return { ...T, nodes, waiting, queue, lanes, spans, slots, runningCount: running.length };
+  });
+
+  // ---- Metrics for the window, across all targets
   const inWindow = all.filter((j) => t(j.createdAt) >= from);
   const done = inWindow.filter(counted);
   const passed = done.filter((j) => j.kind === "success").length;
   const waits = inWindow.filter((j) => j.startedAt).map(waitMs).filter((x) => x >= 0);
   const runs = done.map(runMs).filter((x) => x > 0);
-  const busy = spans.reduce((sum, s) => sum + Math.max(0, s.end - Math.max(s.start, from)), 0);
+  const totalSlots = targets.reduce((sum, T) => sum + T.slots, 0) || 1;
+  const busy = targets.flatMap((T) => T.spans).reduce((sum, s) => sum + Math.max(0, s.end - Math.max(s.start, from)), 0);
   const metrics = {
     jobs: inWindow.length,
     failed: done.length - passed,
@@ -111,7 +149,7 @@ export function buildModel(data, now, windowMs) {
     waitP50: median(waits),
     waitP90: quantile(waits, 0.9),
     runP50: median(runs),
-    busy: busy / (windowMs * slots),
+    busy: busy / (windowMs * totalSlots),
   };
 
   // ---- Repos: active ones first, then by latest activity; idle ones folded away.
@@ -135,5 +173,12 @@ export function buildModel(data, now, windowMs) {
     .sort((a, b) => (b.running + b.queued > 0) - (a.running + a.queued > 0) || b.lastAt - a.lastAt);
   const quietRepos = repos.filter((r) => !r.jobs.length);
 
-  return { loading: !data.github.checkedAt, slots, bays, queue, lanes, from, metrics, activeRepos, quietRepos, expected, runningCount: running.length };
+  const runningCount = targets.reduce((n, T) => n + T.runningCount, 0);
+  const queueCount = targets.reduce((n, T) => n + T.queue.length, 0);
+  return {
+    loading: !data.github.checkedAt,
+    multi: targets.length > 1,
+    targets, from, metrics, activeRepos, quietRepos, expected,
+    runningCount, queueCount, totalSlots,
+  };
 }

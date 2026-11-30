@@ -1,0 +1,48 @@
+// Targets the dashboard watches. Shared by the page, the browser server and the poller;
+// the Tauri side re-checks hosts and labels in Rust before running anything.
+//
+// A target is one Kubernetes cluster reached over SSH:
+//   { id, name, hosts: ["ssh-alias", "fallback"], label: "runs-on label", slotsPerNode: null | n, enabled }
+
+// SSH destinations: alias, host name or user@host. Never starts with "-", so it can't be read as an ssh option.
+const HOST = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
+const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+export const emptyConfig = () => ({ targets: [] });
+
+export function newTarget() {
+  return { id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: "", hosts: [], label: "", slotsPerNode: null, enabled: true };
+}
+
+/** Returns { config, errors } — config is cleaned up; errors maps "index.field" to a message. */
+export function validateConfig(input) {
+  const errors = {};
+  const targets = Array.isArray(input?.targets) ? input.targets : [];
+  const seen = new Set();
+  const clean = targets.map((t, i) => {
+    const hosts = (Array.isArray(t.hosts) ? t.hosts : String(t.hosts ?? "").split(","))
+      .map((h) => String(h).trim())
+      .filter(Boolean);
+    const out = {
+      id: /^[A-Za-z0-9_-]{1,40}$/.test(t.id ?? "") && !seen.has(t.id) ? t.id : newTarget().id,
+      name: String(t.name ?? "").trim().slice(0, 40),
+      hosts,
+      label: String(t.label ?? "").trim(),
+      slotsPerNode: t.slotsPerNode === null || t.slotsPerNode === "" || t.slotsPerNode === undefined ? null : Number(t.slotsPerNode),
+      enabled: t.enabled !== false,
+    };
+    seen.add(out.id);
+    if (!out.name) errors[`${i}.name`] = "Give it a name.";
+    if (!hosts.length) errors[`${i}.hosts`] = "Add at least one SSH host.";
+    else if (hosts.length > 4) errors[`${i}.hosts`] = "Up to 4 hosts.";
+    else if (!hosts.every((h) => HOST.test(h))) errors[`${i}.hosts`] = "Use SSH aliases or host names, like my-pi or me@pi.local.";
+    if (!LABEL.test(out.label)) errors[`${i}.label`] = "The runs-on label, like pi-k3s.";
+    if (out.slotsPerNode !== null && !(Number.isInteger(out.slotsPerNode) && out.slotsPerNode >= 1 && out.slotsPerNode <= 32)) {
+      errors[`${i}.slotsPerNode`] = "A whole number from 1 to 32, or leave empty for automatic.";
+    }
+    return out;
+  });
+  return { config: { targets: clean }, errors };
+}
+
+export const isValidHost = (h) => HOST.test(h);

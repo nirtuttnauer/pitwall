@@ -7,69 +7,111 @@ import { KIND_LABEL, waitMs, runMs, stepInfo } from "./model.js";
 const link = (href, text, cls = "") => `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noreferrer">${esc(text)}</a>`;
 const chip = (k) => `<span class="chip ${k}">${KIND_LABEL[k]}</span>`;
 
-// ---------- Bays ----------
+// ---------- Fleet: targets › nodes › bays ----------
 
-export function bays(m) {
-  return m.bays
-    .map((b, i) => {
-      const n = `<span class="bay-n">Bay ${i + 1}</span>`;
-      if (b.idle) {
-        return `<article class="bay idle">
-          <header>${n}<span class="state">Idle</span></header>
-          <div class="idle-msg"><span>Free for the next job</span>${Number.isFinite(b.lastDone) ? `<span class="dim">last one finished <span data-ago="${b.lastDone}"></span></span>` : ""}</div>
-        </article>`;
-      }
-      const j = b.job;
-      const st = j && stepInfo(j);
-      // Steps are the truest progress; fall back to elapsed vs typical run time.
-      const bar = st
-        ? `<div class="steps" role="img" aria-label="Step ${st.currentIndex + 1} of ${st.total}">${st.steps
-            .map((s) => `<i class="${s.status === "in_progress" ? "current" : s.conclusion === "failure" ? "failed" : s.status === "completed" ? "done" : "pending"}" title="${esc(s.name)}"></i>`)
-            .join("")}</div>`
-        : `<div class="track${Number.isFinite(b.expected) ? "" : " unknown"}"><i data-progress="${b.since}" data-exp="${b.expected}"></i></div>`;
-      const stepLine = st?.current
-        ? `<div class="bay-step"><span class="num">${st.currentIndex + 1}/${st.total}</span>${esc(st.current)}</div>`
+function bay(b, i, loading, blocked) {
+  const n = `<span class="bay-n">Bay ${i + 1}</span>`;
+  if (b.idle && blocked) {
+    // A runner pod is waiting but the scheduler can't place it: CPU is still reserved.
+    return `<article class="bay idle blocked">
+      <header>${n}<span class="state">Waiting for CPU</span></header>
+      <div class="idle-msg"><span>A runner is queued for this bay</span><span class="dim">it starts once a running pod frees its reserved CPU</span></div>
+    </article>`;
+  }
+  if (b.idle) {
+    return `<article class="bay idle">
+      <header>${n}<span class="state">Idle</span></header>
+      <div class="idle-msg"><span>Free for the next job</span>${Number.isFinite(b.lastDone) ? `<span class="dim">last one finished <span data-ago="${b.lastDone}"></span></span>` : ""}</div>
+    </article>`;
+  }
+  const j = b.job;
+  const st = j && stepInfo(j);
+  // Steps are the truest progress; fall back to elapsed vs typical run time.
+  const bar = st
+    ? `<div class="steps" role="img" aria-label="Step ${st.currentIndex + 1} of ${st.total}">${st.steps
+        .map((s) => `<i class="${s.status === "in_progress" ? "current" : s.conclusion === "failure" ? "failed" : s.status === "completed" ? "done" : "pending"}" title="${esc(s.name)}"></i>`)
+        .join("")}</div>`
+    : `<div class="track${Number.isFinite(b.expected) ? "" : " unknown"}"><i data-progress="${b.since}" data-exp="${b.expected}"></i></div>`;
+  const stepLine = st?.current ? `<div class="bay-step"><span class="num">${st.currentIndex + 1}/${st.total}</span>${esc(st.current)}</div>` : "";
+  return `<article class="bay busy">
+    <header>${n}<span class="state"><i class="pulse"></i>Running</span><span class="clock num" data-clock="${b.since}"></span></header>
+    <div class="bay-body">
+      <div class="bay-repo">${esc(b.repo)}</div>
+      <div class="bay-job">${j ? link(j.url, j.name) : `<span class="dim">${loading ? "Loading job…" : "Starting runner…"}</span>`}</div>
+      <div class="bay-meta">${j ? `<span class="branch">${esc(j.branch)}</span><span class="title">${esc(j.title)}</span>` : `<span class="branch">${esc(b.pod.name)}</span>`}</div>
+    </div>
+    ${stepLine}
+    <footer>${bar}<span class="eta num" data-left="${b.since}" data-exp="${b.expected}"></span></footer>
+  </article>`;
+}
+
+const level = (x, warm, hot) => (x > hot ? "hot" : x > warm ? "warm" : "");
+function meter(label, frac, title, warm = 0.8, hot = 0.92) {
+  if (!Number.isFinite(frac)) return "";
+  return `<span class="nmeter ${level(frac, warm, hot)}" title="${esc(title)}"><span class="vital-k">${label}</span><span class="nbar"><i style="width:${Math.round(Math.min(1, frac) * 100)}%"></i></span><span class="num">${pct(frac)}</span></span>`;
+}
+
+function nodeHead(n) {
+  const u = n.usage;
+  const v = n.vitals;
+  const facts = [
+    n.arch,
+    `${Math.round(n.cpuM / 1000)} cores`,
+    `${(n.mem / 2 ** 30).toFixed(0)} GB`,
+    n.control && "control plane",
+  ].filter(Boolean).join(" · ");
+  const temp = v && Number.isFinite(v.tempMilliC) ? v.tempMilliC / 1000 : NaN;
+  const vit = v
+    ? `<span class="vital ${level(v.load / v.cpus, 0.9, 1.5)}" title="1-minute load average on ${v.cpus} cores"><span class="vital-k">load</span><span class="num">${v.load.toFixed(1)}</span></span>` +
+      (Number.isFinite(temp) ? `<span class="vital ${level(temp, 65, 75)}" title="CPU temperature"><span class="vital-k">temp</span><span class="num">${Math.round(temp)}°</span></span>` : "")
+    : "";
+  const state = !n.ready ? `<span class="nstate bad">Not ready</span>` : !n.schedulable ? `<span class="nstate">Cordoned</span>` : "";
+  return `<div class="node-head">
+    <div class="node-id"><i class="ndot ${n.ready ? "ok" : "bad"}"></i><b>${esc(n.name)}</b><span class="dim">${esc(facts)}</span>${state}</div>
+    <div class="node-stats">
+      ${u ? meter("cpu", u.cpuM / n.cpuM, `${(u.cpuM / 1000).toFixed(1)} of ${(n.cpuM / 1000).toFixed(0)} cores in use`, 0.85, 0.95) : ""}
+      ${u ? meter("mem", u.mem / n.mem, `${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`) : ""}
+      ${vit}
+      <span class="node-busy num">${n.busy}/${n.slots} busy</span>
+    </div>
+  </div>`;
+}
+
+export function fleet(m) {
+  if (!m.targets.length) {
+    return `<div class="card onboard">
+      <b>Add a runner target to get started</b>
+      <span>A target is a Kubernetes cluster running Actions Runner Controller, reached over SSH. Pi CI reads its nodes, runner pods and repos from there.</span>
+      <button type="button" class="btn primary" data-open-settings>Add a target</button>
+    </div>`;
+  }
+  return m.targets
+    .map((T) => {
+      const head = m.multi || !T.ok
+        ? `<div class="target-head"><h3>${esc(T.name)}</h3><span class="host">${esc(T.host ?? T.hosts[0])}</span><span class="dim">runs-on: <span class="mono">${esc(T.label)}</span></span>${
+            T.ok ? `<span class="count">${T.runningCount} of ${T.slots} busy</span>` : ""
+          }</div>`
         : "";
-      return `<article class="bay busy">
-        <header>${n}<span class="state"><i class="pulse"></i>Running</span><span class="clock num" data-clock="${b.since}"></span></header>
-        <div class="bay-body">
-          <div class="bay-repo">${esc(b.repo)}</div>
-          <div class="bay-job">${j ? link(j.url, j.name) : `<span class="dim">${m.loading ? "Loading job…" : "Starting runner…"}</span>`}</div>
-          <div class="bay-meta">${j ? `<span class="branch">${esc(j.branch)}</span><span class="title">${esc(j.title)}</span>` : `<span class="branch">${esc(b.pod.name)}</span>`}</div>
-        </div>
-        ${stepLine}
-        <footer>
-          ${bar}
-          <span class="eta num" data-left="${b.since}" data-exp="${b.expected}"></span>
-        </footer>
-      </article>`;
+      if (!T.ok) {
+        return `<section class="target">${head}<div class="card target-down">${
+          T.checkedAt ? `<b>Can't reach ${esc(T.name)}</b><span class="mono">${esc(T.error)}</span>` : `<b>Connecting to ${esc(T.name)}…</b>`
+        }</div></section>`;
+      }
+      const waiting = T.waiting.length
+        ? `<div class="waiting-note">${T.waiting.length} runner pod${T.waiting.length > 1 ? "s" : ""} waiting for room on a node</div>`
+        : "";
+      const nodes = T.nodes
+        .map((n) => `<div class="node">${nodeHead(n)}<div class="bays">${n.bays.map((b, i) => bay(b, i, m.loading, T.waiting.length > 0)).join("") || `<div class="no-bays dim">No bays: this node isn't taking runner pods.</div>`}</div></div>`)
+        .join("");
+      return `<section class="target">${head}${nodes}${waiting}</section>`;
     })
     .join("");
 }
 
-// ---------- Pi vitals (header) ----------
-
-export function vitals(v) {
-  if (!v) return "";
-  const perCore = v.load / v.cpus;
-  const temp = Number.isFinite(v.tempMilliC) ? v.tempMilliC / 1000 : NaN;
-  const mem = 1 - v.memAvailable / v.memTotal;
-  const item = (label, value, level, title) =>
-    `<span class="vital ${level}" title="${esc(title)}"><span class="vital-k">${label}</span><span class="num">${value}</span></span>`;
-  return [
-    item("load", v.load.toFixed(1), perCore > 1.5 ? "hot" : perCore > 0.9 ? "warm" : "", `1-minute load average on ${v.cpus} cores (${perCore.toFixed(1)} per core)`),
-    Number.isFinite(temp) && item("temp", `${Math.round(temp)}°`, temp > 75 ? "hot" : temp > 65 ? "warm" : "", "CPU temperature"),
-    item("mem", pct(mem), mem > 0.9 ? "hot" : mem > 0.8 ? "warm" : "", `${(v.memTotal * mem / 2 ** 30).toFixed(1)} of ${(v.memTotal / 2 ** 30).toFixed(1)} GB in use`),
-  ].filter(Boolean).join("");
-}
-
 // ---------- Queue ----------
 
-export function queue(m) {
-  if (!m.queue.length) {
-    return `<div class="q-empty"><b>Nothing waiting</b><span>New jobs start as soon as a bay is free.</span></div>`;
-  }
-  return `<ol class="q-list">${m.queue
+function queueList(q) {
+  return `<ol class="q-list">${q
     .map(({ job: j, since, startsAt }, i) => `<li>
       <span class="q-pos num">${i + 1}</span>
       <div class="q-main">
@@ -82,6 +124,15 @@ export function queue(m) {
       </div>
     </li>`)
     .join("")}</ol>`;
+}
+
+export function queue(m) {
+  if (!m.queueCount) return `<div class="q-empty"><b>Nothing waiting</b><span>New jobs start as soon as a bay is free.</span></div>`;
+  if (!m.multi) return queueList(m.targets[0].queue);
+  return m.targets
+    .filter((T) => T.queue.length)
+    .map((T) => `<div class="q-group"><div class="q-group-head">${esc(T.name)}<span class="count">${T.queue.length}</span></div>${queueList(T.queue)}</div>`)
+    .join("");
 }
 
 // ---------- Activity: metrics + bay timeline ----------
@@ -97,10 +148,10 @@ export function activityHead(key) {
 
 export function metrics(m) {
   const x = m.metrics;
-  const stat = (value, label, sub = "", meter) => `<div class="stat">
+  const stat = (value, label, sub = "", fill) => `<div class="stat">
       <div class="stat-v num">${value}</div>
       <div class="stat-k">${label}</div>
-      ${meter !== undefined ? `<div class="meter"><i style="width:${Math.round(Math.min(1, Math.max(0, meter || 0)) * 100)}%"></i></div>` : ""}
+      ${fill !== undefined ? `<div class="meter"><i style="width:${Math.round(Math.min(1, Math.max(0, fill || 0)) * 100)}%"></i></div>` : ""}
       ${sub ? `<div class="stat-sub">${sub}</div>` : ""}
     </div>`;
   return (
@@ -108,7 +159,7 @@ export function metrics(m) {
     stat(pct(x.passRate), "passed", "", Number.isFinite(x.passRate) ? x.passRate : 0) +
     stat(dur(x.waitP50), "typical wait", `slowest 10%: ${dur(x.waitP90)}`) +
     stat(dur(x.runP50), "typical run") +
-    stat(pct(x.busy), "bays busy", "", x.busy)
+    stat(pct(x.busy), `of ${m.totalSlots} bays busy`, "", x.busy)
   );
 }
 
@@ -123,16 +174,22 @@ export function timeline(m, now) {
   const hours = [];
   for (let h = Math.ceil(m.from / step) * step; h < now; h += step) hours.push(h);
   const grid = hours.map((h) => `<span class="tl-grid" style="left:${at(h)}%"></span>`).join("");
-  const lanes = m.lanes
-    .map((lane, li) => {
-      const bars = lane
-        .map((s) => {
-          const idx = timelineSpans.push(s) - 1;
-          const left = at(s.start), width = Math.max(at(s.end) - left, 0.25);
-          return `<span class="tl-bar ${s.job.kind}" style="left:${left}%;width:${width}%" data-i="${idx}"></span>`;
+  const lanes = m.targets
+    .filter((T) => T.ok)
+    .map((T) => {
+      const rows = T.lanes
+        .map((lane, li) => {
+          const bars = lane
+            .map((s) => {
+              const idx = timelineSpans.push(s) - 1;
+              const left = at(s.start), width = Math.max(at(s.end) - left, 0.25);
+              return `<span class="tl-bar ${s.job.kind}" style="left:${left}%;width:${width}%" data-i="${idx}"></span>`;
+            })
+            .join("");
+          return `<div class="tl-lane"><span class="tl-label">Bay ${li + 1}</span><div class="tl-track">${grid}${bars}</div></div>`;
         })
         .join("");
-      return `<div class="tl-lane"><span class="tl-label">Bay ${li + 1}</span><div class="tl-track">${grid}${bars}</div></div>`;
+      return m.multi ? `<div class="tl-group"><div class="tl-group-head">${esc(T.name)}</div>${rows}</div>` : rows;
     })
     .join("");
   const ticks = hours
@@ -141,6 +198,15 @@ export function timeline(m, now) {
     .join("") + `<span class="now" style="left:100%">now</span>`;
   const empty = !timelineSpans.length ? `<div class="tl-empty">No jobs ran in this window.</div>` : "";
   return `${lanes}<div class="tl-axis"><span class="tl-label"></span><div class="tl-ticks">${ticks}</div></div>${empty}`;
+}
+
+/** Header: one status dot per target, plus GitHub. */
+export function links(m, github) {
+  const dot = (cls, label, title) => `<span class="link ${cls}" title="${esc(title)}"><i></i>${esc(label)}</span>`;
+  return (
+    m.targets.map((T) => dot(T.ok ? "ok" : T.checkedAt ? "bad" : "wait", T.name, T.ok ? `Reached over ${T.host}` : T.error ?? "Connecting…")).join("") +
+    dot(github.ok ? "ok" : github.checkedAt ? "bad" : "wait", "GitHub", github.ok ? `${github.rateRemaining ?? "?"} API calls left this hour` : github.error)
+  );
 }
 
 export function tooltip(s, now) {
