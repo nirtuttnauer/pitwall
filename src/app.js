@@ -143,7 +143,7 @@ function render() {
   // Sections
   const nodeCount = m.targets.reduce((n, T) => n + T.nodes.length, 0);
   $("bay-count").textContent = nodeCount > 1 ? `${nodeCount} nodes` : "";
-  patch($("hero"), m.loading ? "" : view.hero(m));
+  patch($("hero"), view.hero(m));
   patch($("fleet"), view.fleet(m, ui));
   const pushes = new Set(m.targets.flatMap((T) => T.queue.map((x) => x.job.runId))).size;
   $("queue-count").textContent = m.queueCount ? `${m.queueCount} job${m.queueCount === 1 ? "" : "s"} from ${pushes} push${pushes === 1 ? "" : "es"}` : "";
@@ -308,6 +308,7 @@ $("log").addEventListener("click", (e) => {
 
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-open-settings]")) return showSettings();
+  if (e.target.closest("[data-open-queue]")) return setRail(true);
   const actBtn = e.target.closest("[data-act]");
   if (actBtn) return onAction(actBtn);
   const win = e.target.closest("[data-window]");

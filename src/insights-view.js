@@ -111,6 +111,10 @@ export function insights(ins, now) {
   const building = ins.daysOfData < ins.days
     ? `<p class="i-note">History covers ${ins.daysOfData} day${ins.daysOfData === 1 ? "" : "s"} so far (${ins.total.jobs} jobs). Pitwall keeps 90 days, so these fill in over time.</p>`
     : "";
+  // Draw from the first day that has jobs (two weeks at least), so young history isn't a row of gaps.
+  const first = ins.daily.findIndex((d) => d.jobs);
+  const skip = Math.max(0, Math.min(first, ins.daily.length - 14));
+  const span = { ...ins, daily: ins.daily.slice(skip), days: ins.daily.length - skip };
   return `${building}
     <div class="i-tiles card">
       ${tile(`Pass rate, last ${ins.half} days`, ins.recent.passRate, ins.before.passRate, pct, true, ins.half)}
@@ -118,18 +122,20 @@ export function insights(ins, now) {
       ${tile(`Typical run, last ${ins.half} days`, ins.recent.runP50, ins.before.runP50, dur, false, ins.half)}
     </div>
     <section class="card i-daily">
-      <h2>Day by day <span class="count">last ${ins.days} days</span></h2>
+      <h2>Day by day <span class="count">last ${span.days} days</span></h2>
       <div class="i-charts">
-        ${dailyChart("Pass rate", ins, (d) => d.passRate, pct, { max: 1 })}
-        ${dailyChart("Typical wait", ins, (d) => d.waitP50, dur)}
-        ${dailyChart("Typical run", ins, (d) => d.runP50, dur)}
+        ${dailyChart("Pass rate", span, (d) => d.passRate, pct, { max: 1 })}
+        ${dailyChart("Typical wait", span, (d) => d.waitP50, dur)}
+        ${dailyChart("Typical run", span, (d) => d.runP50, dur)}
       </div>
       ${dailyTable(ins)}
     </section>
     <div class="i-two">
-      <section class="card"><h2>Flaky jobs <span class="count">failed and passed on the same commit</span></h2>${flaky(ins, now)}</section>
+      <div class="i-stack">
+        <section class="card"><h2>Flaky jobs <span class="count">failed and passed on the same commit</span></h2>${flaky(ins, now)}</section>
+        <section class="card"><h2>When jobs wait <span class="count">by hour a job was queued</span></h2>${hours(ins)}</section>
+      </div>
       <section class="card"><h2>Slowest steps <span class="count">typical time in passing jobs</span></h2>${steps(ins)}</section>
     </div>
-    <section class="card"><h2>When jobs wait <span class="count">by hour a job was queued</span></h2>${hours(ins)}</section>
     <section class="card"><h2>What jobs use <span class="count">sampled from the runner pod while it ran</span></h2>${usage(ins)}</section>`;
 }

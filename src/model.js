@@ -131,7 +131,9 @@ export function buildModel(data, now, windowMs) {
       lanes[li].push(s);
     }
 
-    return { ...T, nodes, waiting, queue, lanes, spans, slots, runningCount: running.length };
+    // Busy means a bay is taken, so a runner pod still picking up its job counts too.
+    const busyBays = nodes.reduce((sum, n) => sum + n.busy, 0);
+    return { ...T, nodes, waiting, queue, lanes, spans, slots, runningCount: nodes.length ? busyBays : running.length };
   });
 
   // ---- Metrics for the window, across all targets
@@ -157,11 +159,12 @@ export function buildModel(data, now, windowMs) {
     const js = (data.jobs[`${owner}/${name}`] ?? []).map((j) => ({ ...j, repo: name, repoFull: `${owner}/${name}`, kind: kind(j) }));
     const done = js.filter(counted);
     const pass = done.filter((j) => j.kind === "success").length;
+    const ran = js.filter((j) => j.kind !== "queued"); // waiting jobs belong to the queue, not to history
     return {
-      name, url, jobs: js,
+      name, url, jobs: js, ran,
       running: js.filter((j) => j.kind === "running").length,
       queued: js.filter((j) => j.kind === "queued").length,
-      last: js[0],
+      last: ran[0] ?? js[0],
       passRate: done.length ? pass / done.length : NaN,
       runP50: median(done.map(runMs).filter((x) => x > 0)),
       waitP50: median(js.filter((j) => j.startedAt).map(waitMs).filter((x) => x >= 0)),

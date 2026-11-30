@@ -39,18 +39,18 @@ function bay(b, i, loading, ui) {
     : `<div class="track${Number.isFinite(b.expected) ? "" : " unknown"}"><i data-progress="${b.since}" data-exp="${b.expected}"></i></div>`;
   const u = b.pod?.usage;
   const useLine = u ? `<span class="bay-use num" title="This runner pod's CPU and memory right now">${(u.cpuM / 1000).toFixed(2)} cores · ${(u.mem / 2 ** 30).toFixed(1)} GB</span>` : "";
-  const stepLine = st?.current || u
-    ? `<div class="bay-step">${st?.current ? `<span class="num">${st.currentIndex + 1}/${st.total}</span><span class="bay-step-name">${esc(st.current)}</span>` : ""}${useLine}</div>`
+  const stepLine = st?.current
+    ? `<div class="bay-step"><span class="num">${st.currentIndex + 1}/${st.total}</span><span class="bay-step-name">${esc(st.current)}</span></div>`
     : "";
   return `<article class="bay busy">
-    <header>${n}<span class="state"><i class="pulse"></i>Running</span>${j ? act(ui, "cancelRun", j, "danger quiet") : ""}<span class="clock num" data-clock="${b.since}"></span></header>
+    <header>${n}<span class="bay-state"><span class="state"><i class="pulse"></i>${j ? "Running" : "Starting"}</span>${j ? act(ui, "cancelRun", j, "danger quiet") : ""}</span><span class="clock num" data-clock="${b.since}"></span></header>
     <div class="bay-body">
       <div class="bay-repo">${esc(b.repo)}</div>
       <div class="bay-job">${j ? link(j.url, j.name) : `<span class="dim">${loading ? "Loading job…" : "Starting runner…"}</span>`}</div>
       <div class="bay-meta">${j ? `<span class="branch">${esc(j.branch)}</span><span class="title">${esc(j.title)}</span>` : `<span class="branch">${esc(b.pod.name)}</span>`}</div>
     </div>
     ${stepLine}
-    <footer>${bar}<span class="eta num" data-left="${b.since}" data-exp="${b.expected}"></span></footer>
+    <footer>${bar}<div class="bay-foot">${useLine}<span class="eta num" data-left="${b.since}" data-exp="${b.expected}"></span></div></footer>
   </article>`;
 }
 
@@ -114,10 +114,13 @@ export function hero(m) {
   const next = q.length ? Math.min(...q.map((x) => x.startsAt)) : null;
   const oldest = q.length ? Math.min(...q.map((x) => x.since)) : null;
   const last = m.lastFinished;
+  const busyCell = cell(`${m.runningCount}<small>/${m.totalSlots}</small>`, "bays busy", free > 0 ? `${free} free` : "all in use");
+  // The Pi answers before GitHub does: show its bays now and hold the other cells' places.
+  if (m.loading) return busyCell + Array.from({ length: 3 }, () => `<div class="hero-cell">${sk("sk-hero")}${sk("sk-k")}</div>`).join("");
   return (
-    cell(`${m.runningCount}<small>/${m.totalSlots}</small>`, "bays busy", free > 0 ? `${free} free` : "all in use") +
+    busyCell +
     cell(q.length, q.length === 1 ? "job waiting" : "jobs waiting", q.length ? `<span data-until="${next}"${free > 0 ? "" : ' data-busy="1"'}></span>` : "the queue is empty") +
-    cell(q.length ? `<span data-elapsed="${oldest}"></span>` : "—", "longest wait", q.length ? `${esc(q[0].job.repo)} · ${esc(q[0].job.name)}` : "nothing is waiting") +
+    cell(q.length ? `<span data-elapsed="${oldest}" data-coarse="1"></span>` : "—", "longest wait", q.length ? `${esc(q[0].job.repo)} · ${esc(q[0].job.name)}` : "nothing is waiting") +
     (last
       ? `<div class="hero-cell hero-last"><div class="hero-v">${chip(last.kind)}</div><div class="hero-k">last finished · <span data-ago="${Date.parse(last.completedAt)}"></span></div><div class="hero-sub">${esc(last.repo)} · ${link(last.url, last.name)}</div></div>`
       : "")
@@ -169,9 +172,8 @@ function queueList(q, allBusy) {
       return `<li>
       <span class="q-pos num">${i + 1}</span>
       <div class="q-main">
-        <div class="q-line"><span class="q-repo">${esc(j.repo)}</span><span class="branch">${esc(j.branch)}</span></div>
-        <div class="q-sub"><span class="q-title">${esc(j.title)}</span></div>
-        <div class="q-sub"><span class="dim">${esc(j.event.replace("_", " "))}</span><span class="q-wait num" data-elapsed="${items[0].since}" data-warn="600000"></span></div>
+        <div class="q-line"><span class="q-repo">${esc(j.repo)}</span><span class="branch">${esc(j.branch)}</span><span class="q-wait num" data-elapsed="${items[0].since}" data-warn="3600000"></span></div>
+        <div class="q-title" title="${esc(j.event.replace("_", " "))}">${esc(j.title)}</div>
         <ul class="q-jobs">${items
           .map(({ job, startsAt }) => `<li>${link(job.url, job.name, "q-job")}<span class="q-eta" data-until="${startsAt}"${allBusy ? ' data-busy="1"' : ""}></span></li>`)
           .join("")}</ul>
@@ -182,6 +184,7 @@ function queueList(q, allBusy) {
 }
 
 export function queue(m) {
+  if (m.loading) return `<div class="q-empty"><b>Loading the queue…</b><span>Waiting for GitHub's first answer.</span></div>`;
   if (!m.queueCount) return `<div class="q-empty"><b>Nothing waiting</b><span>New jobs start as soon as a bay is free.</span></div>`;
   const allBusy = (T) => T.runningCount >= T.slots;
   if (!m.multi) return queueList(m.targets[0].queue, allBusy(m.targets[0]));
@@ -305,15 +308,19 @@ export function repos(m, open, showAll, ui) {
       const row = `<div class="r-row${isOpen ? " open" : ""}" data-repo="${esc(r.name)}" role="button" tabindex="0" aria-expanded="${isOpen}">
         <div class="r-name"><span class="caret"></span>${esc(r.name)}${live}</div>
         <div class="r-latest">${chip(r.last.kind)}<span class="branch">${esc(r.last.branch)}</span></div>
-        <div class="r-strip" role="img" aria-label="${esc(stripSummary(r.jobs))}">${strip(r.jobs)}</div>
+        <div class="r-strip" role="img" aria-label="${esc(stripSummary(r.ran))}">${strip(r.ran)}</div>
         <div class="r-num num">${pct(r.passRate)}</div>
         <div class="r-num num hide-md">${dur(r.runP50)}</div>
         <div class="r-num dim hide-sm" data-ago="${r.lastAt}"></div>
       </div>`;
       if (!isOpen) return row;
-      const shown = showAll.has(r.name) ? r.jobs : r.jobs.slice(0, JOBS_SHOWN);
-      const more = r.jobs.length > shown.length
-        ? `<button type="button" class="j-more" data-more="${esc(r.name)}">Show all ${r.jobs.length} jobs</button>`
+      // Waiting jobs are listed once, in the queue; this list is what ran.
+      const shown = showAll.has(r.name) ? r.ran : r.ran.slice(0, JOBS_SHOWN);
+      const more = r.ran.length > shown.length
+        ? `<button type="button" class="j-more" data-more="${esc(r.name)}">Show all ${r.ran.length} jobs</button>`
+        : "";
+      const queued = r.queued
+        ? `<button type="button" class="j-more j-queued" data-open-queue>${r.queued} waiting in the queue</button>`
         : "";
       const jobs = shown
         .map((j) => `<div class="j-row">
@@ -330,7 +337,7 @@ export function repos(m, open, showAll, ui) {
           <span class="j-acts">${jobActions(ui, j)}</span>
         </div>`)
         .join("");
-      return row + `<div class="r-detail">${jobs}${more}</div>`;
+      return row + `<div class="r-detail">${queued}${jobs}${more}</div>`;
     })
     .join("");
   const quiet = m.quietRepos.length
@@ -370,7 +377,7 @@ export function tick(root, now) {
   for (const el of root.querySelectorAll("[data-ago]")) el.textContent = el.dataset.ago ? ago(+el.dataset.ago, now) : "…";
   for (const el of root.querySelectorAll("[data-elapsed]")) {
     const d = now - +el.dataset.elapsed;
-    el.textContent = el.dataset.warn ? `waiting ${approx(d)}` : dur(d);
+    el.textContent = el.dataset.warn ? `waiting ${approx(d)}` : el.dataset.coarse && d >= 60e3 ? approx(d) : dur(d);
     if (el.dataset.warn) el.classList.toggle("long", d > +el.dataset.warn);
   }
   for (const el of root.querySelectorAll("[data-until]")) {

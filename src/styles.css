@@ -778,3 +778,32 @@ pre + .log-skip { border-bottom: 0; border-top: 1px dashed var(--line-2); }
 
 /* Timeline bars keep a hairline of track between them, so back-to-back jobs stay distinct. */
 .tl-bar { box-shadow: 0 0 0 1px var(--sunken); }
+
+/* ---------- Bay header and footer ---------- */
+
+/* Cancel takes the place of the state label on hover, so the header never has to make room for it. */
+.bay-n { white-space: nowrap; flex: none; }
+.bay-state { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.bay .act.quiet { position: absolute; left: -6px; top: 50%; transform: translateY(-50%); pointer-events: none; background: var(--surface); }
+.bay:hover .act.quiet, .bay:focus-within .act.quiet, .bay .act.armed { pointer-events: auto; }
+.bay:hover .state, .bay:focus-within .state, .bay-state:has(.armed) .state { visibility: hidden; }
+@media (hover: none) { .bay .state { visibility: hidden; } .bay .act.quiet { pointer-events: auto; } }
+
+.bay footer { display: block; }
+.bay-foot { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 8px; }
+.bay-use { margin-left: 0; padding-left: 0; }
+.eta { min-width: 0; margin-left: auto; }
+.sk-hero { width: 96px; height: 44px; border-radius: 8px; }
+
+/* ---------- Queue pushes: one header line, then the jobs ---------- */
+
+.q-line .branch { flex: 0 1 auto; min-width: 0; }
+.q-line .q-wait { margin-left: auto; flex: none; padding-left: 8px; }
+.q-title { font-size: 12px; margin-top: 2px; white-space: nowrap; }
+.q-jobs { margin-top: 8px; padding-top: 8px; }
+.j-queued { padding-top: 4px; padding-bottom: 8px; }
+
+/* Daily bars stay thin when only a couple of weeks are drawn. */
+.i-col { justify-content: center; }
+.i-col i { max-width: 14px; }
+.i-stack { display: grid; gap: 24px; min-width: 0; }
