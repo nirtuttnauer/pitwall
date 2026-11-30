@@ -37,6 +37,11 @@ export function ago(ms, now) {
   return `${Math.floor(d / 864e5)}d ago`;
 }
 
-export const hourLabel = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric" }).replace(/\s/g, "").toLowerCase();
+// Timeline ticks: "3pm" on 12-hour clocks, "15:00" on 24-hour ones.
+const hour12 = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
+export const hourLabel = (ms) =>
+  hour12
+    ? new Date(ms).toLocaleTimeString("en-US", { hour: "numeric" }).replace(/\s/g, "").toLowerCase()
+    : new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 export const timeLabel = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 export const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "—");

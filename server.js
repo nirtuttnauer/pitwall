@@ -28,10 +28,7 @@ const sshOpts = [
   "-o", "ControlPath=/tmp/pi-ci-%C", // macOS caps socket paths at ~104 chars, so not $TMPDIR
   "-o", "ControlPersist=120",
 ];
-const remote = `export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-echo '{"ars":'; kubectl get autoscalingrunnersets -A -o json
-echo ',"pods":'; kubectl get pods -A -o json
-echo '}'`;
+const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
 
 async function piSnapshot() {
   const errs = [];

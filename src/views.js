@@ -2,7 +2,7 @@
 // anything that moves with the clock is left as a data-* attribute for tick() to fill.
 
 import { esc, approx, hourLabel, pct, dur, ago, timeLabel, clock } from "./format.js";
-import { KIND_LABEL, waitMs, runMs } from "./model.js";
+import { KIND_LABEL, waitMs, runMs, stepInfo } from "./model.js";
 
 const link = (href, text, cls = "") => `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noreferrer">${esc(text)}</a>`;
 const chip = (k) => `<span class="chip ${k}">${KIND_LABEL[k]}</span>`;
@@ -20,21 +20,47 @@ export function bays(m) {
         </article>`;
       }
       const j = b.job;
-      const hasEta = Number.isFinite(b.expected);
+      const st = j && stepInfo(j);
+      // Steps are the truest progress; fall back to elapsed vs typical run time.
+      const bar = st
+        ? `<div class="steps" role="img" aria-label="Step ${st.currentIndex + 1} of ${st.total}">${st.steps
+            .map((s) => `<i class="${s.status === "in_progress" ? "current" : s.conclusion === "failure" ? "failed" : s.status === "completed" ? "done" : "pending"}" title="${esc(s.name)}"></i>`)
+            .join("")}</div>`
+        : `<div class="track${Number.isFinite(b.expected) ? "" : " unknown"}"><i data-progress="${b.since}" data-exp="${b.expected}"></i></div>`;
+      const stepLine = st?.current
+        ? `<div class="bay-step"><span class="num">${st.currentIndex + 1}/${st.total}</span>${esc(st.current)}</div>`
+        : "";
       return `<article class="bay busy">
         <header>${n}<span class="state"><i class="pulse"></i>Running</span><span class="clock num" data-clock="${b.since}"></span></header>
         <div class="bay-body">
           <div class="bay-repo">${esc(b.repo)}</div>
-          <div class="bay-job">${j ? link(j.url, j.name) : `<span class="dim">Starting runner…</span>`}</div>
+          <div class="bay-job">${j ? link(j.url, j.name) : `<span class="dim">${m.loading ? "Loading job…" : "Starting runner…"}</span>`}</div>
           <div class="bay-meta">${j ? `<span class="branch">${esc(j.branch)}</span><span class="title">${esc(j.title)}</span>` : `<span class="branch">${esc(b.pod.name)}</span>`}</div>
         </div>
+        ${stepLine}
         <footer>
-          <div class="track${hasEta ? "" : " unknown"}"><i data-progress="${b.since}" data-exp="${b.expected}"></i></div>
+          ${bar}
           <span class="eta num" data-left="${b.since}" data-exp="${b.expected}"></span>
         </footer>
       </article>`;
     })
     .join("");
+}
+
+// ---------- Pi vitals (header) ----------
+
+export function vitals(v) {
+  if (!v) return "";
+  const perCore = v.load / v.cpus;
+  const temp = Number.isFinite(v.tempMilliC) ? v.tempMilliC / 1000 : NaN;
+  const mem = 1 - v.memAvailable / v.memTotal;
+  const item = (label, value, level, title) =>
+    `<span class="vital ${level}" title="${esc(title)}"><span class="vital-k">${label}</span><span class="num">${value}</span></span>`;
+  return [
+    item("load", v.load.toFixed(1), perCore > 1.5 ? "hot" : perCore > 0.9 ? "warm" : "", `1-minute load average on ${v.cpus} cores (${perCore.toFixed(1)} per core)`),
+    Number.isFinite(temp) && item("temp", `${Math.round(temp)}°`, temp > 75 ? "hot" : temp > 65 ? "warm" : "", "CPU temperature"),
+    item("mem", pct(mem), mem > 0.9 ? "hot" : mem > 0.8 ? "warm" : "", `${(v.memTotal * mem / 2 ** 30).toFixed(1)} of ${(v.memTotal / 2 ** 30).toFixed(1)} GB in use`),
+  ].filter(Boolean).join("");
 }
 
 // ---------- Queue ----------
@@ -123,6 +149,7 @@ export function tooltip(s, now) {
   return `<div class="tip-top">${chip(j.kind)}<span class="dim">${timeLabel(s.start)}</span></div>
     <div class="tip-title">${esc(j.repo)} · ${esc(j.name)}</div>
     <div class="tip-sub">${esc(j.branch)}</div>
+    ${stepInfo(j)?.failed ? `<div class="tip-fail">Failed at ${esc(stepInfo(j).failed)}</div>` : ""}
     <div class="tip-grid"><span>Waited</span><b class="num">${dur(waitMs(j))}</b><span>Ran</span><b class="num">${ran}</b></div>`;
 }
 
@@ -160,7 +187,11 @@ export function repos(m, open, showAll) {
       const jobs = shown
         .map((j) => `<div class="j-row">
           ${chip(j.kind)}
-          <div class="j-name">${link(j.url, j.name)}<span class="j-title">${esc(j.title)}</span></div>
+          <div class="j-name">${link(j.url, j.name)}${
+            stepInfo(j)?.failed
+              ? `<span class="j-fail">at ${esc(stepInfo(j).failed)}</span>`
+              : `<span class="j-title">${esc(j.title)}</span>`
+          }</div>
           <span class="branch hide-sm">${esc(j.branch)}</span>
           <span class="num dim hide-md">${j.startedAt ? `waited ${dur(waitMs(j))}` : ""}</span>
           <span class="num">${j.completedAt ? dur(runMs(j)) : j.startedAt ? `<span data-elapsed="${Date.parse(j.startedAt)}"></span>…` : ""}</span>
@@ -176,12 +207,26 @@ export function repos(m, open, showAll) {
   return `<div class="r-head"><span>Repo</span><span>Latest</span><span>Last 16 jobs</span><span class="r">Passed</span><span class="r hide-md">Typical run</span><span class="r hide-sm">Last job</span></div>${rows}${quiet}`;
 }
 
+// ---------- First load ----------
+// Placeholders shaped like the real sections while GitHub's first fetch runs.
+
+const sk = (cls) => `<span class="sk ${cls}"></span>`;
+export const skeleton = {
+  stats: () => Array.from({ length: 5 }, () => `<div class="stat">${sk("sk-v")}${sk("sk-k")}</div>`).join(""),
+  timeline: (slots) =>
+    Array.from({ length: slots }, (_, i) => `<div class="tl-lane"><span class="tl-label">Bay ${i + 1}</span><div class="tl-track sk"></div></div>`).join("") +
+    `<div class="tl-axis"><span class="tl-label"></span><div class="tl-ticks"><span class="now loading-note" style="left:100%">loading GitHub history…</span></div></div>`,
+  repos: () =>
+    `<div class="r-head"><span>Repo</span><span>Latest</span><span>Last 16 jobs</span><span class="r">Passed</span><span class="r hide-md">Typical run</span><span class="r hide-sm">Last job</span></div>` +
+    Array.from({ length: 4 }, () => `<div class="r-row sk-row">${sk("sk-name")}${sk("sk-chip")}${sk("sk-strip")}${sk("sk-num")}<span class="hide-md">${sk("sk-num")}</span><span class="hide-sm">${sk("sk-num")}</span></div>`).join(""),
+};
+
 // ---------- Clock-driven text ----------
 
 /** Fill every clock-relative element under root. Cheap enough to run each second. */
 export function tick(root, now) {
   for (const el of root.querySelectorAll("[data-clock]")) el.textContent = clock(now - +el.dataset.clock);
-  for (const el of root.querySelectorAll("[data-ago]")) el.textContent = ago(+el.dataset.ago, now);
+  for (const el of root.querySelectorAll("[data-ago]")) el.textContent = el.dataset.ago ? ago(+el.dataset.ago, now) : "…";
   for (const el of root.querySelectorAll("[data-elapsed]")) {
     const d = now - +el.dataset.elapsed;
     el.textContent = el.dataset.warn ? `waiting ${approx(d)}` : dur(d);

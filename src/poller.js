@@ -4,7 +4,10 @@
 //   piSnapshot() -> { host, stdout }   kubectl JSON from the Pi (throws with a readable message)
 //   ghToken()    -> string             a GitHub token (from `gh auth token`)
 
-export const DEFAULTS = { label: "pi-k3s", slots: 2, runsPerRepo: 30, piEveryMs: 5_000, ghEveryMs: 15_000 };
+/** "Run actions/checkout@3d3c…" -> "actions/checkout" */
+const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").replace(/^Run (\S+?)@v[\d.]+$/, "$1");
+
+export const DEFAULTS ={ label: "pi-k3s", slots: 2, runsPerRepo: 30, piEveryMs: 5_000, ghEveryMs: 15_000 };
 
 export function createPoller({ piSnapshot, ghToken, fetch = globalThis.fetch, headers = {}, onRepos, repos = [], ...opts }) {
   const cfg = { ...DEFAULTS, ...opts };
@@ -37,7 +40,7 @@ export function createPoller({ piSnapshot, ghToken, fetch = globalThis.fetch, he
           startedAt: p.status.startTime || p.metadata.creationTimestamp,
           ready: (p.status.containerStatuses || []).every((c) => c.ready),
         }));
-      state.pi = { host, ok: true, error: null, checkedAt: Date.now(), pods, slots: cfg.slots };
+      state.pi = { host, ok: true, error: null, checkedAt: Date.now(), pods, slots: cfg.slots, vitals: data.vitals ?? null };
       if (JSON.stringify(repos) !== JSON.stringify(state.repos)) {
         state.repos = repos;
         onRepos?.(repos);
@@ -116,6 +119,10 @@ export function createPoller({ piSnapshot, ghToken, fetch = globalThis.fetch, he
           completedAt: j.completed_at,
           runner: j.runner_name || null,
           url: j.html_url,
+          // Cleanup steps ("Post …", "Complete job") would only pad the count.
+          steps: (j.steps || [])
+            .filter((s) => !/^(Post |Complete job)/.test(s.name))
+            .map((s) => ({ name: stepName(s.name), status: s.status, conclusion: s.conclusion })),
         }));
       jobCache.set(r.id, { done: r.status === "completed", jobs: mine });
       return mine;

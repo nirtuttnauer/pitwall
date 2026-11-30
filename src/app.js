@@ -1,6 +1,7 @@
 // Pi CI page: picks a data source, builds the model, and patches each section.
 
-import { buildModel } from "./model.js";
+import { buildModel, kind, stepInfo, runMs } from "./model.js";
+import { dur } from "./format.js";
 import * as view from "./views.js";
 
 const $ = (id) => document.getElementById(id);
@@ -56,6 +57,7 @@ function render() {
 
   // Connection
   $("host").textContent = pi.host || "my-pi";
+  patch($("vitals"), pi.ok ? view.vitals(pi.vitals) : "");
   setLink($("l-pi"), pi, `Pi reachable over ${pi.host}`);
   setLink($("l-gh"), github, `GitHub · ${github.rateRemaining ?? "?"} API calls left this hour`);
   const errs = [
@@ -72,18 +74,28 @@ function render() {
   $("queue-badge").textContent = m.queue.length || "";
   patch($("queue"), view.queue(m));
   patch($("windows"), view.activityHead(windowKey));
-  patch($("metrics"), view.metrics(m));
-  // Bar positions depend on the time, so redraw the timeline once a minute or when jobs change.
   const tl = $("timeline");
-  const tlSig = `${windowKey}|${Math.floor(t / 60e3)}|${sig(m.lanes)}`;
-  if (tl._sig !== tlSig) {
-    tl._sig = tlSig;
-    patch(tl, view.timeline(m, t));
+  if (!github.checkedAt) {
+    // First GitHub fetch still running: show placeholders, not zeros.
+    patch($("metrics"), view.skeleton.stats());
+    patch(tl, view.skeleton.timeline(m.slots));
+    tl._sig = null;
+    patch($("repos"), view.skeleton.repos());
+  } else {
+    patch($("metrics"), view.metrics(m));
+    // Bar positions depend on the time, so redraw the timeline once a minute or when jobs change.
+    const tlSig = `${windowKey}|${Math.floor(t / 60e3)}|${sig(m.lanes)}`;
+    if (tl._sig !== tlSig) {
+      tl._sig = tlSig;
+      patch(tl, view.timeline(m, t));
+    }
+    patch($("repos"), view.repos(m, open, showAll));
   }
-  patch($("repos"), view.repos(m, open, showAll));
-  $("updated").dataset.ago = Math.max(pi.checkedAt || 0, github.checkedAt || 0);
+  const checked = Math.max(pi.checkedAt || 0, github.checkedAt || 0);
+  if (checked) $("updated").dataset.ago = checked;
 
   updateChrome(m);
+  notifyFinished();
 }
 
 const sig = (lanes) => lanes.map((l) => l.map((s) => `${s.job.id}:${s.job.kind}:${s.end}`).join(",")).join("|");
@@ -103,6 +115,46 @@ function updateChrome(m) {
   const win = tauri.window.getCurrentWindow();
   win.setTitle(m.runningCount || m.queue.length ? `Pi CI · ${m.runningCount} running · ${m.queue.length} queued` : "Pi CI").catch(() => {});
   win.setBadgeCount(m.queue.length || undefined).catch(() => {});
+}
+
+// ---------- Notifications (app only) ----------
+// One per job that finishes while the app watches it run. History never notifies.
+
+const lastKind = new Map(); // job id -> kind at the previous poll
+let notifyReady = false;
+
+async function setupNotifications() {
+  if (!tauri) return;
+  const { invoke } = tauri.core;
+  try {
+    let granted = await invoke("plugin:notification|is_permission_granted");
+    if (!granted) granted = (await invoke("plugin:notification|request_permission")) === "granted";
+    notifyReady = !!granted;
+  } catch {
+    notifyReady = false;
+  }
+}
+setupNotifications();
+
+function notifyFinished() {
+  if (!tauri || !data?.github.checkedAt) return;
+  const first = lastKind.size === 0;
+  for (const [full, jobs] of Object.entries(data.jobs)) {
+    for (const j of jobs) {
+      const k = kind(j), prev = lastKind.get(j.id);
+      lastKind.set(j.id, k);
+      if (first || !notifyReady || !(prev === "running" || prev === "queued")) continue;
+      if (k !== "success" && k !== "failure") continue;
+      const repo = full.split("/")[1];
+      const failedAt = stepInfo(j)?.failed;
+      tauri.core.invoke("plugin:notification|notify", {
+        options: {
+          title: `${k === "success" ? "Passed" : "Failed"}: ${repo} · ${j.name}`,
+          body: k === "failure" && failedAt ? `Failed at ${failedAt} · ${j.branch}` : `${j.branch} · ran ${dur(runMs(j))}`,
+        },
+      }).catch(() => {});
+    }
+  }
 }
 
 // ---------- Queue rail ----------

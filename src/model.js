@@ -19,6 +19,21 @@ export function kind(j) {
 }
 export const KIND_LABEL = { running: "Running", queued: "Queued", success: "Passed", failure: "Failed", cancelled: "Cancelled", skipped: "Skipped" };
 
+/** Where a job is in its steps: { total, done, current, currentIndex, failed } or null. */
+export function stepInfo(j) {
+  const steps = j.steps ?? [];
+  if (!steps.length) return null;
+  const currentIndex = steps.findIndex((s) => s.status === "in_progress");
+  return {
+    steps,
+    total: steps.length,
+    done: steps.filter((s) => s.status === "completed").length,
+    currentIndex,
+    current: steps[currentIndex]?.name ?? null,
+    failed: steps.find((s) => s.conclusion === "failure")?.name ?? null,
+  };
+}
+
 const counted = (j) => j.status === "completed" && j.conclusion !== "skipped" && j.conclusion !== "cancelled";
 export const waitMs = (j) => t(j.startedAt) - t(j.createdAt);
 export const runMs = (j) => t(j.completedAt) - t(j.startedAt);
@@ -120,5 +135,5 @@ export function buildModel(data, now, windowMs) {
     .sort((a, b) => (b.running + b.queued > 0) - (a.running + a.queued > 0) || b.lastAt - a.lastAt);
   const quietRepos = repos.filter((r) => !r.jobs.length);
 
-  return { slots, bays, queue, lanes, from, metrics, activeRepos, quietRepos, expected, runningCount: running.length };
+  return { loading: !data.github.checkedAt, slots, bays, queue, lanes, from, metrics, activeRepos, quietRepos, expected, runningCount: running.length };
 }

@@ -67,7 +67,7 @@ button { font: inherit; color: inherit; }
 
 /* Shell: the dashboard, plus the queue rail on the right that opens and closes. */
 .shell { display: flex; min-height: 100vh; }
-.wrap { flex: 1; min-width: 0; max-width: 1160px; margin: 0 auto; padding: 26px 28px 72px; display: grid; gap: 28px; align-content: start; }
+.wrap { container: main / inline-size; flex: 1; min-width: 0; max-width: 1160px; margin: 0 auto; padding: 26px 28px 72px; display: grid; gap: 28px; align-content: start; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 
 h2 {
@@ -128,7 +128,7 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
 /* ---------- Bays: side by side in one row ---------- */
 
 .bays { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
-.bay { display: flex; flex-direction: column; }
+.bay { display: flex; flex-direction: column; min-width: 0; }
 .bay footer { margin-top: auto; padding-top: 14px; }
 
 .bay {
@@ -395,7 +395,8 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
   .rail-closed .scrim { opacity: 0; pointer-events: none; }
 }
 
-@media (max-width: 960px) {
+@container main (max-width: 900px) {
+  .updated { display: none; }
   .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 16px; }
   .stat:nth-child(4) { border-left: 0; padding-left: 0; }
   .hide-md { display: none; }
@@ -405,7 +406,8 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
 }
 @media (max-width: 640px) {
   .wrap { padding: 20px 16px 56px; gap: 24px; }
-  .updated { display: none; }
+}
+@container main (max-width: 620px) {
   .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .stat:nth-child(odd) { border-left: 0; padding-left: 0; }
   .stat:nth-child(4) { border-left: 1px solid var(--line); padding-left: 16px; }
@@ -422,3 +424,48 @@ h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Steps, vitals, failure notes ---------- */
+
+.bay-step {
+  display: flex; gap: 8px; align-items: baseline; margin-top: 12px;
+  font-size: 13px; color: var(--ink); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.bay-step .num { font-size: 12px; color: var(--run-ink); flex: none; }
+.steps { flex: 1; display: flex; gap: 3px; height: 6px; }
+.steps i { flex: 1; border-radius: 2px; background: color-mix(in srgb, var(--run) 14%, var(--sunken)); }
+.steps i.done { background: color-mix(in srgb, var(--run) 75%, transparent); }
+.steps i.current { background: var(--run); animation: breathe 1.4s ease-in-out infinite; }
+.steps i.failed { background: var(--fail); }
+
+.vitals { display: inline-flex; gap: 12px; margin-left: 6px; }
+.vital { display: inline-flex; gap: 5px; align-items: baseline; font-size: 12px; color: var(--ink-2); }
+.vital-k { color: var(--ink-3); font-size: 11px; }
+.vital.warm .num { color: var(--run-ink); }
+.vital.hot .num { color: var(--fail-ink); font-weight: 600; }
+.vital.hot .vital-k { color: var(--fail-ink); }
+
+.tip-fail { margin-top: 6px; color: var(--fail-ink); }
+.j-fail { color: var(--fail-ink); overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- Loading placeholders ---------- */
+
+.sk {
+  display: block; border-radius: 4px;
+  background: linear-gradient(90deg, var(--sunken) 0%, color-mix(in srgb, var(--ink) 7%, var(--sunken)) 50%, var(--sunken) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.sk-v { width: 64px; height: 24px; }
+.sk-k { width: 80px; height: 10px; margin-top: 8px; }
+.sk-name { width: 110px; height: 12px; }
+.sk-chip { width: 120px; height: 14px; }
+.sk-strip { width: 157px; height: 18px; }
+.sk-num { width: 40px; height: 10px; margin-left: auto; }
+.sk-row { cursor: default; }
+.sk-row:hover { background: none; }
+.loading-note { font-family: var(--sans); white-space: nowrap; }
+
+@container main (max-width: 900px) { .vitals .vital:nth-child(3) { display: none; } }
+@container main (max-width: 620px) { .vitals { display: none; } }

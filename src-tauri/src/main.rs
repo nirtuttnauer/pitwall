@@ -1,6 +1,6 @@
 // Pi CI desktop app. The page (../src) does all polling and rendering; this side only
 // exposes two fixed commands, so the webview can never run anything else:
-//   pi_snapshot  — SSH to the Pi and return the runner scale sets and pods as JSON
+//   pi_snapshot  — SSH to the Pi and return its runner scale sets, pods and vitals as JSON
 //   gh_token     — the token from `gh auth token`, for GitHub API calls
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -8,10 +8,8 @@ use serde::Serialize;
 use std::path::Path;
 use std::process::Command;
 
-const REMOTE: &str = "export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
-echo '{\"ars\":'; kubectl get autoscalingrunnersets -A -o json
-echo ',\"pods\":'; kubectl get pods -A -o json
-echo '}'";
+/// Runs on the Pi; the same script the browser server uses.
+const REMOTE: &str = include_str!("../../pi-snapshot.sh");
 
 #[derive(Serialize)]
 struct Snapshot {
@@ -91,6 +89,7 @@ async fn gh_token() -> Result<String, String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![pi_snapshot, gh_token])
         .run(tauri::generate_context!())
         .expect("error while running Pi CI");
