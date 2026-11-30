@@ -1,0 +1,28 @@
+name: Something is wrong
+description: Pitwall shows the wrong thing, or an error
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Which version
+      options: [Desktop app, Browser (npm start)]
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Pitwall version and OS
+      placeholder: 0.2.0 on macOS 15
+  - type: textarea
+    attributes:
+      label: The error shown under the target or in the banner, if any
+      description: Remove host names or repo names you'd rather not share.
+      render: text
+  - type: input
+    attributes:
+      label: Cluster
+      placeholder: k3s 1.31 on a Raspberry Pi 5, ARC 0.12

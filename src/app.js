@@ -32,7 +32,22 @@ const tauri = window.__TAURI__;
 let config = emptyConfig();
 let readState, loadConfig, saveConfig, doAction, fetchLog, readHistory;
 
-if (tauri) {
+let forcedScreen = null;
+const demo = tauri ? await tauri.core.invoke("demo_mode").catch(() => null) : null;
+
+if (demo) {
+  // Fictional data (PITWALL_DEMO): no ssh, no GitHub, nothing saved.
+  document.documentElement.classList.add("tauri");
+  const d = await import("./demo.js");
+  config = d.demoConfig();
+  readState = async () => d.demoState(Date.now());
+  readHistory = async () => d.demoHistory(Date.now());
+  loadConfig = async () => config;
+  saveConfig = async () => { throw new Error("This is the demo: targets aren't saved."); };
+  doAction = async () => { throw new Error("this is the demo, so nothing was changed"); };
+  fetchLog = async () => d.demoLog();
+  if (demo === "insights") forcedScreen = "insights";
+} else if (tauri) {
   document.documentElement.classList.add("tauri");
   const { invoke } = tauri.core;
   const { createPoller } = await import("./poller.js");
@@ -336,7 +351,7 @@ function toggle(repo) {
 
 // ---------- Screens: Now and Insights ----------
 
-let screen = store.get("pitwall:screen", "now");
+let screen = forcedScreen ?? store.get("pitwall:screen", "now");
 let historyTimer;
 
 async function renderInsights() {
@@ -351,7 +366,7 @@ async function renderInsights() {
 
 function setScreen(next) {
   screen = next === "insights" ? "insights" : "now";
-  store.set("pitwall:screen", screen);
+  if (!forcedScreen) store.set("pitwall:screen", screen);
   $("screen-now").hidden = screen !== "now";
   $("screen-insights").hidden = screen !== "insights";
   for (const b of $("screens").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.screen === screen));
@@ -422,6 +437,32 @@ $("timeline").addEventListener("focusin", (e) => {
   tip.style.transform = `translate(${x}px, ${Math.max(8, b.top - r.height - 10)}px)`;
 });
 $("timeline").addEventListener("focusout", () => (tip.hidden = true));
+
+// ---------- Updates (app only) ----------
+// Checks GitHub Releases at start and every 6 hours; installing is always the user's click.
+
+async function checkForUpdate() {
+  if (!tauri || demo) return;
+  try {
+    const version = await tauri.core.invoke("check_update");
+    $("update").hidden = !version;
+    if (version) $("update").textContent = `Update to ${version}`;
+  } catch {} // offline, or no release published yet
+}
+$("update").addEventListener("click", async () => {
+  $("update").disabled = true;
+  $("update").textContent = "Updating…";
+  try {
+    await tauri.core.invoke("install_update"); // restarts the app when done
+  } catch (e) {
+    $("update").disabled = false;
+    $("update").textContent = "Update failed, try again";
+    ui.error = `Couldn't update: ${String(e?.message ?? e)}`;
+    render();
+  }
+});
+checkForUpdate();
+setInterval(checkForUpdate, 6 * 3600_000);
 
 // ---------- Loops ----------
 

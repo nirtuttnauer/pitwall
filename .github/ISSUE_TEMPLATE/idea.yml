@@ -1,0 +1,10 @@
+name: Idea
+description: Something Pitwall could show or do
+labels: [idea]
+body:
+  - type: textarea
+    attributes:
+      label: What are you trying to find out or do?
+      description: The situation, more than the feature. What do you do today instead?
+    validations:
+      required: true

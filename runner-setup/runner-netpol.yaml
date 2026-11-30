@@ -1,0 +1,33 @@
+# Runner pods may reach the public internet (GitHub, registries, package mirrors) and cluster DNS,
+# but nothing on the home LAN, the Pi itself, other pods, or the Tailscale network.
+# Enforced by k3s's built-in network policy controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runners-internet-only
+  namespace: arc-runners
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []                                   # nothing may connect in to runner pods
+  egress:
+    - to:                                       # cluster DNS only
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+    - to:                                       # public internet, minus every private range
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8                      # private LANs, pod + service CIDRs
+              - 172.16.0.0/12                   # Docker networks on the cluster host
+              - 192.168.0.0/16
+              - 100.64.0.0/10                   # Tailscale
+              - 169.254.0.0/16                  # link-local / metadata
+              - 127.0.0.0/8

@@ -1,5 +1,6 @@
 {
   "name": "pitwall",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -8,7 +9,8 @@
     "dev": "tauri dev",
     "build": "tauri build",
     "test": "node --test test/ && cargo test --quiet --manifest-path src-tauri/Cargo.toml",
-    "test:js": "node --test test/"
+    "test:js": "node --test test/",
+    "demo": "node server.js --demo"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.9.0"

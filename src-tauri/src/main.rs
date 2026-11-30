@@ -6,6 +6,8 @@
 //   job_log       — the end of one job's log, via `gh api`
 //   update_tray   — the menu bar item's title and menu lines
 //   history_load / history_append / history_save — finished jobs, one JSON object per line
+//   check_update / install_update — signed updates from GitHub Releases
+//   demo_mode     — whether PITWALL_DEMO asks for fictional data
 // Hosts and labels are checked here too, so the webview can't pass ssh options.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -189,6 +191,30 @@ async fn job_log(owner: String, repo: String, job_id: u64) -> Result<String, Str
     .map_err(|e| e.to_string())?
 }
 
+/// The version of a newer signed release, if there is one.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    Ok(update.map(|u| u.version))
+}
+
+/// Download the newer release, verify its signature, install it and restart.
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let Some(update) = update else { return Err("Pitwall is already up to date.".into()) };
+    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    app.restart()
+}
+
+/// PITWALL_DEMO=1 shows fictional data; PITWALL_DEMO=insights also opens on Insights.
+#[tauri::command]
+fn demo_mode() -> Option<String> {
+    std::env::var("PITWALL_DEMO").ok().filter(|v| !v.is_empty() && v != "0")
+}
+
 fn history_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(config_path(app)?.with_file_name("history.jsonl"))
 }
@@ -296,8 +322,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            pi_snapshot, gh_token, load_config, save_config, job_log, update_tray, history_load, history_append, history_save
+            pi_snapshot, gh_token, load_config, save_config, job_log, update_tray, history_load, history_append, history_save,
+            check_update, install_update, demo_mode
         ])
         .setup(|app| {
             let menu = tray_menu(app.handle(), &[])?;

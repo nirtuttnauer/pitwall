@@ -3,6 +3,28 @@
 Pitwall is a live dashboard for GitHub Actions jobs on your own Kubernetes runners
 (Actions Runner Controller), built for a Raspberry Pi but works with any cluster.
 
+![Pitwall showing two nodes, three running jobs and their progress](docs/now.jpg)
+
+## Try it in a minute
+
+No cluster needed: this opens the dashboard with fictional data.
+
+```bash
+git clone https://github.com/nirtuttnauer/pitwall && cd pitwall
+npm run demo
+```
+
+Then open http://localhost:4377. With a cluster, the three steps are:
+
+1. Check the [prerequisites](#before-you-start) (runner controller, SSH, kubeconfig, `gh`).
+2. Run `npm start` (browser) or install the desktop app from
+   [Releases](https://github.com/nirtuttnauer/pitwall/releases).
+3. Add your cluster in **Settings**: its SSH host and your `runs-on` label.
+
+No runners yet? [`runner-setup/`](runner-setup/) has the scripts for a k3s cluster.
+
+## What you get
+
 - **Runners** — each target's nodes with their CPU, memory, load and temperature, and
   each node's bays: the job in it, its current step, and time left from that job's
   typical run. Bays per node are sized from the node's CPU and the runner pod's request.
@@ -16,6 +38,8 @@ Pitwall is a live dashboard for GitHub Actions jobs on your own Kubernetes runne
   when jobs wait, and the CPU and memory each job uses.
 - **Actions** — re-run a failed or cancelled job, cancel a run (two clicks), and read a
   failed job's log from where it went wrong, without opening GitHub.
+
+![The Insights screen: trends, flaky jobs and slowest steps](docs/insights.jpg)
 
 The desktop app also notifies you when a job it watched finishes, shows the queue on its
 Dock badge, and lives in the menu bar (running · queued) after you close its window.
@@ -64,7 +88,12 @@ beside it as `history.jsonl`.
 
 ## Run
 
-**Desktop app (Tauri, macOS or Linux).** Also needs [Rust](https://rustup.rs).
+**Desktop app, downloaded.** Get it from
+[Releases](https://github.com/nirtuttnauer/pitwall/releases). It updates itself from there
+(you click to install). The macOS build isn't notarized by Apple, so the first time,
+right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
+
+**Desktop app, from source (macOS or Linux).** Also needs [Rust](https://rustup.rs).
 
 ```bash
 npm install
@@ -96,6 +125,10 @@ CI runs the same on every push.
   `history.js` (stored history), `actions.js`, `log.js`, `settings.js` (targets panel), `config.js` (target format and
   validation), `format.js`, `styles.css`, and the shared `poller.js`
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
+- `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
+- `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
+- `.github/workflows/` — `ci.yml` (tests and a build on every push) and `release.yml`
+  (push a `v*` tag to build the apps and draft a release)
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands (`pi_snapshot`,
   `gh_token`, `load_config`, `save_config`, `job_log`, `update_tray`) and re-checks every host before running

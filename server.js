@@ -16,11 +16,13 @@ import { createPoller } from "./src/poller.js";
 import { validateConfig, isValidHost, emptyConfig } from "./src/config.js";
 import { runAction } from "./src/actions.js";
 import { parseLines, toLines, prune } from "./src/history.js";
+import { demoState, demoHistory, demoConfig, demoLog } from "./src/demo.js";
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, "src");
 const PORT = Number(process.env.PORT || 4377);
+const DEMO = process.argv.includes("--demo") || (process.env.PITWALL_DEMO ?? "0") !== "0"; // fictional data, no ssh or gh
 const DATA = process.env.PITWALL_DATA || HERE; // where config.json and caches live
 const CONFIG = join(DATA, "config.json");
 const REPO_CACHE = join(DATA, ".repos.json");
@@ -75,7 +77,7 @@ const poller = createPoller({
     appendFile(HISTORY, toLines(records).join("\n") + "\n").catch(() => {});
   },
 });
-poller.start();
+if (!DEMO) poller.start();
 
 const LOG_TAIL = 400_000; // characters of a job log sent to the page
 
@@ -116,6 +118,14 @@ async function readBody(req, limit = 64 * 1024) {
 
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
+
+  if (DEMO) {
+    if (path === "/api/state") return json(res, 200, demoState(Date.now()));
+    if (path === "/api/history") return json(res, 200, demoHistory(Date.now()));
+    if (path === "/api/config" && req.method === "GET") return json(res, 200, demoConfig());
+    if (path === "/api/log") { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end(demoLog()); }
+    if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
+  }
 
   if (path === "/api/state") return json(res, 200, { ...poller.state, now: Date.now() });
 
@@ -182,4 +192,4 @@ const server = createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end();
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`Pitwall → http://localhost:${server.address().port}`));
+}).listen(PORT, "127.0.0.1", () => console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`));
