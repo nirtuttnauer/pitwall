@@ -84,10 +84,6 @@ function AppSidebar({ s, m }: { s: State; m: Model | null }) {
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={s.screen === "insights"} onClick={() => setScreen("insights")}><ChartColumn />Insights</SidebarMenuButton>
               </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton aria-expanded={s.queueOpen} title="Show or hide the queue (Q)" onClick={() => setQueueOpen(!s.queueOpen)}><ListOrdered />Queue</SidebarMenuButton>
-                {m && m.queueCount > 0 && <SidebarMenuBadge>{m.queueCount} waiting</SidebarMenuBadge>}
-              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
