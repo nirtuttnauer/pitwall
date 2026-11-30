@@ -97,3 +97,7 @@ The dashboard shows each target's error under its name. Common ones:
 | `No runner scale sets … is Actions Runner Controller installed?` | Install ARC and a scale set, or point the target at the right cluster. |
 | A target works but shows no jobs | The runner label must match your workflows' `runs-on`, and `gh` needs access to those repos. |
 | No CPU or memory on nodes | metrics-server isn't running; everything else still works. |
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
