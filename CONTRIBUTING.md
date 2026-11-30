@@ -17,8 +17,11 @@ npm run dev     # the desktop app (needs Rust; run npm install first)
 
 - Data in, numbers out: `src/poller.js` fetches, `src/model.js` and `src/insights.js`
   compute. They are plain functions with tests in `test/`. Add a test with any change there.
-- Rendering: `src/views.js` and `src/insights-view.js` return HTML strings; `src/app.js`
-  wires events. Escape anything that came from GitHub or the cluster with `esc()`.
+- The interface is React and TypeScript in `src/ui/`, built with Vite: `store.ts` holds
+  state and side effects, `app.tsx` is the shell, and each screen part has its own file.
+  Components come from shadcn/ui (`src/components/ui/`, added with `npx shadcn add`);
+  colours and radii are tokens in `src/ui/index.css`. `npm run dev:web` serves it with
+  hot reload against a running `npm start`.
 - The Rust side (`src-tauri/src/main.rs`) exposes a few narrow commands. Anything that
   ends up in a command line is validated there as well as in JavaScript.
 

@@ -4,7 +4,10 @@
   "version": "0.2.0",
   "identifier": "dev.pitwall.desktop",
   "build": {
-    "frontendDist": "../src"
+    "frontendDist": "../dist",
+    "beforeBuildCommand": "npm run build:web",
+    "beforeDevCommand": "npm run dev:web",
+    "devUrl": "http://localhost:5173"
   },
   "app": {
     "withGlobalTauri": true,

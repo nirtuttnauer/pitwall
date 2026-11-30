@@ -32,15 +32,18 @@ const put = (body, headers = {}) =>
 const status = async (path, init) => (await fetch(base + path, init)).status;
 
 test("serves the page and its files with the right types", async () => {
-  for (const [path, type] of [["/", "text/html"], ["/app.js", "text/javascript"], ["/styles.css", "text/css"], ["/icon.png", "image/png"]]) {
+  // The built page names its files with a content hash, so read them from the page itself.
+  const html = await (await fetch(base + "/")).text();
+  const asset = (ext) => "/" + html.match(new RegExp(`assets/[\\w.-]+\\.${ext}`))[0];
+  for (const [path, type] of [["/", "text/html"], [asset("js"), "text/javascript"], [asset("css"), "text/css"], [asset("png"), "image/png"]]) {
     const res = await fetch(base + path);
     assert.equal(res.status, 200, path);
     assert.ok(res.headers.get("content-type").startsWith(type), path);
   }
 });
 
-test("serves nothing outside src/", async () => {
-  for (const path of ["/../server.js", "/%2e%2e/server.js", "/..%2fserver.js", "/.repos.json", "/config.json", "/nope.js", "/sub/app.js", "/app.js.map"]) {
+test("serves nothing outside dist/", async () => {
+  for (const path of ["/../server.js", "/%2e%2e/server.js", "/..%2fserver.js", "/.repos.json", "/config.json", "/nope.js", "/sub/app.js", "/app.js.map", "/assets/%2e%2e/server.js", "/assets/sub/a.js", "/assets/.hidden.js"]) {
     assert.equal(await status(path), 404, path);
   }
   assert.equal(await status("/app.js", { method: "POST" }), 405);

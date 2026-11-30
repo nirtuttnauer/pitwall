@@ -21,7 +21,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: JavaScript tests
+          cache: npm
+      - run: npm ci
+      - name: Type check, page build and JavaScript tests
         run: npm run test:js
       - name: Tauri system libraries
         run: |

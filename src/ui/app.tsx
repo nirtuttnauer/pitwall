@@ -1,0 +1,228 @@
+// The app shell: sidebar, header, the current screen, and the queue beside it.
+
+import { useEffect, useMemo, useState } from "react";
+import { ChartColumn, Download, Gauge, ListOrdered, Settings, X } from "lucide-react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset,
+  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarTrigger, useSidebar,
+} from "@/components/ui/sidebar";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { ago } from "../format.js";
+import { buildModel } from "../model.js";
+import icon from "../icon.png";
+import { Stats, Timeline, WINDOWS } from "./activity";
+import { Legend, Section } from "./bits";
+import { LogDialog, SettingsDialog } from "./dialogs";
+import { Headline } from "./headline";
+import { Insights } from "./insights";
+import { Queue, queueSummary } from "./queue";
+import { Repos } from "./repos";
+import { Fleet } from "./runners";
+import { installUpdate, setQueueOpen, setScreen, setSettingsOpen, setWindow, tauri, updateChrome, useStore, type State } from "./store";
+import type { Model, WindowKey } from "./types";
+
+/** The data source's time, refreshed every second so clocks and estimates tick. */
+export function useNow(skew: number) {
+  const [now, setNow] = useState(() => Date.now() + skew);
+  useEffect(() => {
+    const tick = () => setNow(Date.now() + skew);
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [skew]);
+  return now;
+}
+
+function useMedia(query: string) {
+  const [matches, setMatches] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const mq = matchMedia(query);
+    const on = () => setMatches(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, [query]);
+  return matches;
+}
+
+function Dot({ state }: { state: "ok" | "bad" | "wait" }) {
+  return <i aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", state === "ok" ? "bg-pass" : state === "bad" ? "bg-fail" : "bg-idle/50")} />;
+}
+const WORD = { ok: "connected", bad: "not reachable", wait: "connecting" };
+
+function AppSidebar({ s, m }: { s: State; m: Model | null }) {
+  const github = s.data?.github;
+  const links = [
+    ...(m?.targets ?? []).map((T) => ({ name: T.name, state: T.ok ? "ok" as const : T.checkedAt ? "bad" as const : "wait" as const, title: T.ok ? `Reached over ${T.host}` : T.error ?? "Connecting…" })),
+    ...(github ? [{ name: "GitHub", state: github.ok ? "ok" as const : github.checkedAt ? "bad" as const : "wait" as const, title: github.ok ? `${github.rateRemaining ?? "?"} API calls left this hour` : github.error ?? "Connecting…" }] : []),
+  ];
+  return (
+    <Sidebar variant="inset" collapsible="offcanvas">
+      {/* In the app the window's traffic lights sit above the brand. */}
+      <SidebarHeader data-tauri-drag-region className={cn(tauri && "pt-10")}>
+        <div data-tauri-drag-region className="flex items-center gap-2.5 px-2 py-1">
+          <img src={icon} alt="" width={26} height={26} className="size-[26px]" />
+          <span className="text-[15px] font-semibold tracking-tight">Pitwall</span>
+        </div>
+      </SidebarHeader>
+      <SidebarContent>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton isActive={s.screen === "now"} onClick={() => setScreen("now")}><Gauge />Now</SidebarMenuButton>
+                {m && m.runningCount > 0 && <SidebarMenuBadge>{m.runningCount} running</SidebarMenuBadge>}
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton isActive={s.screen === "insights"} onClick={() => setScreen("insights")}><ChartColumn />Insights</SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>Connections</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <ul className="grid gap-0.5 px-2 text-sm">
+              {links.map((l) => (
+                <li key={l.name} title={l.title} className={cn("flex h-7 items-center gap-2.5", l.state === "bad" && "text-fail-ink")}>
+                  <Dot state={l.state} /><span className="truncate">{l.name}</span><span className="sr-only">: {WORD[l.state]}</span>
+                </li>
+              ))}
+            </ul>
+          </SidebarGroupContent>
+        </SidebarGroup>
+      </SidebarContent>
+      <SidebarFooter>
+        <SidebarMenu>
+          {s.update && (
+            <SidebarMenuItem>
+              <Button size="sm" className="w-full justify-start" disabled={s.update.busy} onClick={installUpdate}>
+                <Download />{s.update.busy ? "Updating…" : s.update.failed ? "Update failed, try again" : `Update to ${s.update.version}`}
+              </Button>
+            </SidebarMenuItem>
+          )}
+          <SidebarMenuItem>
+            <SidebarMenuButton onClick={() => setSettingsOpen(true)} title="Targets and settings (⌘,)"><Settings />Runner targets</SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
+    </Sidebar>
+  );
+}
+
+function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
+  const { state, isMobile } = useSidebar();
+  const checked = s.data ? Math.max(0, s.data.github.checkedAt || 0, ...s.data.targets.map((T) => T.checkedAt || 0)) : 0;
+  return (
+    // With the sidebar away, the title bar's traffic lights need the room on the left.
+    <header data-tauri-drag-region className={cn("flex h-12 shrink-0 items-center gap-2 border-b px-4", tauri && (state === "collapsed" || isMobile) && "pl-20")}>
+      <SidebarTrigger className="-ml-1" />
+      <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
+      <h1 className="text-sm font-medium">{s.screen === "now" ? "Now" : "Insights"}</h1>
+      <div className="ml-auto flex items-center gap-3">
+        {checked > 0 && <span className="hidden text-xs text-muted-foreground sm:inline">updated {ago(checked, now)}</span>}
+        <Button variant="outline" size="sm" aria-expanded={s.queueOpen} title="Show or hide the queue (Q)" onClick={() => setQueueOpen(!s.queueOpen)}>
+          <ListOrdered />Queue{m && m.queueCount > 0 && <Badge className="h-5 min-w-5 bg-run px-1.5 text-white tabular-nums">{m.queueCount}</Badge>}
+        </Button>
+      </div>
+    </header>
+  );
+}
+
+function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
+  const nodeCount = m.targets.reduce((n, T) => n + T.nodes.length, 0);
+  return (
+    <>
+      <Headline m={m} now={now} />
+      <Section title="Runners" note={nodeCount > 1 ? `${nodeCount} nodes` : undefined}><Fleet m={m} now={now} /></Section>
+      <Section title="Activity" action={<>
+        <Legend className="hidden @2xl/main:flex" />
+        <ToggleGroup type="single" variant="outline" size="sm" value={s.windowKey} onValueChange={(v) => { if (v) setWindow(v as WindowKey); }} aria-label="Time window">
+          {Object.keys(WINDOWS).map((k) => <ToggleGroupItem key={k} value={k} className="h-7 px-2.5 text-xs">{k}</ToggleGroupItem>)}
+        </ToggleGroup>
+      </>}>
+        <Card><CardContent className="grid gap-5"><Stats m={m} className="@2xl/main:grid-cols-5" /><Timeline m={m} now={now} /></CardContent></Card>
+      </Section>
+      <Section title="Repos"><Repos m={m} now={now} /></Section>
+    </>
+  );
+}
+
+function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?: () => void }) {
+  return (
+    <>
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-5">
+        <h2 className="text-sm font-semibold">Queue</h2>
+        <span className="text-xs text-muted-foreground">{m ? queueSummary(m) : ""}</span>
+        {onClose && <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Hide the queue" onClick={onClose}><X /></Button>}
+      </div>
+      <p className="px-5 py-3 text-xs text-muted-foreground">Oldest first. Start times are estimates from each job's typical run.</p>
+      {m && <Queue m={m} now={now} />}
+    </>
+  );
+}
+
+export function App() {
+  const s = useStore();
+  const now = useNow(s.skew);
+  const m = useMemo(() => (s.data ? (buildModel(s.data, now, WINDOWS[s.windowKey]) as unknown as Model) : null), [s.data, now, s.windowKey]);
+  const wide = useMedia("(min-width: 1180px)");
+
+  useEffect(() => { if (m) updateChrome(m); }, [m]);
+  // Beside the dashboard on wide windows, a drawer over it on narrow ones (which starts closed).
+  useEffect(() => { if (!wide) setQueueOpen(false, false); }, [wide]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Shortcuts never fire while typing or inside a dialog.
+      if ((e.target as HTMLElement).closest?.("input, textarea, select, [role=dialog]")) return;
+      if (e.key === "," && e.metaKey) { e.preventDefault(); setSettingsOpen(true); }
+      if (e.key.toLowerCase() === "q" && !e.metaKey && !e.ctrlKey && !e.altKey) setQueueOpen(!s.queueOpen, wide);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [s.queueOpen, wide]);
+
+  const github = s.data?.github;
+  const alerts = [
+    s.serverDown && <>The Pitwall server isn't running. Start it with <code className="font-mono">npm start</code>.</>,
+    s.error,
+    github && (!github.ok && github.checkedAt ? github.error : github.warning),
+  ].filter(Boolean);
+
+  return (
+    <TooltipProvider delayDuration={80}>
+      <SidebarProvider className="h-svh">
+        <AppSidebar s={s} m={m} />
+        <SidebarInset className="min-w-0 overflow-hidden">
+          <Header s={s} m={m} now={now} />
+          <div className="flex min-h-0 flex-1">
+            <div id="content" className="@container/main min-w-0 flex-1 overflow-y-auto">
+              <div className="mx-auto grid w-full max-w-[1160px] grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6">
+                {alerts.map((text, i) => <Alert key={i} variant="destructive"><AlertDescription>{text}</AlertDescription></Alert>)}
+                {s.screen === "insights" ? <Insights /> : m && <NowScreen s={s} m={m} now={now} />}
+              </div>
+            </div>
+            {wide && s.queueOpen && <aside aria-label="Queue" className="flex w-[350px] shrink-0 flex-col overflow-y-auto border-l"><QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} /></aside>}
+          </div>
+        </SidebarInset>
+        {!wide && (
+          <Sheet open={s.queueOpen} onOpenChange={(open) => setQueueOpen(open, false)}>
+            <SheetContent side="right" className="w-[350px] gap-0 overflow-y-auto p-0 sm:max-w-[350px]">
+              <SheetHeader className="sr-only"><SheetTitle>Queue</SheetTitle><SheetDescription>Jobs waiting for a bay</SheetDescription></SheetHeader>
+              <QueuePane m={m} now={now} />
+            </SheetContent>
+          </Sheet>
+        )}
+        <SettingsDialog />
+        <LogDialog />
+      </SidebarProvider>
+    </TooltipProvider>
+  );
+}

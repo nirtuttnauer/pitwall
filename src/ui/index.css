@@ -1,0 +1,160 @@
+/* Pitwall's theme for shadcn/ui: warm neutrals, with amber, green and red kept for job status. */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.625rem;
+  --background: #f4f3ef;
+  --foreground: #1c1b18;
+  --card: #ffffff;
+  --card-foreground: #1c1b18;
+  --popover: #ffffff;
+  --popover-foreground: #1c1b18;
+  --primary: #1c1b18;
+  --primary-foreground: #f7f6f2;
+  --secondary: #ebe9e2;
+  --secondary-foreground: #1c1b18;
+  --muted: #f0eee8;
+  --muted-foreground: #716c63;
+  --accent: #ebe9e2;
+  --accent-foreground: #1c1b18;
+  --destructive: #d9472b;
+  --border: rgba(28, 24, 14, 0.1);
+  --input: rgba(28, 24, 14, 0.16);
+  --ring: #98938a;
+  --chart-1: #5d5951;
+  --sidebar: #eeece6;
+  --sidebar-foreground: #3a3832;
+  --sidebar-primary: #1c1b18;
+  --sidebar-primary-foreground: #f7f6f2;
+  --sidebar-accent: #e2dfd7;
+  --sidebar-accent-foreground: #1c1b18;
+  --sidebar-border: rgba(28, 24, 14, 0.1);
+  --sidebar-ring: #98938a;
+
+  --run: #d08a12;
+  --run-ink: #9a6406;
+  --pass: #2a9a5c;
+  --pass-ink: #1f7a48;
+  --fail: #d9472b;
+  --fail-ink: #b8361d;
+  --idle: #8c877e;
+}
+
+.dark {
+  --background: #0f0f0e;
+  --foreground: #f0eee8;
+  --card: #181816;
+  --card-foreground: #f0eee8;
+  --popover: #1c1c1a;
+  --popover-foreground: #f0eee8;
+  --primary: #f0eee8;
+  --primary-foreground: #181816;
+  --secondary: #262624;
+  --secondary-foreground: #f0eee8;
+  --muted: #20201e;
+  --muted-foreground: #a09c93;
+  --accent: #262624;
+  --accent-foreground: #f0eee8;
+  --destructive: #ec6448;
+  --border: rgba(255, 250, 240, 0.1);
+  --input: rgba(255, 250, 240, 0.15);
+  --ring: #6c6962;
+  --chart-1: #a8a49b;
+  --sidebar: #141413;
+  --sidebar-foreground: #c9c5bc;
+  --sidebar-primary: #f0eee8;
+  --sidebar-primary-foreground: #181816;
+  --sidebar-accent: #242422;
+  --sidebar-accent-foreground: #f0eee8;
+  --sidebar-border: rgba(255, 250, 240, 0.08);
+  --sidebar-ring: #6c6962;
+
+  --run: #eda53a;
+  --run-ink: #f2b45a;
+  --pass: #4cb47c;
+  --pass-ink: #5fc48d;
+  --fail: #ec6448;
+  --fail-ink: #f27c63;
+  --idle: #8e8a82;
+}
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-run: var(--run);
+  --color-run-ink: var(--run-ink);
+  --color-pass: var(--pass);
+  --color-pass-ink: var(--pass-ink);
+  --color-fail: var(--fail);
+  --color-fail-ink: var(--fail-ink);
+  --color-idle: var(--idle);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+  /* Grid children may shrink below their content, so long names truncate instead of widening the layout. */
+  .grid > * {
+    min-width: 0;
+  }
+  /* In the app the page behaves like a native window, except where text is worth copying. */
+  .tauri body {
+    @apply cursor-default select-none;
+  }
+  .selectable {
+    @apply cursor-text select-text;
+  }
+  /* The menu bar panel is a rounded card on a transparent window. */
+  .panel-doc,
+  .panel-doc body {
+    background: transparent;
+    overflow: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

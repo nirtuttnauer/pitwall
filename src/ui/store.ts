@@ -1,0 +1,361 @@
+// App state and side effects, outside React. Picks a data source (the Tauri app, the
+// browser server, or the demo), polls it, and exposes the actions the screens call.
+// Components read it with useStore().
+
+import { useSyncExternalStore } from "react";
+import { emptyConfig, validateConfig } from "../config.js";
+import { runAction } from "../actions.js";
+import { excerpt } from "../log.js";
+import { kind, stepInfo, runMs } from "../model.js";
+import { dur } from "../format.js";
+import type { Config, Job, LogView, Model, RawState, Screen, WindowKey } from "./types";
+
+export const tauri = window.__TAURI__;
+
+const saved = {
+  get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+};
+
+export interface State {
+  data: RawState | null;
+  /** The data source's clock minus ours (the demo shifts time). */
+  skew: number;
+  config: Config;
+  serverDown: boolean;
+  error: string | null;
+  /** "action:id" -> label while GitHub catches up. */
+  pending: Record<string, string>;
+  /** The cancel waiting for its second click. */
+  armed: string | null;
+  windowKey: WindowKey;
+  screen: Screen;
+  queueOpen: boolean;
+  settingsOpen: boolean;
+  log: LogView | null;
+  update: { version: string; busy: boolean; failed: boolean } | null;
+}
+
+let state: State = {
+  data: null,
+  skew: 0,
+  config: emptyConfig() as Config,
+  serverDown: false,
+  error: null,
+  pending: {},
+  armed: null,
+  windowKey: saved.get("pitwall:window", "6h") === "24h" ? "24h" : "6h",
+  screen: saved.get("pitwall:screen", "now") === "insights" ? "insights" : "now",
+  queueOpen: saved.get("pitwall:rail", "open") === "open",
+  settingsOpen: false,
+  log: null,
+  update: null,
+};
+
+const listeners = new Set<() => void>();
+function set(patch: Partial<State>) {
+  state = { ...state, ...patch };
+  for (const f of listeners) f();
+}
+const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+export const useStore = () => useSyncExternalStore(subscribe, () => state);
+export const now = () => Date.now() + state.skew;
+
+// ---------- Data source ----------
+// In the Tauri app the poller runs in this page, with Rust doing SSH, `gh` and the config
+// file. In a browser, server.js runs the poller and the page talks to its /api endpoints.
+
+type ActionRequest = { action: "rerunJob" | "cancelRun"; repo: string; id: number };
+interface Source {
+  readState: () => Promise<RawState>;
+  readHistory: () => Promise<unknown[]>;
+  loadConfig: () => Promise<Config>;
+  saveConfig: (next: Config) => Promise<void>;
+  doAction: (req: ActionRequest) => Promise<void>;
+  fetchLog: (repo: string, jobId: number) => Promise<string>;
+  /** Called once the targets are loaded. */
+  begin?: () => void;
+}
+
+let demo: string | null = null;
+let source: Source;
+
+async function demoSource(): Promise<Source> {
+  // Fictional data (PITWALL_DEMO): no ssh, no GitHub, nothing saved.
+  const d = await import("../demo.js");
+  const config = d.demoConfig() as Config;
+  return {
+    readState: async () => d.demoState(Date.now()) as unknown as RawState,
+    readHistory: async () => d.demoHistory(Date.now()),
+    loadConfig: async () => config,
+    saveConfig: async () => { throw new Error("This is the demo: targets aren't saved."); },
+    doAction: async () => { throw new Error("this is the demo, so nothing was changed"); },
+    fetchLog: async () => d.demoLog(),
+  };
+}
+
+async function tauriSource(): Promise<Source> {
+  const { invoke } = tauri.core;
+  const { createPoller } = await import("../poller.js");
+  const { parseLines, toLines, prune } = await import("../history.js");
+  // History lives in a file next to the config: load, drop what's older than 90 days, append as jobs finish.
+  let history: any[] = [];
+  try {
+    const loaded = parseLines(await invoke("history_load"));
+    history = prune(loaded, Date.now());
+    if (history.length !== loaded.length) await invoke("history_save", { lines: toLines(history) });
+  } catch { /* no history yet */ }
+  const poller: any = createPoller({
+    piSnapshot: (hosts: string[]) => invoke("pi_snapshot", { hosts }),
+    ghToken: () => invoke("gh_token"),
+    getConfig: () => state.config,
+    recorded: history.map((r) => r.id),
+    onHistory: (records: any[]) => {
+      history.push(...records);
+      invoke("history_append", { lines: toLines(records) }).catch(() => {});
+    },
+  } as any);
+  return {
+    begin: () => poller.start(),
+    readState: async () => ({ ...poller.state, now: Date.now() }),
+    readHistory: async () => history,
+    loadConfig: async () => validateConfig(await invoke("load_config")).config as Config,
+    saveConfig: async (next) => {
+      await invoke("save_config", { config: next });
+      set({ config: next });
+      poller.reload();
+    },
+    doAction: (req) => runAction(poller, req),
+    fetchLog: (repo, jobId) => {
+      const [owner, name] = repo.split("/");
+      return invoke("job_log", { owner, repo: name, jobId });
+    },
+  };
+}
+
+function serverSource(): Source {
+  const json = { "Content-Type": "application/json", "X-Pitwall": "1" };
+  const fail = async (res: Response) => new Error((await res.json().catch(() => ({}))).error ?? `server ${res.status}`);
+  return {
+    readState: async () => {
+      const res = await fetch("/api/state", { cache: "no-store" });
+      if (!res.ok) throw new Error(`server ${res.status}`);
+      return res.json();
+    },
+    readHistory: async () => (await fetch("/api/history", { cache: "no-store" })).json(),
+    loadConfig: async () => (await fetch("/api/config", { cache: "no-store" })).json(),
+    saveConfig: async (next) => {
+      const res = await fetch("/api/config", { method: "PUT", headers: json, body: JSON.stringify(next) });
+      const body = await res.json();
+      if (!res.ok) throw body.errors ? { errors: body.errors } : new Error(body.error ?? `server ${res.status}`);
+      set({ config: body });
+    },
+    doAction: async (req) => {
+      const res = await fetch("/api/action", { method: "POST", headers: json, body: JSON.stringify(req) });
+      if (!res.ok) throw await fail(res);
+    },
+    fetchLog: async (repo, jobId) => {
+      const res = await fetch(`/api/log?repo=${encodeURIComponent(repo)}&job=${jobId}`, { cache: "no-store" });
+      if (!res.ok) throw await fail(res);
+      return res.text();
+    },
+  };
+}
+
+/** Pick the data source, load the targets and start polling. Call once. */
+export async function start() {
+  demo = tauri ? await tauri.core.invoke("demo_mode").catch(() => null) : null;
+  source = demo ? await demoSource() : tauri ? await tauriSource() : serverSource();
+  const config = await source.loadConfig().catch(() => emptyConfig() as Config);
+  set({ config, settingsOpen: !config.targets.length, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
+  source.begin?.();
+  setupNotifications();
+  checkForUpdate();
+  setInterval(checkForUpdate, 6 * 3600_000);
+  if (tauri) tauri.event.listen("pitwall:panel-ready", () => { lastPanel = ""; sendPanel(); });
+  poll();
+}
+
+async function poll() {
+  try {
+    const data = await source.readState();
+    set({ data, skew: data.now - Date.now(), serverDown: false });
+    sendPanel();
+    notifyFinished(data);
+  } catch {
+    set({ serverDown: true });
+  }
+  setTimeout(poll, tauri ? 1000 : 3000);
+}
+
+export const readHistory = () => source.readHistory();
+export const saveConfig = (next: Config) => source.saveConfig(next);
+
+// ---------- Preferences ----------
+
+export function setWindow(windowKey: WindowKey) {
+  saved.set("pitwall:window", windowKey);
+  set({ windowKey });
+  lastPanel = "";
+  sendPanel();
+}
+export function setScreen(screen: Screen) {
+  if (demo !== "insights") saved.set("pitwall:screen", screen);
+  set({ screen });
+}
+export function setQueueOpen(queueOpen: boolean, remember = true) {
+  if (remember) saved.set("pitwall:rail", queueOpen ? "open" : "closed");
+  set({ queueOpen });
+}
+export const setSettingsOpen = (settingsOpen: boolean) => set({ settingsOpen });
+
+// ---------- Actions: re-run, cancel, log ----------
+
+const PENDING_LABEL = { rerunJob: "Re-queued", cancelRun: "Cancelling…" };
+let armTimer: ReturnType<typeof setTimeout>;
+
+function dropPending(key: string) {
+  const { [key]: _gone, ...pending } = state.pending;
+  set({ pending });
+}
+
+export async function act(action: "rerunJob" | "cancelRun", repo: string, id: number) {
+  const key = `${action}:${id}`;
+  // Cancelling takes two clicks; the first arms the button for a few seconds.
+  if (action === "cancelRun" && state.armed !== key) {
+    clearTimeout(armTimer);
+    armTimer = setTimeout(() => set({ armed: null }), 4000);
+    return set({ armed: key });
+  }
+  set({ armed: null, error: null, pending: { ...state.pending, [key]: PENDING_LABEL[action] } });
+  try {
+    await source.doAction({ action, repo, id });
+    setTimeout(() => dropPending(key), 20_000); // by then the poll shows the real state
+  } catch (e: any) {
+    dropPending(key);
+    showError(`Couldn't ${action === "cancelRun" ? "cancel that run" : "re-run that job"}: ${String(e?.message ?? e)}`);
+  }
+}
+
+function showError(error: string) {
+  set({ error });
+  setTimeout(() => { if (state.error === error) set({ error: null }); }, 10_000);
+}
+
+export async function openLog(job: Job) {
+  const failed = job.steps?.find((s) => s.conclusion === "failure")?.name;
+  const view: LogView = {
+    title: `${job.repo} · ${job.name}`,
+    sub: [job.branch, failed && `failed at ${failed}`].filter(Boolean).join(" · "),
+    url: job.url,
+    excerpt: null,
+    error: null,
+  };
+  set({ log: view });
+  try {
+    const text = await source.fetchLog(job.repoFull, job.id);
+    if (state.log === view) set({ log: { ...view, excerpt: excerpt(text) } });
+  } catch (e: any) {
+    if (state.log === view) set({ log: { ...view, error: String(e?.message ?? e) } });
+  }
+}
+export const closeLog = () => set({ log: null });
+
+/** Open a link in the default browser; inside the app a plain link would load in the window. */
+export function openExternal(e: { preventDefault: () => void }, url: string) {
+  if (!tauri) return;
+  e.preventDefault();
+  tauri.core.invoke("plugin:opener|open_url", { url });
+}
+
+// ---------- Menu bar: title, right-click menu, panel (app only) ----------
+
+let lastChrome = "";
+/** The window title, Dock badge and menu bar item follow the queue. */
+export function updateChrome(m: Model) {
+  if (!tauri) return;
+  const runningJobs = m.targets.flatMap((T) => T.nodes.flatMap((n) => n.bays)).flatMap((b) => (b.job ? [`▶ ${b.job.repo} · ${b.job.name}`] : []));
+  const queuedJobs = m.targets.flatMap((T) => T.queue).map((q) => `◦ ${q.job.repo} · ${q.job.name}`);
+  const lines = [...runningJobs, ...queuedJobs.slice(0, 6), ...(queuedJobs.length > 6 ? [`+ ${queuedJobs.length - 6} more queued`] : [])];
+  const key = `${m.runningCount}/${m.queueCount}/${lines.join("|")}`;
+  if (key === lastChrome) return;
+  lastChrome = key;
+  const active = m.runningCount || m.queueCount;
+  tauri.core.invoke("update_tray", { title: active ? `${m.runningCount} · ${m.queueCount}` : "", lines: lines.length ? lines : ["Nothing running"] }).catch(() => {});
+  const win = tauri.window.getCurrentWindow();
+  win.setTitle(active ? `Pitwall · ${m.runningCount} running · ${m.queueCount} queued` : "Pitwall").catch(() => {});
+  win.setBadgeCount(m.queueCount || undefined).catch(() => {});
+}
+
+export interface PanelPayload { data: RawState; windowKey: WindowKey; skew: number }
+
+let lastPanel = "";
+/** Feed the menu bar panel whenever a target or GitHub has fresh data. */
+function sendPanel() {
+  const { data, windowKey, skew } = state;
+  if (!tauri || !data) return;
+  const key = `${windowKey}|${data.github.checkedAt}|${data.targets.map((T) => T.checkedAt).join(",")}`;
+  if (key === lastPanel) return;
+  lastPanel = key;
+  const payload: PanelPayload = { data, windowKey, skew };
+  tauri.event.emitTo("panel", "pitwall:panel", payload).catch(() => {});
+}
+
+// ---------- Notifications (app only) ----------
+// One per job that finishes while the app watches it run. History never notifies.
+
+const lastKind = new Map<number, string>(); // job id -> kind at the previous poll
+let notifyReady = false;
+
+async function setupNotifications() {
+  if (!tauri) return;
+  try {
+    let granted = await tauri.core.invoke("plugin:notification|is_permission_granted");
+    if (!granted) granted = (await tauri.core.invoke("plugin:notification|request_permission")) === "granted";
+    notifyReady = !!granted;
+  } catch {
+    notifyReady = false;
+  }
+}
+
+function notifyFinished(data: RawState) {
+  if (!tauri || !data.github.checkedAt) return;
+  const first = lastKind.size === 0;
+  for (const [full, jobs] of Object.entries(data.jobs)) {
+    for (const j of jobs) {
+      const k = kind(j), prev = lastKind.get(j.id);
+      lastKind.set(j.id, k);
+      if (first || !notifyReady || !(prev === "running" || prev === "queued")) continue;
+      if (k !== "success" && k !== "failure") continue;
+      const failedAt = stepInfo(j)?.failed;
+      tauri.core.invoke("plugin:notification|notify", {
+        options: {
+          title: `${k === "success" ? "Passed" : "Failed"}: ${full.split("/")[1]} · ${j.name}`,
+          body: k === "failure" && failedAt ? `Failed at ${failedAt} · ${j.branch}` : `${j.branch} · ran ${dur(runMs(j))}`,
+        },
+      }).catch(() => {});
+    }
+  }
+}
+
+// ---------- Updates (app only) ----------
+// Checks GitHub Releases at start and every 6 hours; installing is always the user's click.
+
+async function checkForUpdate() {
+  if (!tauri || demo) return;
+  try {
+    const version = await tauri.core.invoke("check_update");
+    set({ update: version ? { version, busy: false, failed: false } : null });
+  } catch { /* offline, or no release published yet */ }
+}
+
+export async function installUpdate() {
+  if (!state.update) return;
+  set({ update: { ...state.update, busy: true, failed: false } });
+  try {
+    await tauri.core.invoke("install_update"); // restarts the app when done
+  } catch (e: any) {
+    set({ update: { ...state.update, busy: false, failed: true } });
+    showError(`Couldn't update: ${String(e?.message ?? e)}`);
+  }
+}

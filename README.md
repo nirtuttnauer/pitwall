@@ -101,7 +101,7 @@ npm run dev      # run it
 npm run build    # make Pitwall.app in src-tauri/target/release/bundle/macos
 ```
 
-**In a browser.** No packages to install.
+**In a browser.** `npm install` once, then:
 
 ```bash
 npm start
@@ -115,15 +115,18 @@ Then open http://localhost:4377 and add a target in Settings.
 npm test
 ```
 
-Runs the JavaScript tests (`test/`, Node's built-in runner, no packages) and the Rust tests.
+Type-checks and builds the page, then runs the JavaScript tests (`test/`, Node's built-in runner) and the Rust tests.
 CI runs the same on every push.
 
 ## Layout
 
-- `src/` — the page: `app.js` (wiring), `model.js` (bays, ETAs, timeline, metrics),
-  `views.js` (rendering), `insights.js` and `insights-view.js` (the Insights screen),
-  `history.js` (stored history), `actions.js`, `log.js`, `settings.js` (targets panel), `config.js` (target format and
-  validation), `format.js`, `styles.css`, and the shared `poller.js`
+- `src/` — the logic, in plain JavaScript with tests: `poller.js` (shared by both versions),
+  `model.js` (bays, ETAs, timeline, metrics), `insights.js`, `history.js` (stored history),
+  `actions.js`, `log.js`, `config.js` (target format and validation), `format.js`
+- `src/ui/` — the interface, in React and TypeScript with shadcn/ui components
+  (`src/components/ui/`) and Tailwind: `store.ts` (state, data sources, actions), `app.tsx`
+  (the shell), one file per screen part, and `panel.tsx` (the menu bar panel). Vite builds
+  it into `dist/`
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
@@ -133,7 +136,7 @@ CI runs the same on every push.
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands (`pi_snapshot`,
   `gh_token`, `load_config`, `save_config`, `job_log`, `update_tray`) and re-checks every host before running
   `ssh`; the page calls GitHub directly
-- `server.js` — the browser version: runs the same poller, serves `src/`, and saves
+- `server.js` — the browser version: runs the same poller, serves `dist/`, and saves
   targets and runs actions through `/api/config` and `/api/action` (accepted only from
   this page)
 

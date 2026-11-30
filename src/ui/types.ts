@@ -1,0 +1,168 @@
+// Shapes of what the poller and model (plain JS in src/) hand to the UI.
+
+export type Kind = "running" | "queued" | "success" | "failure" | "cancelled" | "skipped";
+export type WindowKey = "6h" | "24h";
+export type Screen = "now" | "insights";
+
+export interface Step { name: string; status: string; conclusion: string | null }
+
+export interface Job {
+  id: number;
+  runId: number;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  url: string;
+  branch: string;
+  title: string;
+  event: string;
+  runner?: string;
+  steps?: Step[];
+  repo: string;
+  repoFull: string;
+  kind: Kind;
+}
+
+export interface Usage { cpuM: number; mem: number }
+export interface Pod { name: string; repo?: string; usage?: Usage }
+
+export interface Bay {
+  idle: boolean;
+  lastDone?: number;
+  job?: Job;
+  pod?: Pod;
+  repo?: string;
+  since: number;
+  expected: number;
+}
+
+export interface Vitals { load: number; cpus: number; tempMilliC?: number }
+
+export interface NodeInfo {
+  name: string;
+  arch?: string;
+  cpuM: number;
+  mem: number;
+  control?: boolean;
+  ready: boolean;
+  schedulable: boolean;
+  usage?: Usage;
+  vitals: Vitals | null;
+  slots: number;
+  busy: number;
+  bays: Bay[];
+}
+
+export interface QueueItem { job: Job; since: number; startsAt: number }
+export interface Span { job: Job; start: number; end: number }
+
+export interface Target {
+  id: string;
+  name: string;
+  host?: string;
+  hosts: string[];
+  label: string;
+  ok: boolean;
+  error?: string;
+  checkedAt?: number;
+  nodes: NodeInfo[];
+  waiting: unknown[];
+  queue: QueueItem[];
+  lanes: Span[][];
+  slots: number;
+  runningCount: number;
+}
+
+export interface Metrics {
+  jobs: number;
+  failed: number;
+  passRate: number;
+  waitP50: number;
+  waitP90: number;
+  runP50: number;
+  busy: number;
+}
+
+export interface Repo {
+  name: string;
+  url: string;
+  jobs: Job[];
+  ran: Job[];
+  started: Job[];
+  running: number;
+  queued: number;
+  last: Job;
+  passRate: number;
+  runP50: number;
+  lastAt: number;
+}
+
+export interface Model {
+  loading: boolean;
+  multi: boolean;
+  targets: Target[];
+  from: number;
+  metrics: Metrics;
+  activeRepos: Repo[];
+  quietRepos: Repo[];
+  runningCount: number;
+  queueCount: number;
+  totalSlots: number;
+  lastFinished: Job | null;
+}
+
+export interface GitHubState { ok: boolean; checkedAt?: number; error?: string; warning?: string; rateRemaining?: number }
+
+/** The poller's state as it arrives; buildModel() turns it into a Model. */
+export interface RawState {
+  now: number;
+  github: GitHubState;
+  targets: { name: string; checkedAt?: number }[];
+  jobs: Record<string, Job[]>;
+  repos: unknown[];
+}
+
+export interface TargetConfig {
+  id: string;
+  name: string;
+  hosts: string[];
+  label: string;
+  slotsPerNode: number | null;
+  enabled: boolean;
+}
+export interface Config { targets: TargetConfig[] }
+
+export interface LogLine { text: string; kind: string }
+export interface LogExcerpt { lines: LogLine[]; firstError: number; skipped: number; cut: number }
+export interface LogView {
+  title: string;
+  sub: string;
+  url: string;
+  excerpt: LogExcerpt | null;
+  error: string | null;
+}
+
+export interface Summary { jobs: number; failed: number; passRate: number; waitP50: number; runP50: number }
+export interface Insights {
+  days: number;
+  half: number;
+  daysOfData: number;
+  total: Summary;
+  recent: Summary;
+  before: Summary;
+  daily: (Summary & { day: number })[];
+  flaky: { repo: string; name: string; step?: string; flakyCommits: number; commits: number; lastAt: number }[];
+  steps: { repo: string; job: string; step: string; p50: number; before: number; runs: number }[];
+  hours: { hour: number; jobs: number; waitP50: number }[];
+  usage: { repo: string; name: string; cpuAvg: number; cpuPeak: number; memPeak: number; runs: number }[];
+}
+
+declare global {
+  interface Window {
+    // Tauri's global API (withGlobalTauri); absent in a browser.
+    __TAURI__?: any;
+  }
+}

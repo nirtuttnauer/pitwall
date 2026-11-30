@@ -20,7 +20,7 @@ import { demoState, demoHistory, demoConfig, demoLog } from "./src/demo.js";
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = join(HERE, "src");
+const DIST = join(HERE, "dist"); // the built page: `npm run build:web`
 const PORT = Number(process.env.PORT || 4377);
 const DEMO = process.argv.includes("--demo") || (process.env.PITWALL_DEMO ?? "0") !== "0"; // fictional data, no ssh or gh
 const DATA = process.env.PITWALL_DATA || HERE; // where config.json and caches live
@@ -180,13 +180,13 @@ const server = createServer(async (req, res) => {
     }
   }
 
-  // Static files from src/ only: a flat name with a known type, no subfolders or "..".
+  // Static files from dist/ only: a flat name with a known type, at the top or in assets/, never "..".
   if (req.method !== "GET") return res.writeHead(405).end();
   const name = path === "/" ? "index.html" : path.slice(1);
   const type = TYPES[extname(name)];
-  if (!type || !/^[\w.-]+$/.test(name) || name.startsWith(".")) return res.writeHead(404).end();
+  if (!type || !/^(assets\/)?[\w-][\w.-]*$/.test(name) || name.includes("..")) return res.writeHead(404).end();
   try {
-    const body = await readFile(join(SRC, name));
+    const body = await readFile(join(DIST, name));
     res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
     res.end(body);
   } catch {
