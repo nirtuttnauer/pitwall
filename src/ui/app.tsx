@@ -83,6 +83,10 @@ function AppSidebar({ s, m }: { s: State; m: Model | null }) {
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={s.screen === "insights"} onClick={() => setScreen("insights")}><ChartColumn />Insights</SidebarMenuButton>
               </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton aria-expanded={s.queueOpen} title="Show or hide the queue (Q)" onClick={() => setQueueOpen(!s.queueOpen)}><ListOrdered />Queue</SidebarMenuButton>
+                {m && m.queueCount > 0 && <SidebarMenuBadge>{m.queueCount} waiting</SidebarMenuBadge>}
+              </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
@@ -198,7 +202,7 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={80}>
-      <SidebarProvider className="h-svh">
+      <SidebarProvider className="h-svh" style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
         <AppSidebar s={s} m={m} />
         <SidebarInset className="min-w-0 overflow-hidden">
           <Header s={s} m={m} now={now} />
@@ -209,7 +213,7 @@ export function App() {
                 {s.screen === "insights" ? <Insights /> : m && <NowScreen s={s} m={m} now={now} />}
               </div>
             </div>
-            {wide && s.queueOpen && <aside aria-label="Queue" className="flex w-[350px] shrink-0 flex-col overflow-y-auto border-l"><QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} /></aside>}
+            {wide && s.queueOpen && <aside aria-label="Queue" className="flex w-[330px] shrink-0 flex-col overflow-y-auto border-l"><QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} /></aside>}
           </div>
         </SidebarInset>
         {!wide && (

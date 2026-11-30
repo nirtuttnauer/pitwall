@@ -74,7 +74,7 @@ function BayCard({ b, i, loading, now }: { b: Bay; i: number; loading: boolean; 
       <CardContent className="grid gap-3 px-5">
         <div className="flex min-w-0 gap-2 text-xs whitespace-nowrap text-muted-foreground">
           <span className="font-medium text-foreground">{b.repo}</span>
-          <span className="max-w-[40%] truncate font-mono">{j ? j.branch : b.pod?.name}</span>
+          <span className="max-w-[55%] shrink-0 truncate font-mono">{j ? j.branch : b.pod?.name}</span>
           {j && <span className="truncate">{j.title}</span>}
         </div>
         {st?.current && (
@@ -92,7 +92,7 @@ function BayCard({ b, i, loading, now }: { b: Bay; i: number; loading: boolean; 
             ))}
           </div>
         ) : (
-          <Progress value={known ? Math.min(100, (elapsed / b.expected) * 100) : 100} className={cn("h-1.5 bg-run/15", known ? "[&>div]:bg-run" : "animate-pulse [&>div]:bg-run/40")} />
+          <Progress value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0} className={cn("h-1.5 bg-run/15 [&>div]:bg-run", !known && "animate-pulse")} />
         )}
       </CardContent>
       <CardFooter className="justify-between gap-3 px-5 text-xs text-muted-foreground">
