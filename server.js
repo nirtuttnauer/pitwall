@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
-import { join, dirname } from "node:path";
+import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPoller } from "./src/poller.js";
 
@@ -60,20 +60,28 @@ const poller = createPoller({
 });
 poller.start();
 
-const FILES = {
-  "/": ["index.html", "text/html; charset=utf-8"],
-  "/index.html": ["index.html", "text/html; charset=utf-8"],
-  "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
 };
 
 createServer(async (req, res) => {
-  if (req.url === "/api/state") {
+  const path = new URL(req.url, "http://localhost").pathname;
+  if (path === "/api/state") {
     res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
     res.end(JSON.stringify({ ...poller.state, now: Date.now() }));
     return;
   }
-  const file = FILES[req.url];
-  if (!file) return res.writeHead(404).end();
-  res.writeHead(200, { "Content-Type": file[1], "Cache-Control": "no-store" });
-  res.end(await readFile(join(SRC, file[0])));
+  // Static files from src/ only: a flat name with a known type, no subfolders or "..".
+  const name = path === "/" ? "index.html" : path.slice(1);
+  const type = TYPES[extname(name)];
+  if (!type || !/^[\w.-]+$/.test(name) || name.startsWith(".")) return res.writeHead(404).end();
+  try {
+    const body = await readFile(join(SRC, name));
+    res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
+    res.end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
 }).listen(PORT, "127.0.0.1", () => console.log(`Pi CI → http://localhost:${PORT}`));

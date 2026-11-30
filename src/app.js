@@ -1,165 +1,23 @@
-const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const DAY = 864e5;
-let data = null, skew = 0;
-const open = new Set();
+// Pi CI page: picks a data source, builds the model, and patches each section.
 
-const t = (s) => (s ? Date.parse(s) : NaN);
+import { buildModel } from "./model.js";
+import * as view from "./views.js";
+
+const $ = (id) => document.getElementById(id);
+const store = {
+  get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+};
+
+let data = null;
+let skew = 0;
+let windowKey = store.get("pi-ci:window", "6h");
+const open = new Set();
+const showAll = new Set();
 const now = () => Date.now() + skew;
 
-function dur(ms) {
-  if (!isFinite(ms) || ms < 0) return "—";
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${String(s % 60).padStart(2, "0")}s`;
-  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
-}
-function clock(ms) {
-  if (!isFinite(ms) || ms < 0) return "0:00";
-  const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
-  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(s % 60).padStart(2, "0")}`;
-}
-function ago(ms) {
-  const d = now() - ms;
-  if (!isFinite(d)) return "—";
-  if (d < 60e3) return "just now";
-  if (d < 3600e3) return `${Math.floor(d / 60e3)}m ago`;
-  if (d < DAY) return `${Math.floor(d / 3600e3)}h ago`;
-  return `${Math.floor(d / DAY)}d ago`;
-}
-const pct = (xs, p) => { if (!xs.length) return NaN; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
-
-const kind = (j) =>
-  j.status === "in_progress" ? "running" :
-  j.status === "queued" || j.status === "waiting" || j.status === "pending" ? "queued" :
-  j.conclusion === "success" ? "success" :
-  j.conclusion === "failure" || j.conclusion === "timed_out" ? "failure" : "other";
-const label = (j) => ({ running: "running", queued: "queued", success: "passed", failure: "failed" }[kind(j)] || j.conclusion || j.status);
-const waitMs = (j) => t(j.startedAt) - t(j.createdAt);
-const runMs = (j) => t(j.completedAt) - t(j.startedAt);
-
-function stats(jobs) {
-  const done = jobs.filter((j) => j.status === "completed" && j.conclusion !== "skipped" && j.conclusion !== "cancelled");
-  const passed = done.filter((j) => j.conclusion === "success").length;
-  const waits = jobs.filter((j) => j.startedAt).map(waitMs).filter((x) => x >= 0);
-  const runs = done.map(runMs).filter((x) => x >= 0);
-  return { total: jobs.length, done: done.length, passed, failed: done.length - passed,
-    passRate: done.length ? passed / done.length : NaN,
-    waitP50: pct(waits, .5), waitP90: pct(waits, .9), runP50: pct(runs, .5), busyMs: runs.reduce((a, b) => a + b, 0) };
-}
-
-function render() {
-  if (!data) return;
-  const { pi, github, repos } = data;
-  const all = Object.entries(data.jobs).flatMap(([full, js]) => js.map((j) => ({ ...j, repo: full.split("/")[1] })));
-  const byRunner = Object.fromEntries(all.filter((j) => j.runner).map((j) => [j.runner, j]));
-
-  // Connection state
-  $("host").textContent = `· ${pi.host || "my-pi"}`;
-  $("l-pi").className = "link " + (pi.ok ? "ok" : pi.checkedAt ? "bad" : "");
-  $("l-gh").className = "link " + (github.ok ? "ok" : github.checkedAt ? "bad" : "");
-  $("l-pi").title = pi.ok ? `Checked ${ago(pi.checkedAt)}` : pi.error;
-  $("l-gh").title = github.ok ? `Checked ${ago(github.checkedAt)} · ${github.rateRemaining ?? "?"} API calls left this hour` : github.error;
-  const errs = [!pi.ok && pi.checkedAt && `Can't reach the Pi (${pi.error}).`, !github.ok && github.checkedAt && `GitHub: ${github.error}`].filter(Boolean);
-  $("err").hidden = !errs.length; $("err").textContent = errs.join(" ");
-
-  // Running slots: one card per live runner pod, padded to the Pi-wide capacity
-  const running = all.filter((j) => kind(j) === "running");
-  const pods = pi.pods.filter((p) => p.phase === "Running" || p.phase === "Pending");
-  const cards = pods.map((p) => ({ pod: p, job: byRunner[p.name] }));
-  for (const j of running) if (!cards.some((c) => c.job?.id === j.id)) cards.push({ job: j });
-  const slots = Math.max(pi.slots || 2, cards.length);
-  $("slot-count").textContent = `${cards.length} of ${slots}`;
-  let html = "";
-  for (let i = 0; i < slots; i++) {
-    const c = cards[i];
-    if (!c) { html += `<div class="slot idle"><div>Idle</div><div class="clock">free</div></div>`; continue; }
-    const { job, pod } = c;
-    const since = t(job?.startedAt) || t(pod?.startedAt);
-    html += `<div class="slot busy">
-      <div class="repo">${esc(job?.repo || pod.repo)}</div>
-      <div class="clock num" data-since="${since}">${clock(now() - since)}</div>
-      <div class="job">${job ? `<a href="${esc(job.url)}" target="_blank">${esc(job.name)}</a>` : "Starting runner…"}</div>
-      <div class="meta mono">${job ? `${esc(job.branch)} · ${esc(job.workflow)}` : esc(pod.name)}</div>
-    </div>`;
-  }
-  $("slots").innerHTML = html;
-
-  // Queue: oldest first, so position 1 is next to start
-  const queued = all.filter((j) => kind(j) === "queued").sort((a, b) => t(a.createdAt) - t(b.createdAt));
-  $("queue-count").textContent = queued.length ? `${queued.length} waiting · oldest ${dur(now() - t(queued[0].createdAt))}` : "";
-  $("queue").innerHTML = queued.length
-    ? `<ol>${queued.map((j, i) => {
-        const w = now() - t(j.createdAt);
-        return `<li><span class="pos num">${i + 1}</span>
-          <div class="what"><b>${esc(j.repo)}</b> · <a href="${esc(j.url)}" target="_blank">${esc(j.name)}</a><div class="mono">${esc(j.branch)} · ${esc(j.event)}</div></div>
-          <span class="wait num ${w > 10 * 60e3 ? "long" : ""}" data-since="${t(j.createdAt)}" data-fmt="dur">${dur(w)}</span></li>`;
-      }).join("")}</ol>`
-    : `<div class="empty">Nothing waiting.</div>`;
-
-  // 24h metrics
-  const day = all.filter((j) => now() - t(j.createdAt) < DAY);
-  const s = stats(day);
-  const util = s.busyMs / (DAY * slots);
-  const m = (v, k, unit = "") => `<div class="metric"><div class="v num">${v}${unit ? `<small>${unit}</small>` : ""}</div><div class="k">${k}</div></div>`;
-  $("metrics").innerHTML =
-    m(s.total, `jobs · ${s.failed} failed`) +
-    m(isFinite(s.passRate) ? Math.round(s.passRate * 100) : "—", "pass rate", isFinite(s.passRate) ? "%" : "") +
-    m(dur(s.waitP50), "typical wait") +
-    m(dur(s.waitP90), "slowest 10% wait") +
-    m(dur(s.runP50), "typical run") +
-    m(isFinite(util) ? Math.round(util * 100) : "—", `Pi busy · ${dur(s.busyMs)}`, "%");
-
-  // Repos
-  $("repos").innerHTML = repos.map(({ owner, name }) => {
-    const js = data.jobs[`${owner}/${name}`] || [];
-    const st = stats(js);
-    const last = js[0];
-    const strip = Array.from({ length: 12 }, (_, i) => js[11 - i]).map((j) => `<i class="${j ? kind(j) : "none"}" title="${j ? esc(`${j.name} · ${label(j)} · ${ago(t(j.createdAt))}`) : ""}"></i>`).join("");
-    const isOpen = open.has(name);
-    const row = `<tr class="repo ${isOpen ? "open" : ""}" data-repo="${esc(name)}">
-      <td>${esc(name)}</td>
-      <td>${last ? `<span class="latest"><span class="chip ${kind(last)}">${label(last)}</span><span class="dim mono">${esc(last.branch)}</span></span>` : `<span class="dim">no Pi jobs yet</span>`}</td>
-      <td><span class="strip">${strip}</span></td>
-      <td class="r num">${isFinite(st.passRate) ? Math.round(st.passRate * 100) + "%" : "—"}</td>
-      <td class="r num hide-sm">${dur(st.runP50)}</td>
-      <td class="r num hide-sm">${dur(st.waitP50)}</td>
-      <td class="r dim hide-xs">${last ? ago(t(last.createdAt)) : "—"}</td></tr>`;
-    if (!isOpen) return row;
-    const detail = js.length ? `<table class="jobs">${js.map((j) => `<tr>
-        <td><span class="chip ${kind(j)}">${label(j)}</span></td>
-        <td><a href="${esc(j.url)}" target="_blank">${esc(j.name)}</a></td>
-        <td class="title">${esc(j.title)}</td>
-        <td class="mono dim">${esc(j.branch)}</td>
-        <td class="r num dim" title="waited before starting">${j.startedAt ? "waited " + dur(waitMs(j)) : ""}</td>
-        <td class="r num">${j.completedAt ? dur(runMs(j)) : j.startedAt ? dur(now() - t(j.startedAt)) + "…" : ""}</td>
-        <td class="r dim">${ago(t(j.createdAt))}</td></tr>`).join("")}</table>`
-      : `<div class="empty">No jobs with the <span class="mono">${esc(data.label)}</span> label in the last ${15} runs.</div>`;
-    return row + `<tr class="detail"><td colspan="7">${detail}</td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="dim">Waiting for the Pi to list its repos…</td></tr>`;
-
-  $("note").textContent = `Jobs labelled ${data.label} from each repo's last 15 runs. Pi checked ${ago(pi.checkedAt)}, GitHub ${ago(github.checkedAt)}.`;
-}
-
-// Live clocks without re-rendering the whole page
-setInterval(() => {
-  document.querySelectorAll("[data-since]").forEach((el) => {
-    const d = now() - Number(el.dataset.since);
-    el.textContent = el.dataset.fmt === "dur" ? dur(d) : clock(d);
-  });
-}, 1000);
-
-$("repos").addEventListener("click", (e) => {
-  const tr = e.target.closest("tr.repo");
-  if (!tr || e.target.closest("a")) return;
-  const r = tr.dataset.repo;
-  open.has(r) ? open.delete(r) : open.add(r);
-  render();
-});
-
 // ---------- Data source ----------
-// In the Tauri app the poller runs right here, with Rust doing the SSH and `gh` calls.
+// In the Tauri app the poller runs here, with Rust doing the SSH and `gh` calls.
 // In a browser, server.js runs the poller and this page reads /api/state.
 
 const tauri = window.__TAURI__;
@@ -169,47 +27,178 @@ if (tauri) {
   document.documentElement.classList.add("tauri");
   const { invoke } = tauri.core;
   const { createPoller } = await import("./poller.js");
-  const poller = createPoller({
-    piSnapshot: () => invoke("pi_snapshot"),
-    ghToken: () => invoke("gh_token"),
-  });
+  const poller = createPoller({ piSnapshot: () => invoke("pi_snapshot"), ghToken: () => invoke("gh_token") });
   poller.start();
   readState = async () => ({ ...poller.state, now: Date.now() });
-
-  // Links open in the default browser, not inside the app window.
-  document.addEventListener("click", (e) => {
-    const a = e.target.closest("a[href^='https://']");
-    if (!a) return;
-    e.preventDefault();
-    invoke("plugin:opener|open_url", { url: a.href });
-  });
 } else {
-  readState = async () => (await fetch("/api/state", { cache: "no-store" })).json();
+  readState = async () => {
+    const res = await fetch("/api/state", { cache: "no-store" });
+    if (!res.ok) throw new Error(`server ${res.status}`);
+    return res.json();
+  };
+}
+
+// ---------- Rendering ----------
+
+/** Replace a section's HTML only when it changed, so hover and focus survive. */
+function patch(el, html) {
+  if (el._html === html) return;
+  el._html = html;
+  el.innerHTML = html;
+  view.tick(el, now());
+}
+
+function render() {
+  if (!data) return;
+  const t = now();
+  const m = buildModel(data, t, view.windowMs(windowKey));
+  const { pi, github } = data;
+
+  // Connection
+  $("host").textContent = pi.host || "my-pi";
+  setLink($("l-pi"), pi, `Pi reachable over ${pi.host}`);
+  setLink($("l-gh"), github, `GitHub · ${github.rateRemaining ?? "?"} API calls left this hour`);
+  const errs = [
+    !pi.ok && pi.checkedAt && `Can't reach the Pi — ${pi.error}`,
+    !github.ok && github.checkedAt && `GitHub — ${github.error}`,
+  ].filter(Boolean);
+  patch($("alert"), errs.map((e) => `<p>${e.replace(/[<>&]/g, "")}</p>`).join(""));
+  $("alert").hidden = !errs.length;
+
+  // Sections
+  $("bay-count").textContent = `${m.runningCount} of ${m.bays.length} busy`;
+  patch($("bays"), view.bays(m));
+  $("queue-count").textContent = m.queue.length ? `${m.queue.length} waiting` : "";
+  $("queue-badge").textContent = m.queue.length || "";
+  patch($("queue"), view.queue(m));
+  patch($("windows"), view.activityHead(windowKey));
+  patch($("metrics"), view.metrics(m));
+  // Bar positions depend on the time, so redraw the timeline once a minute or when jobs change.
+  const tl = $("timeline");
+  const tlSig = `${windowKey}|${Math.floor(t / 60e3)}|${sig(m.lanes)}`;
+  if (tl._sig !== tlSig) {
+    tl._sig = tlSig;
+    patch(tl, view.timeline(m, t));
+  }
+  patch($("repos"), view.repos(m, open, showAll));
+  $("updated").dataset.ago = Math.max(pi.checkedAt || 0, github.checkedAt || 0);
+
+  updateChrome(m);
+}
+
+const sig = (lanes) => lanes.map((l) => l.map((s) => `${s.job.id}:${s.job.kind}:${s.end}`).join(",")).join("|");
+
+function setLink(el, src, okTitle) {
+  el.className = "link " + (src.ok ? "ok" : src.checkedAt ? "bad" : "wait");
+  el.title = src.ok ? okTitle : src.error;
 }
 
 // Window title and Dock badge follow the queue (app only).
-let lastSummary = "";
-function updateChrome() {
-  if (!tauri || !data) return;
-  const all = Object.values(data.jobs).flat();
-  const running = all.filter((j) => kind(j) === "running").length;
-  const queued = all.filter((j) => kind(j) === "queued").length;
-  const summary = `${running}/${queued}`;
-  if (summary === lastSummary) return;
-  lastSummary = summary;
+let lastChrome = "";
+function updateChrome(m) {
+  if (!tauri) return;
+  const key = `${m.runningCount}/${m.queue.length}`;
+  if (key === lastChrome) return;
+  lastChrome = key;
   const win = tauri.window.getCurrentWindow();
-  win.setTitle(running || queued ? `Pi CI · ${running} running · ${queued} queued` : "Pi CI").catch(() => {});
-  win.setBadgeCount(queued || undefined).catch(() => {});
+  win.setTitle(m.runningCount || m.queue.length ? `Pi CI · ${m.runningCount} running · ${m.queue.length} queued` : "Pi CI").catch(() => {});
+  win.setBadgeCount(m.queue.length || undefined).catch(() => {});
 }
+
+// ---------- Queue rail ----------
+// Beside the dashboard on wide windows, a drawer over it on narrow ones. The choice is
+// remembered; with none saved it starts open only when there's room for it.
+
+const narrow = matchMedia("(max-width: 1080px)");
+function setRail(open, remember = true) {
+  document.documentElement.classList.toggle("rail-closed", !open);
+  $("rail-toggle").setAttribute("aria-expanded", String(open));
+  $("rail").inert = !open;
+  if (remember && !narrow.matches) store.set("pi-ci:rail", open ? "open" : "closed");
+}
+const railOpen = () => !document.documentElement.classList.contains("rail-closed");
+setRail(narrow.matches ? false : store.get("pi-ci:rail", "open") === "open", false);
+narrow.addEventListener("change", (e) => setRail(e.matches ? false : store.get("pi-ci:rail", "open") === "open", false));
+$("rail-toggle").addEventListener("click", () => setRail(!railOpen()));
+$("rail-close").addEventListener("click", () => setRail(false));
+$("scrim").addEventListener("click", () => setRail(false));
+
+// ---------- Interaction ----------
+
+document.addEventListener("click", (e) => {
+  const win = e.target.closest("[data-window]");
+  if (win) {
+    windowKey = win.dataset.window;
+    store.set("pi-ci:window", windowKey);
+    return render();
+  }
+  const a = e.target.closest("a[href^='https://']");
+  if (a && tauri) {
+    e.preventDefault(); // open in the default browser, not inside the app window
+    tauri.core.invoke("plugin:opener|open_url", { url: a.href });
+    return;
+  }
+  const more = e.target.closest("[data-more]");
+  if (more) {
+    showAll.add(more.dataset.more);
+    return render();
+  }
+  const row = !a && e.target.closest(".r-row");
+  if (row) toggle(row.dataset.repo);
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() === "q" && !e.metaKey && !e.ctrlKey && !e.altKey) return setRail(!railOpen());
+  if (e.key === "Escape" && narrow.matches && railOpen()) return setRail(false);
+  const row = e.target.closest?.(".r-row");
+  if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(row.dataset.repo); }
+});
+
+function toggle(repo) {
+  if (open.has(repo)) {
+    open.delete(repo);
+    showAll.delete(repo);
+  } else {
+    open.add(repo);
+  }
+  render();
+  document.querySelector(`.r-row[data-repo="${CSS.escape(repo)}"]`)?.focus();
+}
+
+// Timeline hover card
+const tip = $("tip");
+$("timeline").addEventListener("pointermove", (e) => {
+  const bar = e.target.closest(".tl-bar");
+  if (!bar) return (tip.hidden = true);
+  const s = view.timelineSpans[+bar.dataset.i];
+  if (!s) return;
+  tip.innerHTML = view.tooltip(s, now());
+  tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  const x = Math.min(window.innerWidth - r.width - 12, Math.max(12, e.clientX - r.width / 2));
+  const y = e.clientY - r.height - 14 < 8 ? e.clientY + 18 : e.clientY - r.height - 14;
+  tip.style.transform = `translate(${x}px, ${y}px)`;
+});
+$("timeline").addEventListener("pointerleave", () => (tip.hidden = true));
+$("timeline").addEventListener("click", (e) => {
+  const s = view.timelineSpans[+e.target.closest(".tl-bar")?.dataset.i];
+  if (!s) return;
+  if (tauri) tauri.core.invoke("plugin:opener|open_url", { url: s.job.url });
+  else window.open(s.job.url, "_blank", "noreferrer");
+});
+
+// ---------- Loops ----------
+
+setInterval(() => view.tick(document.body, now()), 1000);
 
 async function poll() {
   try {
     data = await readState();
     skew = data.now - Date.now();
     render();
-    updateChrome();
   } catch {
-    $("err").hidden = false; $("err").textContent = "The Pi CI server isn't running (start it with: npm start).";
+    $("alert").hidden = false;
+    patch($("alert"), "<p>The Pi CI server isn't running. Start it with <code>npm start</code>.</p>");
   }
   setTimeout(poll, tauri ? 1000 : 3000);
 }

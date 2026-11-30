@@ -4,7 +4,7 @@
 //   piSnapshot() -> { host, stdout }   kubectl JSON from the Pi (throws with a readable message)
 //   ghToken()    -> string             a GitHub token (from `gh auth token`)
 
-export const DEFAULTS = { label: "pi-k3s", slots: 2, runsPerRepo: 15, piEveryMs: 5_000, ghEveryMs: 15_000 };
+export const DEFAULTS = { label: "pi-k3s", slots: 2, runsPerRepo: 30, piEveryMs: 5_000, ghEveryMs: 15_000 };
 
 export function createPoller({ piSnapshot, ghToken, fetch = globalThis.fetch, headers = {}, onRepos, repos = [], ...opts }) {
   const cfg = { ...DEFAULTS, ...opts };
