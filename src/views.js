@@ -116,7 +116,8 @@ export function hero(m) {
   const last = m.lastFinished;
   const busyCell = cell(`${m.runningCount}<small>/${m.totalSlots}</small>`, "bays busy", free > 0 ? `${free} free` : "all in use");
   // The Pi answers before GitHub does: show its bays now and hold the other cells' places.
-  if (m.loading) return busyCell + Array.from({ length: 3 }, () => `<div class="hero-cell">${sk("sk-hero")}${sk("sk-k")}</div>`).join("");
+  const holders = (n) => Array.from({ length: n }, () => `<div class="hero-cell">${sk("sk-hero")}${sk("sk-k")}</div>`).join("");
+  if (m.loading) return m.targets.some((T) => T.ok) ? busyCell + holders(3) : holders(4);
   return (
     busyCell +
     cell(q.length, q.length === 1 ? "job waiting" : "jobs waiting", q.length ? `<span data-until="${next}"${free > 0 ? "" : ' data-busy="1"'}></span>` : "the queue is empty") +

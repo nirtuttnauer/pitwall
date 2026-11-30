@@ -250,8 +250,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 
 /* ---------- Activity ---------- */
 
-.activity { padding: 16px 20px 18px; }
-.activity-head { display: flex; align-items: center; justify-content: space-between; }
+.activity { padding: 18px 20px; }
+.activity-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .activity-head h2 { margin: 0; }
 .seg { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--sunken); border: 1px solid var(--line); }
 .seg button {
@@ -260,7 +260,7 @@ h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); font-weight: 500; }
 
-.stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 16px 0 20px; }
+.stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin: 0 0 20px; }
 .stat { padding: 0 16px; min-width: 0; }
 .stat:first-child { padding-left: 0; }
 .stat + .stat { border-left: 1px solid var(--line); }
@@ -651,38 +651,29 @@ pre + .log-skip { border-bottom: 0; border-top: 1px dashed var(--line-2); }
 .screen { display: grid; gap: 28px; }
 
 /* ---------- Insights ---------- */
-/* One series hue for every chart here (validated against both surfaces); amber, green and
-   red stay reserved for job status. */
+/* Built from the Now screen's parts: the headline strip, a heading above each card, sunken
+   tracks. Charts are drawn in the neutral ink; amber, green and red stay reserved for job status. */
 
-.i-screen { --series: #4a67c9; }
-@media (prefers-color-scheme: dark) { .i-screen { --series: #6f88e6; } }
+.i-screen { --series: var(--ink-2); }
 .i-screen .card { padding: 18px 20px; }
-.i-screen h2 { margin-bottom: 14px; }
-.i-note { margin: 0; font-size: 13px; color: var(--ink-2); }
 .i-empty { margin: 0; font-size: 13px; color: var(--ink-3); }
 
-.i-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0 !important; }
-.i-tile { padding: 18px 20px; min-width: 0; }
-.i-tile + .i-tile { border-left: 1px solid var(--line); }
-.i-tile-k { font-size: 12px; color: var(--ink-2); }
-.i-tile-v { font-size: 34px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.15; margin: 4px 0 6px; }
-.i-tile-d { font-size: 12px; line-height: 1.4; }
 .delta { font-weight: 600; }
 .delta.good { color: var(--pass-ink); }
 .delta.bad { color: var(--fail-ink); }
 
 .i-charts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px; }
 .i-chart { margin: 0; min-width: 0; }
-.i-chart figcaption { font-size: 12px; font-weight: 600; margin-bottom: 8px; display: flex; gap: 6px; }
-.i-plot { position: relative; height: 120px; border-bottom: 1px solid var(--line-2); border-top: 1px dashed var(--line); }
-.i-max { position: absolute; top: -18px; right: 0; font-size: 10px; color: var(--ink-3); pointer-events: none; }
+.i-chart figcaption { font-size: 12px; color: var(--ink-2); margin-bottom: 8px; display: flex; gap: 6px; }
+.i-plot { position: relative; height: 120px; padding: 6px 6px 0; border-radius: 6px; background: var(--sunken); }
+.i-max { position: absolute; top: -20px; right: 0; font: 11px var(--mono); color: var(--ink-3); pointer-events: none; }
 .i-bars { display: flex; align-items: flex-end; gap: 2px; height: 100%; }
 .i-col { flex: 1; height: 100%; display: flex; align-items: flex-end; min-width: 0; cursor: default; }
 .i-col i { display: block; width: 100%; background: var(--series); border-radius: 3px 3px 0 0; }
 .i-col i.none { height: 2px !important; background: var(--quiet); border-radius: 1px; }
 .i-col:hover i, .i-col:focus-visible i { filter: brightness(1.2); }
 .i-col:focus-visible { outline-offset: 0; }
-.i-axis { display: flex; justify-content: space-between; margin-top: 5px; font-size: 10px; color: var(--ink-3); }
+.i-axis { display: flex; justify-content: space-between; margin-top: 6px; font: 11px var(--mono); color: var(--ink-3); }
 
 .i-table { margin-top: 16px; font-size: 12px; }
 .i-table summary { cursor: pointer; color: var(--ink-2); width: max-content; }
@@ -692,7 +683,7 @@ pre + .log-skip { border-bottom: 0; border-top: 1px dashed var(--line-2); }
 .i-table th, .i-usage th { font-size: 11px; font-weight: 500; color: var(--ink-3); }
 .i-table tr:last-child td, .i-usage tr:last-child td { border-bottom: 0; }
 
-.i-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+.i-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px 24px; align-items: start; }
 .i-list { list-style: none; margin: 0; padding: 0; }
 .i-list li { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 13px; }
 .i-list li:first-child { border-top: 0; padding-top: 0; }
@@ -716,10 +707,6 @@ pre + .log-skip { border-bottom: 0; border-top: 1px dashed var(--line-2); }
 @container main (max-width: 900px) {
   .i-charts { grid-template-columns: 1fr; gap: 22px; }
   .i-two { grid-template-columns: 1fr; }
-}
-@container main (max-width: 620px) {
-  .i-tiles { grid-template-columns: 1fr; }
-  .i-tile + .i-tile { border-left: 0; border-top: 1px solid var(--line); }
 }
 
 .bay-step-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -805,5 +792,12 @@ pre + .log-skip { border-bottom: 0; border-top: 1px dashed var(--line-2); }
 
 /* Daily bars stay thin when only a couple of weeks are drawn. */
 .i-col { justify-content: center; }
-.i-col i { max-width: 14px; }
-.i-stack { display: grid; gap: 24px; min-width: 0; }
+.i-col i { max-width: 8px; }
+.i-stack { display: grid; gap: 28px; min-width: 0; }
+
+/* The usage table reads like the Repos table: a sunken header band and roomy rows. */
+.i-screen .card.i-flush { padding: 0; overflow: hidden; }
+.i-flush .i-usage { margin-top: 0; }
+.i-flush .i-usage th { height: 36px; padding: 0 18px; background: var(--sunken); }
+.i-flush .i-usage td { height: 50px; padding: 0 18px; }
+.i-flush .i-usage th:first-child, .i-flush .i-usage td:first-child { padding-left: 18px; }

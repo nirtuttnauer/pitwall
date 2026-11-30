@@ -9,18 +9,21 @@ const repoName = (full) => full.split("/")[1] ?? full;
 const cores = (m) => (m / 1000).toFixed(m < 995 ? 2 : 1);
 const gb = (b) => (b / 2 ** 30).toFixed(1);
 
-/** Headline tile: the recent half of the window, against the half before it. */
+/** The same headline cell the Now screen uses. */
+const cell = (value, label, sub) => `<div class="hero-cell"><div class="hero-v num">${value}</div><div class="hero-k">${label}</div><div class="hero-sub">${sub}</div></div>`;
+
+/** Headline cell: the recent half of the window, against the half before it. */
 function tile(label, now, before, fmt, higherIsBetter, half) {
-  let change = `<span class="dim">no earlier data to compare yet</span>`;
+  let change = "nothing earlier to compare yet";
   if (Number.isFinite(now) && Number.isFinite(before)) {
     const diff = now - before;
     const flat = Math.abs(diff) < Math.max(Math.abs(before) * 0.05, 1e-9);
     const better = diff > 0 === higherIsBetter;
     change = flat
-      ? `<span class="dim">about the same as the ${half} days before (${fmt(before)})</span>`
-      : `<span class="delta ${better ? "good" : "bad"}">${diff > 0 ? "▲" : "▼"} ${better ? "better" : "worse"}</span><span class="dim"> than the ${half} days before (${fmt(before)})</span>`;
+      ? `about the same as before`
+      : `<span class="delta ${better ? "good" : "bad"}">${diff > 0 ? "▲" : "▼"} ${better ? "better" : "worse"}</span> · was ${fmt(before)} before`;
   }
-  return `<div class="i-tile"><div class="i-tile-k">${label}</div><div class="i-tile-v num">${Number.isFinite(now) ? fmt(now) : "—"}</div><div class="i-tile-d">${change}</div></div>`;
+  return cell(Number.isFinite(now) ? fmt(now) : "—", `${label} · last ${half} days`, change);
 }
 
 /** One measure per day as thin bars on its own scale. */
@@ -108,34 +111,32 @@ export function insights(ins, now) {
   if (!ins.total.jobs) {
     return `<div class="card onboard"><b>No history yet</b><span>Pitwall records each job as it finishes. Trends, flaky jobs and slow steps appear here as history builds up.</span></div>`;
   }
-  const building = ins.daysOfData < ins.days
-    ? `<p class="i-note">History covers ${ins.daysOfData} day${ins.daysOfData === 1 ? "" : "s"} so far (${ins.total.jobs} jobs). Pitwall keeps 90 days, so these fill in over time.</p>`
-    : "";
+  const covered = Math.min(ins.daysOfData, ins.days);
   // Draw from the first day that has jobs (two weeks at least), so young history isn't a row of gaps.
   const first = ins.daily.findIndex((d) => d.jobs);
   const skip = Math.max(0, Math.min(first, ins.daily.length - 14));
   const span = { ...ins, daily: ins.daily.slice(skip), days: ins.daily.length - skip };
-  return `${building}
-    <div class="i-tiles card">
-      ${tile(`Pass rate, last ${ins.half} days`, ins.recent.passRate, ins.before.passRate, pct, true, ins.half)}
-      ${tile(`Typical wait, last ${ins.half} days`, ins.recent.waitP50, ins.before.waitP50, dur, false, ins.half)}
-      ${tile(`Typical run, last ${ins.half} days`, ins.recent.runP50, ins.before.runP50, dur, false, ins.half)}
+  return `<div class="hero">
+      ${cell(ins.total.jobs, "jobs recorded", `over ${covered} day${covered === 1 ? "" : "s"} · Pitwall keeps 90`)}
+      ${tile("pass rate", ins.recent.passRate, ins.before.passRate, pct, true, ins.half)}
+      ${tile("typical wait", ins.recent.waitP50, ins.before.waitP50, dur, false, ins.half)}
+      ${tile("typical run", ins.recent.runP50, ins.before.runP50, dur, false, ins.half)}
     </div>
-    <section class="card i-daily">
+    <section>
       <h2>Day by day <span class="count">last ${span.days} days</span></h2>
-      <div class="i-charts">
+      <div class="card"><div class="i-charts">
         ${dailyChart("Pass rate", span, (d) => d.passRate, pct, { max: 1 })}
         ${dailyChart("Typical wait", span, (d) => d.waitP50, dur)}
         ${dailyChart("Typical run", span, (d) => d.runP50, dur)}
       </div>
-      ${dailyTable(ins)}
+      ${dailyTable(ins)}</div>
     </section>
     <div class="i-two">
       <div class="i-stack">
-        <section class="card"><h2>Flaky jobs <span class="count">failed and passed on the same commit</span></h2>${flaky(ins, now)}</section>
-        <section class="card"><h2>When jobs wait <span class="count">by hour a job was queued</span></h2>${hours(ins)}</section>
+        <section><h2>Flaky jobs <span class="count">failed and passed on the same commit</span></h2><div class="card">${flaky(ins, now)}</div></section>
+        <section><h2>When jobs wait <span class="count">by hour a job was queued</span></h2><div class="card">${hours(ins)}</div></section>
       </div>
-      <section class="card"><h2>Slowest steps <span class="count">typical time in passing jobs</span></h2>${steps(ins)}</section>
+      <section><h2>Slowest steps <span class="count">typical time in passing jobs</span></h2><div class="card">${steps(ins)}</div></section>
     </div>
-    <section class="card"><h2>What jobs use <span class="count">sampled from the runner pod while it ran</span></h2>${usage(ins)}</section>`;
+    <section><h2>What jobs use <span class="count">sampled from the runner pod while it ran</span></h2><div class="card${ins.usage.length ? " i-flush" : ""}">${usage(ins)}</div></section>`;
 }
