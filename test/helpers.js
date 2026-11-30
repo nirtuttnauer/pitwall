@@ -5,7 +5,7 @@ export const iso = (msFromT0) => new Date(T0 + msFromT0).toISOString();
 export const MIN = 60_000;
 
 /** What pi-snapshot.sh prints, for a one-node cluster serving the given repos. */
-export function snapshot({ repos = ["acme/app"], pods = [], runnerCpu = "1200m", nodes = [{ name: "n1", cpu: "4" }] } = {}) {
+export function snapshot({ repos = ["acme/app"], pods = [], runnerCpu = "1200m", nodes = [{ name: "n1", cpu: "4" }], podMetrics = null } = {}) {
   const ns = (full) => `arc-${full.split("/")[1].toLowerCase()}`;
   return JSON.stringify({
     ars: {
@@ -29,6 +29,7 @@ export function snapshot({ repos = ["acme/app"], pods = [], runnerCpu = "1200m",
       })),
     },
     nodeMetrics: { items: nodes.map((n) => ({ metadata: { name: n.name }, usage: { cpu: "2000000000n", memory: "4003638Ki" } })) },
+    podMetrics: podMetrics && { items: podMetrics.map((m) => ({ metadata: { name: m.name }, containers: [{ name: "dind", usage: { cpu: "10m", memory: "16Mi" } }, { name: "runner", usage: { cpu: m.cpu, memory: m.memory } }] })) },
     vitals: { hostname: nodes[0].name, load: 1.5, cpus: 4, tempMilliC: 40000, memTotal: 8e9, memAvailable: 4e9, uptime: 100 },
   });
 }

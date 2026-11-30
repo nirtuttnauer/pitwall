@@ -11,6 +11,9 @@ Pitwall is a live dashboard for GitHub Actions jobs on your own Kubernetes runne
 - **Activity** — a 6h/24h timeline of what ran in each bay, with pass rate, wait and
   run times, and how busy the bays were. Hover a bar for details.
 - **Repos** — recent jobs per repo; failed jobs name the step that failed.
+- **Insights** — a second screen from stored history (90 days): pass rate, wait and run
+  time day by day, flaky jobs (failed and passed on the same commit), slowest steps,
+  when jobs wait, and the CPU and memory each job uses.
 - **Actions** — re-run a failed or cancelled job, cancel a run (two clicks), and read a
   failed job's log from where it went wrong, without opening GitHub.
 
@@ -56,7 +59,8 @@ More machines in the same cluster show up on their own as more nodes. A separate
 cluster is another target.
 
 The desktop app keeps targets in `~/Library/Application Support/dev.pitwall.desktop/config.json`;
-the browser version in `config.json` next to `server.js` (git-ignored).
+the browser version in `config.json` next to `server.js` (git-ignored). History is kept
+beside it as `history.jsonl`.
 
 ## Run
 
@@ -88,7 +92,8 @@ CI runs the same on every push.
 ## Layout
 
 - `src/` — the page: `app.js` (wiring), `model.js` (bays, ETAs, timeline, metrics),
-  `views.js` (rendering), `settings.js` (targets panel), `config.js` (target format and
+  `views.js` (rendering), `insights.js` and `insights-view.js` (the Insights screen),
+  `history.js` (stored history), `actions.js`, `log.js`, `settings.js` (targets panel), `config.js` (target format and
   validation), `format.js`, `styles.css`, and the shared `poller.js`
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it

@@ -50,7 +50,11 @@ function bay(b, i, loading, blocked, ui) {
         .map((s) => `<i class="${s.status === "in_progress" ? "current" : s.conclusion === "failure" ? "failed" : s.status === "completed" ? "done" : "pending"}" title="${esc(s.name)}"></i>`)
         .join("")}</div>`
     : `<div class="track${Number.isFinite(b.expected) ? "" : " unknown"}"><i data-progress="${b.since}" data-exp="${b.expected}"></i></div>`;
-  const stepLine = st?.current ? `<div class="bay-step"><span class="num">${st.currentIndex + 1}/${st.total}</span>${esc(st.current)}</div>` : "";
+  const u = b.pod?.usage;
+  const useLine = u ? `<span class="bay-use num" title="This runner pod's CPU and memory right now">${(u.cpuM / 1000).toFixed(2)} cores · ${(u.mem / 2 ** 30).toFixed(1)} GB</span>` : "";
+  const stepLine = st?.current || u
+    ? `<div class="bay-step">${st?.current ? `<span class="num">${st.currentIndex + 1}/${st.total}</span><span class="bay-step-name">${esc(st.current)}</span>` : ""}${useLine}</div>`
+    : "";
   return `<article class="bay busy">
     <header>${n}<span class="state"><i class="pulse"></i>Running</span>${j ? act(ui, "cancelRun", j, "danger quiet") : ""}<span class="clock num" data-clock="${b.since}"></span></header>
     <div class="bay-body">

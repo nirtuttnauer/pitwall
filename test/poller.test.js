@@ -201,3 +201,49 @@ test("request sends an authenticated write and reports GitHub's message on failu
   assert.equal(gh.calls.at(-1).headers.Authorization, "Bearer test-token");
   await assert.rejects(poller.request("POST", "/repos/acme/app/actions/runs/1/cancel"), /Cannot cancel/);
 });
+
+test("each finished job reaches history once, with its runner's sampled usage", async () => {
+  const batches = [];
+  let snap = snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }], podMetrics: [{ name: "r-1", cpu: "990m", memory: "600Mi" }] });
+  const routes = {
+    [runsPath("acme/app")]: { workflow_runs: [{ ...apiRun(1, "in_progress"), head_sha: "abc123", run_attempt: 1 }, apiRun(2)] },
+    [jobsPath("acme/app", 1)]: { jobs: [apiJob(11, { status: "in_progress", runner: "r-1" })] },
+    [jobsPath("acme/app", 2)]: { jobs: [apiJob(21), apiJob(22, { conclusion: "skipped" })] },
+  };
+  const gh = fakeGitHub(routes);
+  const poller = createPoller({
+    piSnapshot: async (hosts) => ({ host: hosts[0], stdout: snap }),
+    ghToken: async () => "t", getConfig: () => ({ targets: [target()] }), fetch: gh.fetch, now: () => T0,
+    recorded: [], onHistory: (r) => batches.push(r),
+  });
+  await poller.pollOnce();
+  assert.equal(poller.state.targets[0].pods[0].usage.cpuM, 1000, "runner + sidecar");
+  assert.deepEqual(batches.flat().map((r) => r.id), [21], "old finished job recorded; skipped and running ones not");
+
+  snap = snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }], podMetrics: [{ name: "r-1", cpu: "1490m", memory: "700Mi" }] });
+  await poller.pollOnce(); // second sample while still running
+
+  const steps = [{ name: "Run tests", status: "completed", conclusion: "success", started_at: "2026-01-10T12:01:00Z", completed_at: "2026-01-10T12:04:00Z" }];
+  routes[runsPath("acme/app")] = { workflow_runs: [{ ...apiRun(1), head_sha: "abc123", run_attempt: 1 }, apiRun(2)] };
+  routes[jobsPath("acme/app", 1)] = { jobs: [apiJob(11, { runner: "r-1", steps })] };
+  snap = snapshot();
+  await poller.pollOnce();
+  await poller.pollOnce();
+  const all = batches.flat();
+  assert.deepEqual(all.map((r) => r.id), [21, 11], "recorded exactly once");
+  const r = all[1];
+  assert.deepEqual([r.sha, r.result, r.cpuAvg, r.cpuPeak, r.memPeak], ["abc123", "success", 1250, 1500, 716 * 2 ** 20]);
+  assert.deepEqual(r.steps, [["Run tests", 180000]]);
+});
+
+test("jobs already in history are not recorded again after a restart", async () => {
+  const batches = [];
+  const gh = fakeGitHub({ [runsPath("acme/app")]: { workflow_runs: [apiRun(2)] }, [jobsPath("acme/app", 2)]: { jobs: [apiJob(21), apiJob(23)] } });
+  const poller = createPoller({
+    piSnapshot: async (hosts) => ({ host: hosts[0], stdout: snapshot() }),
+    ghToken: async () => "t", getConfig: () => ({ targets: [target()] }), fetch: gh.fetch, now: () => T0,
+    recorded: [21], onHistory: (r) => batches.push(r),
+  });
+  await poller.pollOnce();
+  assert.deepEqual(batches.flat().map((r) => r.id), [23]);
+});

@@ -17,6 +17,10 @@
       <img class="mark" src="icon.png" alt="" width="28" height="28">
       <h1>Pitwall</h1>
     </div>
+    <div class="seg screens" id="screens" role="group" aria-label="Screen">
+      <button type="button" data-screen="now" aria-pressed="true">Now</button>
+      <button type="button" data-screen="insights" aria-pressed="false">Insights</button>
+    </div>
     <div class="links">
       <span class="link-list" id="links"></span>
       <span class="updated">updated <span id="updated" data-ago=""></span></span>
@@ -32,6 +36,7 @@
 
   <div class="alert" id="alert" hidden></div>
 
+  <div class="screen" id="screen-now">
   <section>
     <h2>Runners <span class="count" id="bay-count"></span></h2>
     <div class="fleet" id="fleet"></div>
@@ -50,6 +55,9 @@
     <h2>Repos</h2>
     <div class="card repos" id="repos"></div>
   </section>
+  </div>
+
+  <div class="screen i-screen" id="screen-insights" hidden></div>
 </main>
 
 <aside class="rail" id="rail" aria-label="Queue">

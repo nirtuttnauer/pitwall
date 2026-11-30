@@ -7,6 +7,8 @@ import { emptyConfig, validateConfig } from "./config.js";
 import { initSettings, openSettings } from "./settings.js";
 import { runAction } from "./actions.js";
 import { excerpt } from "./log.js";
+import { buildInsights } from "./insights.js";
+import { insights as insightsView } from "./insights-view.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -28,16 +30,30 @@ const now = () => Date.now() + skew;
 
 const tauri = window.__TAURI__;
 let config = emptyConfig();
-let readState, loadConfig, saveConfig, doAction, fetchLog;
+let readState, loadConfig, saveConfig, doAction, fetchLog, readHistory;
 
 if (tauri) {
   document.documentElement.classList.add("tauri");
   const { invoke } = tauri.core;
   const { createPoller } = await import("./poller.js");
+  const { parseLines, toLines, prune } = await import("./history.js");
+  // History lives in a file next to the config: load, drop what's older than 90 days, append as jobs finish.
+  let history = [];
+  try {
+    const loaded = parseLines(await invoke("history_load"));
+    history = prune(loaded, Date.now());
+    if (history.length !== loaded.length) await invoke("history_save", { lines: toLines(history) });
+  } catch {}
+  readHistory = async () => history;
   const poller = createPoller({
     piSnapshot: (hosts) => invoke("pi_snapshot", { hosts }),
     ghToken: () => invoke("gh_token"),
     getConfig: () => config,
+    recorded: history.map((r) => r.id),
+    onHistory: (records) => {
+      history.push(...records);
+      invoke("history_append", { lines: toLines(records) }).catch(() => {});
+    },
   });
   loadConfig = async () => validateConfig(await invoke("load_config")).config;
   saveConfig = async (next) => {
@@ -74,6 +90,7 @@ if (tauri) {
     if (!res.ok) throw new Error((await res.json()).error ?? `server ${res.status}`);
     return res.text();
   };
+  readHistory = async () => (await fetch("/api/history", { cache: "no-store" })).json();
   readState = async () => {
     const res = await fetch("/api/state", { cache: "no-store" });
     if (!res.ok) throw new Error(`server ${res.status}`);
@@ -317,8 +334,70 @@ function toggle(repo) {
   document.querySelector(`.r-row[data-repo="${CSS.escape(repo)}"]`)?.focus();
 }
 
-// Timeline hover card
+// ---------- Screens: Now and Insights ----------
+
+let screen = store.get("pitwall:screen", "now");
+let historyTimer;
+
+async function renderInsights() {
+  if (screen !== "insights") return;
+  try {
+    const history = await readHistory();
+    patch($("screen-insights"), insightsView(buildInsights(history, now()), now()));
+  } catch {
+    patch($("screen-insights"), `<div class="card onboard"><b>Couldn't load history</b></div>`);
+  }
+}
+
+function setScreen(next) {
+  screen = next === "insights" ? "insights" : "now";
+  store.set("pitwall:screen", screen);
+  $("screen-now").hidden = screen !== "now";
+  $("screen-insights").hidden = screen !== "insights";
+  for (const b of $("screens").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.screen === screen));
+  clearInterval(historyTimer);
+  if (screen === "insights") {
+    renderInsights();
+    historyTimer = setInterval(renderInsights, 60_000);
+  }
+}
+$("screens").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-screen]");
+  if (b) setScreen(b.dataset.screen);
+});
+setScreen(screen);
+
+// Hover cards for charts: any element with data-tip="Title|value|detail".
 const tip = $("tip");
+function showTip(el, x, y) {
+  const [title, value, detail] = el.dataset.tip.split("|");
+  tip.replaceChildren();
+  for (const [cls, text] of [["tip-sub", title], ["tip-value num", value], ["tip-sub dim", detail]]) {
+    if (!text) continue;
+    const d = document.createElement("div");
+    d.className = cls;
+    d.textContent = text;
+    tip.append(d);
+  }
+  tip.hidden = false;
+  const r = tip.getBoundingClientRect();
+  tip.style.transform = `translate(${Math.min(window.innerWidth - r.width - 12, Math.max(12, x - r.width / 2))}px, ${y - r.height - 12 < 8 ? y + 18 : y - r.height - 12}px)`;
+}
+$("screen-insights").addEventListener("pointermove", (e) => {
+  const el = e.target.closest("[data-tip]");
+  if (!el) return (tip.hidden = true);
+  showTip(el, e.clientX, e.clientY);
+});
+$("screen-insights").addEventListener("pointerleave", () => (tip.hidden = true));
+$("screen-insights").addEventListener("focusin", (e) => {
+  const el = e.target.closest("[data-tip]");
+  if (!el) return;
+  const b = el.getBoundingClientRect();
+  showTip(el, b.left + b.width / 2, b.top);
+});
+$("screen-insights").addEventListener("focusout", () => (tip.hidden = true));
+
+// Timeline hover card
 $("timeline").addEventListener("pointermove", (e) => {
   const bar = e.target.closest(".tl-bar");
   if (!bar) return (tip.hidden = true);

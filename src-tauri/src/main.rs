@@ -5,6 +5,7 @@
 //   load_config / save_config — the targets, stored as JSON in the app's config folder
 //   job_log       — the end of one job's log, via `gh api`
 //   update_tray   — the menu bar item's title and menu lines
+//   history_load / history_append / history_save — finished jobs, one JSON object per line
 // Hosts and labels are checked here too, so the webview can't pass ssh options.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -188,6 +189,58 @@ async fn job_log(owner: String, repo: String, job_id: u64) -> Result<String, Str
     .map_err(|e| e.to_string())?
 }
 
+fn history_path(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(config_path(app)?.with_file_name("history.jsonl"))
+}
+
+/// Each line must be one JSON object on a single line, so the file stays line-delimited.
+fn check_lines(lines: &[String]) -> Result<(), String> {
+    if lines.len() > 50_000 {
+        return Err("Too many history lines.".into());
+    }
+    for l in lines {
+        let ok = l.len() <= 20_000 && !l.contains('\n') && serde_json::from_str::<serde_json::Value>(l).is_ok_and(|v| v.is_object());
+        if !ok {
+            return Err("History lines must be single-line JSON objects.".into());
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn history_load(app: AppHandle) -> Result<String, String> {
+    match std::fs::read_to_string(history_path(&app)?) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn history_append(app: AppHandle, lines: Vec<String>) -> Result<(), String> {
+    use std::io::Write;
+    check_lines(&lines)?;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(history_path(&app)?).map_err(|e| e.to_string())?;
+    for l in &lines {
+        writeln!(f, "{l}").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Replace the whole file (used after pruning old records).
+#[tauri::command]
+fn history_save(app: AppHandle, lines: Vec<String>) -> Result<(), String> {
+    check_lines(&lines)?;
+    let path = history_path(&app)?;
+    let tmp = path.with_extension("jsonl.tmp");
+    let mut text = lines.join("\n");
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+}
+
 fn tray_menu(app: &AppHandle, lines: &[String]) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
     for (i, line) in lines.iter().take(12).enumerate() {
@@ -243,7 +296,9 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![pi_snapshot, gh_token, load_config, save_config, job_log, update_tray])
+        .invoke_handler(tauri::generate_handler![
+            pi_snapshot, gh_token, load_config, save_config, job_log, update_tray, history_load, history_append, history_save
+        ])
         .setup(|app| {
             let menu = tray_menu(app.handle(), &[])?;
             TrayIconBuilder::with_id("main")
@@ -288,6 +343,14 @@ mod tests {
         }
         for bad in ["", "-oProxyCommand=sh", "a b", "pi;rm", "@pi", "me@-x", "pi\nhost", "me@@pi"] {
             assert!(!valid_host(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn history_lines() {
+        assert!(check_lines(&[r#"{"id":1,"repo":"a/b"}"#.into()]).is_ok());
+        for bad in ["[1]", "not json", "{\"a\":1}\n{\"b\":2}", "\"str\""] {
+            assert!(check_lines(&[bad.to_string()]).is_err(), "{bad:?}");
         }
     }
 

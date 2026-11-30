@@ -35,7 +35,22 @@ class RateLimited extends Error {
   }
 }
 
-export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, now = Date.now, headers = {}, repoCache = {}, onRepos, ...opts }) {
+/**
+ * A finished job as kept in history: small, flat, times in ms.
+ * usage is the runner pod's sampled CPU (millicores) and memory (bytes), when it was seen running.
+ */
+export function historyRecord(repo, j, usage) {
+  const t = (s) => (s ? Date.parse(s) : null);
+  return {
+    id: j.id, repo, name: j.name, branch: j.branch, sha: j.sha ?? null, target: j.targetId, attempt: j.attempt ?? 1,
+    result: j.conclusion, failed: j.steps.find((s) => s.conclusion === "failure")?.name ?? null,
+    created: t(j.createdAt), started: t(j.startedAt), completed: t(j.completedAt),
+    steps: j.steps.filter((s) => s.ms > 0).map((s) => [s.name, s.ms]),
+    ...(usage ? { cpuAvg: Math.round(usage.cpuSum / usage.n), cpuPeak: Math.round(usage.cpuPeak), memPeak: Math.round(usage.memPeak) } : {}),
+  };
+}
+
+export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, now = Date.now, headers = {}, repoCache = {}, onRepos, recorded = [], onHistory, ...opts }) {
   const cfg = { ...DEFAULTS, ...opts };
   const state = {
     targets: [], // one entry per enabled target, in config order
@@ -45,6 +60,8 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     jobs: {}, // "owner/name" -> [job]
   };
   const cache = { ...repoCache }; // targetId -> repos, so GitHub can start before the first SSH returns
+  const usageByRunner = new Map(); // runner pod name -> CPU/memory samples while it ran
+  const inHistory = new Set(recorded); // job ids already written to history
 
   // ---------- Targets ----------
 
@@ -94,6 +111,18 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         usage: usage[n.metadata.name] ?? null,
       }))
       .sort((a, b) => b.control - a.control || a.name.localeCompare(b.name));
+    // Live usage per runner pod (all its containers), also sampled for the job's history record.
+    const podUse = Object.fromEntries(
+      (data.podMetrics?.items ?? []).map((m) => [
+        m.metadata.name,
+        { cpuM: m.containers.reduce((s, c) => s + (cpuM(c.usage.cpu) || 0), 0), mem: m.containers.reduce((s, c) => s + (bytes(c.usage.memory) || 0), 0) },
+      ]),
+    );
+    for (const [name, u] of Object.entries(podUse)) {
+      const s = usageByRunner.get(name) ?? { n: 0, cpuSum: 0, cpuPeak: 0, memPeak: 0, seen: 0 };
+      s.n++; s.cpuSum += u.cpuM; s.cpuPeak = Math.max(s.cpuPeak, u.cpuM); s.memPeak = Math.max(s.memPeak, u.mem); s.seen = now();
+      usageByRunner.set(name, s);
+    }
     const pods = data.pods.items
       .filter((p) => nsToRepo[p.metadata.namespace])
       .map((p) => ({
@@ -102,6 +131,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         phase: p.status.phase,
         node: p.spec.nodeName || null,
         startedAt: p.status.startTime || p.metadata.creationTimestamp,
+        usage: podUse[p.metadata.name] ?? null,
       }));
     Object.assign(t, { ok: true, error: null, checkedAt: now(), host, nodes, pods, vitals: data.vitals ?? null, runnerCpuM, repos });
     if (JSON.stringify(cache[t.id]) !== JSON.stringify(repos)) {
@@ -220,6 +250,8 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         workflow: r.name,
         title: r.display_title,
         branch: r.head_branch,
+        sha: r.head_sha ?? null,
+        attempt: r.run_attempt ?? 1,
         event: r.event,
         actor: r.actor?.login,
         labels: j.labels || [],
@@ -233,12 +265,30 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         // Cleanup steps ("Post …", "Complete job") would only pad the count.
         steps: (j.steps || [])
           .filter((s) => !/^(Post |Complete job)/.test(s.name))
-          .map((s) => ({ name: stepName(s.name), status: s.status, conclusion: s.conclusion })),
+          .map((s) => ({
+            name: stepName(s.name), status: s.status, conclusion: s.conclusion,
+            ms: s.started_at && s.completed_at ? Date.parse(s.completed_at) - Date.parse(s.started_at) : null,
+          })),
       }));
       jobCache.set(r.id, { done: r.status === "completed", attempt: r.run_attempt, jobs: mapped });
       return mapped;
     });
     return perRun.flat().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  }
+
+  /** Hand each newly finished job to history once, with its runner's sampled usage. */
+  function recordFinished() {
+    const fresh = [];
+    for (const [repo, jobs] of Object.entries(state.jobs)) {
+      for (const j of jobs) {
+        if (j.status !== "completed" || j.conclusion === "skipped" || !j.completedAt || inHistory.has(j.id)) continue;
+        inHistory.add(j.id);
+        fresh.push(historyRecord(repo, j, j.runner ? usageByRunner.get(j.runner) : null));
+        if (j.runner) usageByRunner.delete(j.runner);
+      }
+    }
+    for (const [name, s] of usageByRunner) if (now() - s.seen > 6 * 3600_000) usageByRunner.delete(name); // pods that vanished
+    if (fresh.length) onHistory?.(fresh);
   }
 
   const pausedMessage = (until) => `GitHub's hourly request limit is nearly used up. Pitwall will try again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
@@ -278,6 +328,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     else if (failed.length === state.repos.length) state.github = { ...base, ok: false, error: failed[0].error, warning: null };
     else if (failed.length) state.github = { ...base, ok: true, error: null, warning: `Couldn't refresh ${failed.map((f) => f.name).join(", ")} (${failed[0].error}). Showing the last data for ${failed.length > 1 ? "them" : "it"}.` };
     else state.github = { ...base, ok: true, error: null, warning: null };
+    recordFinished();
     // Nearly out of allowance: stop early and leave the rest for the user's own `gh` use.
     if (!limited && state.github.rateRemaining !== null && state.github.rateRemaining < cfg.rateFloor && rateReset > now()) {
       state.github.pausedUntil = rateReset;

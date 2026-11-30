@@ -8,13 +8,14 @@
 
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { readFile, writeFile, rename } from "node:fs/promises";
+import { readFile, writeFile, rename, appendFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPoller } from "./src/poller.js";
 import { validateConfig, isValidHost, emptyConfig } from "./src/config.js";
 import { runAction } from "./src/actions.js";
+import { parseLines, toLines, prune } from "./src/history.js";
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -23,6 +24,7 @@ const PORT = Number(process.env.PORT || 4377);
 const DATA = process.env.PITWALL_DATA || HERE; // where config.json and caches live
 const CONFIG = join(DATA, "config.json");
 const REPO_CACHE = join(DATA, ".repos.json");
+const HISTORY = join(DATA, "history.jsonl"); // finished jobs, one JSON object per line
 
 const sshOpts = [
   "-o", "BatchMode=yes",
@@ -52,6 +54,14 @@ try { config = validateConfig(JSON.parse(await readFile(CONFIG, "utf8"))).config
 let repoCache = {};
 try { repoCache = JSON.parse(await readFile(REPO_CACHE, "utf8")); } catch {}
 
+// History: load, drop what's older than 90 days (rewriting the file if anything went), then append.
+let history = [];
+try {
+  const loaded = parseLines(await readFile(HISTORY, "utf8"));
+  history = prune(loaded, Date.now());
+  if (history.length !== loaded.length) await writeFile(HISTORY, toLines(history).join("\n") + (history.length ? "\n" : ""));
+} catch {}
+
 const poller = createPoller({
   piSnapshot,
   ghToken: async () => (await run("gh", ["auth", "token"])).stdout,
@@ -59,6 +69,11 @@ const poller = createPoller({
   headers: { "User-Agent": "pitwall" },
   repoCache,
   onRepos: (cache) => writeFile(REPO_CACHE, JSON.stringify(cache)).catch(() => {}),
+  recorded: history.map((r) => r.id),
+  onHistory: (records) => {
+    history.push(...records);
+    appendFile(HISTORY, toLines(records).join("\n") + "\n").catch(() => {});
+  },
 });
 poller.start();
 
@@ -105,6 +120,7 @@ const server = createServer(async (req, res) => {
   if (path === "/api/state") return json(res, 200, { ...poller.state, now: Date.now() });
 
   if (path === "/api/config" && req.method === "GET") return json(res, 200, config);
+  if (path === "/api/history" && req.method === "GET") return json(res, 200, history);
 
   // Job log: text, last part only. The repo must be one a target serves.
   if (path === "/api/log" && req.method === "GET") {
