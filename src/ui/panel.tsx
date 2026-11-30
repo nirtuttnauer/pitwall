@@ -1,4 +1,4 @@
-// The menu bar panel: the headline and Activity in a small window under the menu bar item.
+// The menu bar panel: the bay timeline in a small window under the menu bar item.
 // It does no polling of its own; the main window sends it the poller's state.
 
 import "./index.css";
@@ -8,11 +8,9 @@ import { createRoot } from "react-dom/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { buildModel } from "../model.js";
-import icon from "../icon.png";
-import { Stats, Timeline, WINDOWS } from "./activity";
+import { Timeline, WINDOWS } from "./activity";
 import { useNow } from "./app";
 import { Legend } from "./bits";
-import { Headline } from "./headline";
 import type { PanelPayload } from "./store";
 import type { Model } from "./types";
 
@@ -44,16 +42,14 @@ function Panel() {
   const m = feed ? (buildModel(feed.data, now, WINDOWS[feed.windowKey]) as unknown as Model) : null;
   return (
     <div ref={root} className="grid gap-3 rounded-2xl border bg-background p-3.5" style={{ width: WIDTH }}>
-      <header className="flex items-center gap-2 px-0.5 text-[13px]">
-        <img src={icon} alt="" width={22} height={22} className="size-[22px]" />
-        <b className="font-semibold">Pitwall</b>
-        {feed && <span className="ml-auto text-xs text-muted-foreground">last {feed.windowKey}</span>}
-      </header>
+      {m && (
+        <header className="flex items-baseline gap-2 px-1">
+          <b className="text-2xl font-semibold tracking-tight tabular-nums">{m.loading ? "…" : m.queueCount}</b>
+          <span className="text-sm text-muted-foreground">{m.queueCount === 1 ? "job in the queue" : "jobs in the queue"}</span>
+        </header>
+      )}
       {m ? (
-        <>
-          <Headline m={m} now={now} compact />
-          <Card className="py-4"><CardContent className="grid gap-4 px-4"><Stats m={m} /><Timeline m={m} now={now} interactive={false} /></CardContent></Card>
-        </>
+        <Card className="py-4"><CardContent className="px-4"><Timeline m={m} now={now} interactive={false} /></CardContent></Card>
       ) : (
         <p className="px-0.5 py-6 text-sm text-muted-foreground">Waiting for the main window…</p>
       )}
