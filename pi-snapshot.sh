@@ -2,7 +2,7 @@
 # Prints one JSON object: runner scale sets, pods, and the Pi's vitals.
 export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
 echo '{"ars":'; kubectl get autoscalingrunnersets -A -o json
-echo ',"pods":'; kubectl get pods -A -o json
+echo ',"pods":'; kubectl get pods -A -l actions-ephemeral-runner=True -o json
 read -r load _ < /proc/loadavg
 temp=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo null)
 set -- $(free -b | awk '/^Mem:/ { print $2, $7 }')

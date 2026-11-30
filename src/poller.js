@@ -7,7 +7,7 @@
 /** "Run actions/checkout@3d3c…" -> "actions/checkout" */
 const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").replace(/^Run (\S+?)@v[\d.]+$/, "$1");
 
-export const DEFAULTS ={ label: "pi-k3s", slots: 2, runsPerRepo: 30, piEveryMs: 5_000, ghEveryMs: 15_000 };
+export const DEFAULTS = { label: "pi-k3s", slots: 3, runsPerRepo: 30, piEveryMs: 15_000, ghEveryMs: 15_000 };
 
 export function createPoller({ piSnapshot, ghToken, fetch = globalThis.fetch, headers = {}, onRepos, repos = [], ...opts }) {
   const cfg = { ...DEFAULTS, ...opts };

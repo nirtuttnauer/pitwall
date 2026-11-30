@@ -54,4 +54,4 @@ Then open http://localhost:4377.
 | `PORT`         | `4377`                  | Port to serve on                         |
 | `PI_HOSTS`     | `my-pi-local,my-pi` | SSH hosts to try, in order               |
 | `RUNNER_LABEL` | `pi-k3s`                | Only jobs with this label are shown      |
-| `PI_SLOTS`     | `2`                     | How many jobs the Pi can run at once     |
+| `PI_SLOTS`     | `3`                     | How many jobs the Pi can run at once     |
