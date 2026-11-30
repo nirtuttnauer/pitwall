@@ -23,8 +23,8 @@ function summary(records) {
     counted: c.length,
     failed: c.filter(failed).length,
     passRate: c.length ? c.filter(passed).length / c.length : NaN,
-    waitP50: median(records.map(wait).filter(good)),
-    waitP90: quantile(records.map(wait).filter(good), 0.9),
+    waitP50: median(c.map(wait).filter(good)),
+    waitP90: quantile(c.map(wait).filter(good), 0.9),
     runP50: median(c.map(run).filter(good)),
   };
 }
@@ -99,7 +99,7 @@ export function buildInsights(history, now, days = 30) {
     if (!r.created) continue;
     const h = hours[new Date(r.created).getHours()];
     h.jobs++;
-    if (good(wait(r))) h.waits.push(wait(r));
+    if (counted(r) && good(wait(r))) h.waits.push(wait(r));
   }
   for (const h of hours) Object.assign(h, { waitP50: median(h.waits), waits: undefined });
 

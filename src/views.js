@@ -116,7 +116,7 @@ export function hero(m) {
   const last = m.lastFinished;
   return (
     cell(`${m.runningCount}<small>/${m.totalSlots}</small>`, "bays busy", free > 0 ? `${free} free` : "all in use") +
-    cell(q.length, q.length === 1 ? "job waiting" : "jobs waiting", q.length ? `<span data-until="${next}"></span>` : "the queue is empty") +
+    cell(q.length, q.length === 1 ? "job waiting" : "jobs waiting", q.length ? `<span data-until="${next}"${free > 0 ? "" : ' data-busy="1"'}></span>` : "the queue is empty") +
     cell(q.length ? `<span data-elapsed="${oldest}"></span>` : "—", "longest wait", q.length ? `${esc(q[0].job.repo)} · ${esc(q[0].job.name)}` : "nothing is waiting") +
     (last
       ? `<div class="hero-cell hero-last"><div class="hero-v">${chip(last.kind)}</div><div class="hero-k">last finished · <span data-ago="${Date.parse(last.completedAt)}"></span></div><div class="hero-sub">${esc(last.repo)} · ${link(last.url, last.name)}</div></div>`
@@ -155,28 +155,39 @@ export function fleet(m, ui) {
 
 // ---------- Queue ----------
 
-function queueList(q) {
-  return `<ol class="q-list">${q
-    .map(({ job: j, since, startsAt }, i) => `<li>
+/** Waiting jobs grouped by the push that queued them (one workflow run), oldest first. */
+function queueList(q, allBusy) {
+  const groups = [];
+  for (const item of q) {
+    const last = groups.at(-1);
+    if (last && last.runId === item.job.runId) last.items.push(item);
+    else groups.push({ runId: item.job.runId, items: [item] });
+  }
+  return `<ol class="q-list">${groups
+    .map(({ items }, i) => {
+      const j = items[0].job;
+      return `<li>
       <span class="q-pos num">${i + 1}</span>
       <div class="q-main">
-        <div class="q-line"><span class="q-repo">${esc(j.repo)}</span>${link(j.url, j.name, "q-job")}</div>
-        <div class="q-sub"><span class="branch">${esc(j.branch)}</span><span class="dim">${esc(j.event.replace("_", " "))}</span></div>
+        <div class="q-line"><span class="q-repo">${esc(j.repo)}</span><span class="branch">${esc(j.branch)}</span></div>
+        <div class="q-sub"><span class="q-title">${esc(j.title)}</span></div>
+        <div class="q-sub"><span class="dim">${esc(j.event.replace("_", " "))}</span><span class="q-wait num" data-elapsed="${items[0].since}" data-warn="600000"></span></div>
+        <ul class="q-jobs">${items
+          .map(({ job, startsAt }) => `<li>${link(job.url, job.name, "q-job")}<span class="q-eta" data-until="${startsAt}"${allBusy ? ' data-busy="1"' : ""}></span></li>`)
+          .join("")}</ul>
       </div>
-      <div class="q-time">
-        <span class="q-wait num" data-elapsed="${since}" data-warn="600000"></span>
-        <span class="q-eta" data-until="${startsAt}"></span>
-      </div>
-    </li>`)
+    </li>`;
+    })
     .join("")}</ol>`;
 }
 
 export function queue(m) {
   if (!m.queueCount) return `<div class="q-empty"><b>Nothing waiting</b><span>New jobs start as soon as a bay is free.</span></div>`;
-  if (!m.multi) return queueList(m.targets[0].queue);
+  const allBusy = (T) => T.runningCount >= T.slots;
+  if (!m.multi) return queueList(m.targets[0].queue, allBusy(m.targets[0]));
   return m.targets
     .filter((T) => T.queue.length)
-    .map((T) => `<div class="q-group"><div class="q-group-head">${esc(T.name)}<span class="count">${T.queue.length}</span></div>${queueList(T.queue)}</div>`)
+    .map((T) => `<div class="q-group"><div class="q-group-head">${esc(T.name)}<span class="count">${T.queue.length}</span></div>${queueList(T.queue, allBusy(T))}</div>`)
     .join("");
 }
 
@@ -364,7 +375,8 @@ export function tick(root, now) {
   }
   for (const el of root.querySelectorAll("[data-until]")) {
     const d = +el.dataset.until - now;
-    el.textContent = d < 45e3 ? "next up" : `starts in ~${approx(d)}`;
+    // With every bay busy, a start "now" really means "whenever one finishes".
+    el.textContent = d < 45e3 ? (el.dataset.busy ? "when a bay frees up" : "next up") : `starts in ~${approx(d)}`;
   }
   for (const el of root.querySelectorAll("[data-progress]")) {
     const exp = +el.dataset.exp, d = now - +el.dataset.progress;

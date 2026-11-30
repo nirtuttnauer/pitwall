@@ -258,7 +258,9 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         status: j.status,
         conclusion: j.conclusion,
         createdAt: j.created_at || r.created_at,
-        startedAt: j.status === "queued" || j.status === "waiting" ? null : j.started_at,
+        // GitHub stamps started_at on jobs that never got a runner (cancelled or skipped while
+        // queued: no runner, no steps). Those never started.
+        startedAt: j.status === "queued" || j.status === "waiting" || (j.status === "completed" && !j.runner_name && !(j.steps || []).length) ? null : j.started_at,
         completedAt: j.completed_at,
         runner: j.runner_name || null,
         url: j.html_url,

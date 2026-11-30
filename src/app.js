@@ -145,7 +145,8 @@ function render() {
   $("bay-count").textContent = nodeCount > 1 ? `${nodeCount} nodes` : "";
   patch($("hero"), m.loading ? "" : view.hero(m));
   patch($("fleet"), view.fleet(m, ui));
-  $("queue-count").textContent = m.queueCount ? `${m.queueCount} waiting` : "";
+  const pushes = new Set(m.targets.flatMap((T) => T.queue.map((x) => x.job.runId))).size;
+  $("queue-count").textContent = m.queueCount ? `${m.queueCount} job${m.queueCount === 1 ? "" : "s"} from ${pushes} push${pushes === 1 ? "" : "es"}` : "";
   $("queue-badge").textContent = m.queueCount || "";
   patch($("queue"), view.queue(m));
   patch($("windows"), view.activityHead(windowKey));

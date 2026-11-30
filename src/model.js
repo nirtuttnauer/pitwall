@@ -149,7 +149,7 @@ export function buildModel(data, now, windowMs) {
     waitP50: median(waits),
     waitP90: quantile(waits, 0.9),
     runP50: median(runs),
-    busy: busy / (windowMs * totalSlots),
+    busy: Math.min(1, busy / (windowMs * totalSlots)),
   };
 
   // ---- Repos: active ones first, then by latest activity; idle ones folded away.

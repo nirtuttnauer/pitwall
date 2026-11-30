@@ -247,3 +247,15 @@ test("jobs already in history are not recorded again after a restart", async () 
   await poller.pollOnce();
   assert.deepEqual(batches.flat().map((r) => r.id), [23]);
 });
+
+test("a job cancelled while queued never started, whatever GitHub's started_at says", async () => {
+  const cancelledInQueue = { ...apiJob(31, { conclusion: "cancelled" }), runner_name: "", steps: [] };
+  const ran = apiJob(32, { conclusion: "cancelled", runner: "r-1", steps: [{ name: "Set up job", status: "completed", conclusion: "success" }] });
+  const { poller } = setup({
+    routes: { [runsPath("acme/app")]: { workflow_runs: [apiRun(3)] }, [jobsPath("acme/app", 3)]: { jobs: [cancelledInQueue, ran] } },
+  });
+  await poller.pollOnce();
+  const byId = Object.fromEntries(poller.state.jobs["acme/app"].map((j) => [j.id, j]));
+  assert.equal(byId[31].startedAt, null);
+  assert.ok(byId[32].startedAt, "a job cancelled mid-run did start");
+});
