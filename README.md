@@ -74,6 +74,15 @@ npm start
 
 Then open http://localhost:4377 and add a target in Settings.
 
+## Tests
+
+```bash
+npm test
+```
+
+Runs the JavaScript tests (`test/`, Node's built-in runner, no packages) and the Rust tests.
+CI runs the same on every push.
+
 ## Layout
 
 - `src/` — the page: `app.js` (wiring), `model.js` (bays, ETAs, timeline, metrics),

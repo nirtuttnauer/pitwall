@@ -1,0 +1,72 @@
+// Fixtures shared by the tests: a fake cluster snapshot and a fake GitHub.
+
+export const T0 = Date.parse("2026-01-10T12:00:00Z");
+export const iso = (msFromT0) => new Date(T0 + msFromT0).toISOString();
+export const MIN = 60_000;
+
+/** What pi-snapshot.sh prints, for a one-node cluster serving the given repos. */
+export function snapshot({ repos = ["acme/app"], pods = [], runnerCpu = "1200m", nodes = [{ name: "n1", cpu: "4" }] } = {}) {
+  const ns = (full) => `arc-${full.split("/")[1].toLowerCase()}`;
+  return JSON.stringify({
+    ars: {
+      items: repos.map((full) => ({
+        metadata: { namespace: ns(full) },
+        spec: { githubConfigUrl: `https://github.com/${full}`, template: { spec: { resources: { requests: { cpu: runnerCpu } } } } },
+      })),
+    },
+    pods: {
+      items: pods.map((p) => ({
+        metadata: { name: p.name, namespace: ns(p.repo), creationTimestamp: iso(0) },
+        spec: { nodeName: p.node ?? undefined },
+        status: { phase: p.phase ?? "Running", startTime: iso(0) },
+      })),
+    },
+    nodes: {
+      items: nodes.map((n, i) => ({
+        metadata: { name: n.name, labels: { "kubernetes.io/arch": "arm64", ...(i === 0 ? { "node-role.kubernetes.io/control-plane": "true" } : {}) } },
+        spec: { unschedulable: n.cordoned || undefined },
+        status: { allocatable: { cpu: n.cpu, memory: "8007276Ki" }, conditions: [{ type: "Ready", status: n.ready === false ? "False" : "True" }] },
+      })),
+    },
+    nodeMetrics: { items: nodes.map((n) => ({ metadata: { name: n.name }, usage: { cpu: "2000000000n", memory: "4003638Ki" } })) },
+    vitals: { hostname: nodes[0].name, load: 1.5, cpus: 4, tempMilliC: 40000, memTotal: 8e9, memAvailable: 4e9, uptime: 100 },
+  });
+}
+
+/** A GitHub API job as the REST API returns it. */
+export function apiJob(id, { name = "build", labels = ["pi-k3s"], status = "completed", conclusion = "success", runner = null, steps = [] } = {}) {
+  return {
+    id, name, labels, status, conclusion: status === "completed" ? conclusion : null,
+    created_at: iso(0), started_at: iso(MIN), completed_at: status === "completed" ? iso(5 * MIN) : null,
+    runner_name: runner, html_url: `https://github.com/x/y/actions/runs/1/job/${id}`, steps,
+  };
+}
+
+/**
+ * Fake fetch over { "/repos/acme/app/actions/runs?per_page=30": body | (req) => response }.
+ * Bodies get an ETag; a matching If-None-Match gets a 304. Records every call.
+ */
+export function fakeGitHub(routes) {
+  const calls = [];
+  const res = (status, body, headers = {}) => ({
+    status, ok: status >= 200 && status < 300,
+    headers: { get: (k) => headers[k.toLowerCase()] ?? null },
+    json: async () => body,
+  });
+  const fetch = async (url, init = {}) => {
+    const path = url.replace("https://api.github.com", "");
+    calls.push({ path, headers: init.headers ?? {} });
+    const route = routes[path];
+    if (route === undefined) return res(404, { message: "Not Found" }, { "x-ratelimit-remaining": "4000" });
+    if (typeof route === "function") return route(res, init);
+    const etag = `"${path}:${JSON.stringify(route).length}"`;
+    const base = { etag, "x-ratelimit-remaining": "4000", "x-ratelimit-reset": String((T0 + 3600_000) / 1000) };
+    if (init.headers?.["If-None-Match"] === etag) return res(304, null, base);
+    return res(200, route, base);
+  };
+  return { fetch, calls, res };
+}
+
+export const runsPath = (full, n = 30) => `/repos/${full}/actions/runs?per_page=${n}`;
+export const jobsPath = (full, runId) => `/repos/${full}/actions/runs/${runId}/jobs?per_page=100`;
+export const apiRun = (id, status = "completed") => ({ id, name: "CI", display_title: `Run ${id}`, head_branch: "main", event: "push", status, created_at: iso(0), actor: { login: "dev" } });

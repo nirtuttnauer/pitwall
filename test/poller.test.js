@@ -1,0 +1,176 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createPoller, cpuM, bytes } from "../src/poller.js";
+import { T0, snapshot, apiJob, apiRun, fakeGitHub, runsPath, jobsPath } from "./helpers.js";
+
+const target = (over = {}) => ({ id: "t1", name: "Pi", hosts: ["my-pi"], label: "pi-k3s", slotsPerNode: null, enabled: true, ...over });
+
+function setup({ routes, config = { targets: [target()] }, snap = snapshot(), clock = { t: T0 } } = {}) {
+  const gh = fakeGitHub(routes);
+  let cfg = config;
+  const poller = createPoller({
+    piSnapshot: async (hosts) => {
+      if (typeof snap === "function") return snap(hosts);
+      return { host: hosts[0], stdout: snap };
+    },
+    ghToken: async () => "test-token\n",
+    getConfig: () => cfg,
+    fetch: gh.fetch,
+    now: () => clock.t,
+  });
+  return { poller, gh, clock, setConfig: (c) => (cfg = c) };
+}
+
+test("Kubernetes quantities", () => {
+  assert.equal(cpuM("1200m"), 1200);
+  assert.equal(cpuM("4"), 4000);
+  assert.equal(Math.round(cpuM("2647110418n")), 2647);
+  assert.equal(bytes("1Gi"), 2 ** 30);
+  assert.equal(bytes("8007276Ki"), 8007276 * 1024);
+  assert.ok(Number.isNaN(cpuM(undefined)));
+});
+
+test("reads the cluster: nodes, runner request, repos, pods", async () => {
+  const { poller } = setup({
+    routes: { [runsPath("acme/app")]: { workflow_runs: [] } },
+    snap: snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }, { name: "r-2", repo: "acme/app", node: null, phase: "Pending" }] }),
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.equal(t.host, "my-pi");
+  assert.equal(t.runnerCpuM, 1200);
+  assert.deepEqual(t.nodes.map((n) => [n.name, n.cpuM, n.ready, n.control]), [["n1", 4000, true, true]]);
+  assert.equal(Math.round(t.nodes[0].usage.cpuM), 2000);
+  assert.deepEqual(t.pods.map((p) => [p.name, p.node]), [["r-1", "n1"], ["r-2", null]]);
+  assert.deepEqual(poller.state.repos.map((r) => [r.name, r.targetIds]), [["app", ["t1"]]]);
+});
+
+test("keeps only jobs with the target's label, tagged with the target", async () => {
+  const { poller } = setup({
+    routes: {
+      [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] },
+      [jobsPath("acme/app", 1)]: { jobs: [apiJob(11), apiJob(12, { labels: ["macos-26"] }), apiJob(13, { labels: ["self-hosted", "pi-k3s"] })] },
+    },
+  });
+  await poller.pollOnce();
+  const jobs = poller.state.jobs["acme/app"];
+  assert.deepEqual(jobs.map((j) => j.id).sort(), [11, 13]);
+  assert.ok(jobs.every((j) => j.targetId === "t1" && j.label === "pi-k3s"));
+  assert.equal(poller.state.github.ok, true);
+});
+
+test("tidies step names and drops cleanup steps", async () => {
+  const steps = [
+    { name: "Set up job", status: "completed", conclusion: "success" },
+    { name: "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", status: "completed", conclusion: "success" },
+    { name: "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", status: "pending", conclusion: null },
+    { name: "Complete job", status: "pending", conclusion: null },
+  ];
+  const { poller } = setup({
+    routes: { [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] }, [jobsPath("acme/app", 1)]: { jobs: [apiJob(11, { steps })] } },
+  });
+  await poller.pollOnce();
+  assert.deepEqual(poller.state.jobs["acme/app"][0].steps.map((s) => s.name), ["Set up job", "actions/checkout"]);
+});
+
+test("second poll reuses ETags and never refetches a finished run's jobs", async () => {
+  const { poller, gh } = setup({
+    routes: {
+      [runsPath("acme/app")]: { workflow_runs: [apiRun(1, "completed"), apiRun(2, "in_progress")] },
+      [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
+      [jobsPath("acme/app", 2)]: { jobs: [apiJob(21, { status: "in_progress" })] },
+    },
+  });
+  await poller.pollOnce();
+  const first = gh.calls.length;
+  await poller.pollOnce();
+  const second = gh.calls.slice(first);
+  assert.deepEqual(second.map((c) => c.path).sort(), [jobsPath("acme/app", 2), runsPath("acme/app")].sort());
+  assert.ok(second.every((c) => c.headers["If-None-Match"]), "conditional requests");
+  assert.equal(poller.state.jobs["acme/app"].length, 2, "served from cache on 304");
+});
+
+test("one failing repo keeps its last jobs and is named in a warning", async () => {
+  let broken = false;
+  const { poller } = setup({
+    snap: snapshot({ repos: ["acme/app", "acme/web"] }),
+    routes: {
+      [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] },
+      [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
+      [runsPath("acme/web")]: (res) => (broken ? res(500, {}, { "x-ratelimit-remaining": "4000" }) : res(200, { workflow_runs: [apiRun(5)] }, { "x-ratelimit-remaining": "4000" })),
+      [jobsPath("acme/web", 5)]: { jobs: [apiJob(51)] },
+    },
+  });
+  await poller.pollOnce();
+  assert.equal(poller.state.jobs["acme/web"].length, 1);
+  broken = true;
+  await poller.pollOnce();
+  assert.equal(poller.state.github.ok, true);
+  assert.match(poller.state.github.warning, /web/);
+  assert.equal(poller.state.jobs["acme/web"].length, 1, "last good jobs kept");
+  assert.equal(poller.state.jobs["acme/app"].length, 1);
+});
+
+test("every repo failing is an error, not a warning", async () => {
+  const { poller } = setup({ routes: { [runsPath("acme/app")]: (res) => res(500, {}, {}) } });
+  await poller.pollOnce();
+  assert.equal(poller.state.github.ok, false);
+  assert.match(poller.state.github.error, /GitHub 500/);
+});
+
+test("a rate limit pauses polling until it resets", async () => {
+  const reset = T0 + 20 * 60_000;
+  let limited = true;
+  const { poller, gh, clock } = setup({
+    routes: {
+      [runsPath("acme/app")]: (res) =>
+        limited
+          ? res(403, { message: "API rate limit exceeded" }, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset / 1000) })
+          : res(200, { workflow_runs: [] }, { "x-ratelimit-remaining": "4999" }),
+    },
+  });
+  await poller.pollOnce();
+  assert.equal(poller.state.github.ok, false);
+  assert.equal(poller.state.github.pausedUntil, reset);
+  assert.match(poller.state.github.error, /try again at/);
+
+  const before = gh.calls.length;
+  clock.t = T0 + 5 * 60_000;
+  await poller.pollOnce();
+  assert.equal(gh.calls.length, before, "no requests while paused");
+
+  limited = false;
+  clock.t = reset + 1000;
+  await poller.pollOnce();
+  assert.equal(poller.state.github.ok, true);
+  assert.equal(poller.state.github.pausedUntil, null);
+});
+
+test("an unreachable target reports its SSH error and keeps the others working", async () => {
+  const { poller } = setup({
+    config: { targets: [target(), target({ id: "t2", name: "Shed", hosts: ["shed"] })] },
+    snap: (hosts) => {
+      if (hosts[0] === "shed") throw new Error("shed: ssh: connect to host shed port 22: No route to host");
+      return { host: hosts[0], stdout: snapshot() };
+    },
+    routes: { [runsPath("acme/app")]: { workflow_runs: [] } },
+  });
+  await poller.pollOnce();
+  const [pi, shed] = poller.state.targets;
+  assert.equal(pi.ok, true);
+  assert.equal(shed.ok, false);
+  assert.match(shed.error, /No route to host/);
+});
+
+test("disabled targets are skipped; removing every target clears jobs", async () => {
+  const { poller, setConfig } = setup({
+    routes: { [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] }, [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] } },
+  });
+  await poller.pollOnce();
+  assert.equal(poller.state.jobs["acme/app"].length, 1);
+  setConfig({ targets: [target({ enabled: false })] });
+  await poller.pollOnce();
+  assert.deepEqual(poller.state.targets, []);
+  assert.deepEqual(poller.state.jobs, {});
+});

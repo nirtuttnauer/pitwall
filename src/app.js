@@ -87,7 +87,7 @@ function render() {
 
   // Connection
   patch($("links"), view.links(m, github));
-  const errs = !github.ok && github.checkedAt ? [`GitHub — ${github.error}`] : [];
+  const errs = !github.ok && github.checkedAt ? [github.error] : github.warning ? [github.warning] : [];
   patch($("alert"), errs.map((e) => `<p>${e.replace(/[<>&]/g, "")}</p>`).join(""));
   $("alert").hidden = !errs.length;
 
@@ -257,12 +257,17 @@ $("timeline").addEventListener("pointermove", (e) => {
   tip.style.transform = `translate(${x}px, ${y}px)`;
 });
 $("timeline").addEventListener("pointerleave", () => (tip.hidden = true));
-$("timeline").addEventListener("click", (e) => {
-  const s = view.timelineSpans[+e.target.closest(".tl-bar")?.dataset.i];
+$("timeline").addEventListener("focusin", (e) => {
+  const bar = e.target.closest(".tl-bar");
+  const s = bar && view.timelineSpans[+bar.dataset.i];
   if (!s) return;
-  if (tauri) tauri.core.invoke("plugin:opener|open_url", { url: s.job.url });
-  else window.open(s.job.url, "_blank", "noreferrer");
+  tip.innerHTML = view.tooltip(s, now());
+  tip.hidden = false;
+  const b = bar.getBoundingClientRect(), r = tip.getBoundingClientRect();
+  const x = Math.min(window.innerWidth - r.width - 12, Math.max(12, b.left + b.width / 2 - r.width / 2));
+  tip.style.transform = `translate(${x}px, ${Math.max(8, b.top - r.height - 10)}px)`;
 });
+$("timeline").addEventListener("focusout", () => (tip.hidden = true));
 
 // ---------- Loops ----------
 

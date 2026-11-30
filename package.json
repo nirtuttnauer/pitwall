@@ -6,7 +6,9 @@
   "scripts": {
     "start": "node server.js",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "test": "node --test test/ && cargo test --quiet --manifest-path src-tauri/Cargo.toml",
+    "test:js": "node --test test/"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.9.0"

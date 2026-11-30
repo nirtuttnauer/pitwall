@@ -67,7 +67,7 @@ function nodeHead(n) {
     : "";
   const state = !n.ready ? `<span class="nstate bad">Not ready</span>` : !n.schedulable ? `<span class="nstate">Cordoned</span>` : "";
   return `<div class="node-head">
-    <div class="node-id"><i class="ndot ${n.ready ? "ok" : "bad"}"></i><b>${esc(n.name)}</b><span class="dim">${esc(facts)}</span>${state}</div>
+    <div class="node-id"><i class="ndot ${n.ready ? "ok" : "bad"}" aria-hidden="true"></i><b>${esc(n.name)}</b><span class="sr-only">${n.ready ? "ready" : "not ready"}</span><span class="dim">${esc(facts)}</span>${state}</div>
     <div class="node-stats">
       ${u ? meter("cpu", u.cpuM / n.cpuM, `${(u.cpuM / 1000).toFixed(1)} of ${(n.cpuM / 1000).toFixed(0)} cores in use`, 0.85, 0.95) : ""}
       ${u ? meter("mem", u.mem / n.mem, `${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`) : ""}
@@ -183,7 +183,8 @@ export function timeline(m, now) {
             .map((s) => {
               const idx = timelineSpans.push(s) - 1;
               const left = at(s.start), width = Math.max(at(s.end) - left, 0.25);
-              return `<span class="tl-bar ${s.job.kind}" style="left:${left}%;width:${width}%" data-i="${idx}"></span>`;
+              const label = `${s.job.repo}, ${s.job.name}: ${KIND_LABEL[s.job.kind]}, started ${timeLabel(s.start)}`;
+              return `<a class="tl-bar ${s.job.kind}" href="${esc(s.job.url)}" target="_blank" rel="noreferrer" aria-label="${esc(label)}" style="left:${left}%;width:${width}%" data-i="${idx}"></a>`;
             })
             .join("");
           return `<div class="tl-lane"><span class="tl-label">Bay ${li + 1}</span><div class="tl-track">${grid}${bars}</div></div>`;
@@ -202,7 +203,8 @@ export function timeline(m, now) {
 
 /** Header: one status dot per target, plus GitHub. */
 export function links(m, github) {
-  const dot = (cls, label, title) => `<span class="link ${cls}" title="${esc(title)}"><i></i>${esc(label)}</span>`;
+  const WORD = { ok: "connected", bad: "not reachable", wait: "connecting" };
+  const dot = (cls, label, title) => `<span class="link ${cls}" title="${esc(title)}"><i aria-hidden="true"></i>${esc(label)}<span class="sr-only">: ${WORD[cls]}</span></span>`;
   return (
     m.targets.map((T) => dot(T.ok ? "ok" : T.checkedAt ? "bad" : "wait", T.name, T.ok ? `Reached over ${T.host}` : T.error ?? "Connecting…")).join("") +
     dot(github.ok ? "ok" : github.checkedAt ? "bad" : "wait", "GitHub", github.ok ? `${github.rateRemaining ?? "?"} API calls left this hour` : github.error)
@@ -220,6 +222,13 @@ export function tooltip(s, now) {
 }
 
 // ---------- Repos ----------
+
+function stripSummary(jobs, n = 16) {
+  const counts = {};
+  for (const j of jobs.slice(0, n)) counts[j.kind] = (counts[j.kind] ?? 0) + 1;
+  const parts = Object.entries(counts).map(([k, c]) => `${c} ${KIND_LABEL[k].toLowerCase()}`);
+  return `Last ${Math.min(n, jobs.length)} jobs, newest last: ${parts.join(", ")}`;
+}
 
 function strip(jobs, n = 16) {
   return Array.from({ length: n }, (_, i) => jobs[n - 1 - i])
@@ -240,7 +249,7 @@ export function repos(m, open, showAll) {
       const row = `<div class="r-row${isOpen ? " open" : ""}" data-repo="${esc(r.name)}" role="button" tabindex="0" aria-expanded="${isOpen}">
         <div class="r-name"><span class="caret"></span>${esc(r.name)}${live}</div>
         <div class="r-latest">${chip(r.last.kind)}<span class="branch">${esc(r.last.branch)}</span></div>
-        <div class="r-strip">${strip(r.jobs)}</div>
+        <div class="r-strip" role="img" aria-label="${esc(stripSummary(r.jobs))}">${strip(r.jobs)}</div>
         <div class="r-num num">${pct(r.passRate)}</div>
         <div class="r-num num hide-md">${dur(r.runP50)}</div>
         <div class="r-num dim hide-sm" data-ago="${r.lastAt}"></div>

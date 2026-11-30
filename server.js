@@ -19,8 +19,9 @@ const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, "src");
 const PORT = Number(process.env.PORT || 4377);
-const CONFIG = join(HERE, "config.json");
-const REPO_CACHE = join(HERE, ".repos.json");
+const DATA = process.env.PITWALL_DATA || HERE; // where config.json and caches live
+const CONFIG = join(DATA, "config.json");
+const REPO_CACHE = join(DATA, ".repos.json");
 
 const sshOpts = [
   "-o", "BatchMode=yes",
@@ -83,7 +84,7 @@ async function readBody(req, limit = 64 * 1024) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
 
   if (path === "/api/state") return json(res, 200, { ...poller.state, now: Date.now() });
@@ -93,7 +94,8 @@ createServer(async (req, res) => {
     // Only this page may save: a custom header forces a CORS preflight that other sites
     // can't pass, and the Origin, when sent, must be this server.
     const origin = req.headers.origin;
-    if (req.headers["x-pitwall"] !== "1" || (origin && origin !== `http://localhost:${PORT}` && origin !== `http://127.0.0.1:${PORT}`)) {
+    const port = server.address().port;
+    if (req.headers["x-pitwall"] !== "1" || (origin && origin !== `http://localhost:${port}` && origin !== `http://127.0.0.1:${port}`)) {
       return json(res, 403, { error: "Forbidden" });
     }
     try {
@@ -121,4 +123,4 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end();
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`Pitwall → http://localhost:${PORT}`));
+}).listen(PORT, "127.0.0.1", () => console.log(`Pitwall → http://localhost:${server.address().port}`));

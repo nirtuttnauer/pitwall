@@ -1,0 +1,137 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildModel, kind, stepInfo } from "../src/model.js";
+import { T0, iso, MIN } from "./helpers.js";
+
+const NOW = T0 + 60 * MIN;
+const HOUR6 = 6 * 60 * MIN;
+
+const node = (name, over = {}) => ({ name, cpuM: 4000, mem: 8e9, ready: true, control: false, arch: "arm64", schedulable: true, usage: null, ...over });
+const target = (over = {}) => ({
+  id: "t1", name: "Pi", label: "pi-k3s", hosts: ["my-pi"], slotsPerNode: null,
+  ok: true, error: null, checkedAt: NOW, host: "my-pi",
+  nodes: [node("n1", { control: true })], pods: [], vitals: null, runnerCpuM: 1200, repos: [],
+  ...over,
+});
+let nextId = 1;
+const job = (over = {}) => ({
+  id: nextId++, name: "build", branch: "main", event: "push", title: "t", targetId: "t1", runner: null, url: "u", steps: [],
+  status: "completed", conclusion: "success", createdAt: iso(0), startedAt: iso(MIN), completedAt: iso(11 * MIN),
+  ...over,
+});
+const running = (over = {}) => job({ status: "in_progress", conclusion: null, completedAt: null, ...over });
+const queued = (over = {}) => job({ status: "queued", conclusion: null, startedAt: null, completedAt: null, ...over });
+const state = (targets, jobs = []) => ({
+  targets, github: { checkedAt: NOW }, repos: [{ owner: "acme", name: "app", url: "https://github.com/acme/app", targetIds: ["t1"] }],
+  jobs: { "acme/app": jobs },
+});
+
+test("job kinds", () => {
+  assert.equal(kind({ status: "in_progress" }), "running");
+  assert.equal(kind({ status: "queued" }), "queued");
+  assert.equal(kind({ status: "completed", conclusion: "success" }), "success");
+  assert.equal(kind({ status: "completed", conclusion: "timed_out" }), "failure");
+  assert.equal(kind({ status: "completed", conclusion: "skipped" }), "skipped");
+  assert.equal(kind({ status: "completed", conclusion: "cancelled" }), "cancelled");
+});
+
+test("step progress and the failed step", () => {
+  const s = stepInfo({ steps: [{ name: "a", status: "completed", conclusion: "success" }, { name: "b", status: "completed", conclusion: "failure" }, { name: "c", status: "in_progress" }] });
+  assert.deepEqual([s.total, s.done, s.currentIndex, s.current, s.failed], [3, 2, 2, "c", "b"]);
+  assert.equal(stepInfo({ steps: [] }), null);
+});
+
+test("bays per node come from its CPU and the runner's request", () => {
+  const bays = (t) => buildModel(state([t]), NOW, HOUR6).targets[0].nodes.map((n) => n.slots);
+  assert.deepEqual(bays(target()), [3], "4 cores / 1.2");
+  assert.deepEqual(bays(target({ runnerCpuM: 1600 })), [2]);
+  assert.deepEqual(bays(target({ slotsPerNode: 5 })), [5], "override wins");
+  assert.deepEqual(bays(target({ runnerCpuM: NaN })), [1], "unknown request");
+  assert.deepEqual(bays(target({ nodes: [node("n1"), node("n2", { cpuM: 8000 }), node("n3", { ready: false }), node("n4", { schedulable: false })] })), [3, 6, 0, 0]);
+});
+
+test("pods fill bays on their own node; unplaced pods wait", () => {
+  const j = running({ runner: "r-1" });
+  const t = target({
+    nodes: [node("n1"), node("n2")],
+    pods: [
+      { name: "r-1", repo: "app", phase: "Running", node: "n2", startedAt: iso(0) },
+      { name: "r-9", repo: "app", phase: "Pending", node: null, startedAt: iso(0) },
+    ],
+  });
+  const m = buildModel(state([t], [j]), NOW, HOUR6);
+  const [n1, n2] = m.targets[0].nodes;
+  assert.equal(n1.busy, 0);
+  assert.equal(n2.busy, 1);
+  assert.equal(n2.bays[0].job.id, j.id);
+  assert.equal(m.targets[0].waiting.length, 1);
+  assert.equal(m.runningCount, 1);
+  assert.equal(m.totalSlots, 6);
+});
+
+test("a running job with no visible pod still takes a bay", () => {
+  const m = buildModel(state([target()], [running()]), NOW, HOUR6);
+  assert.equal(m.targets[0].nodes[0].busy, 1);
+});
+
+test("queue is oldest first and each job takes the next bay to free up", () => {
+  // Typical build takes 10 minutes (from history). One bay; a build started 4 minutes ago.
+  const history = [job(), job()];
+  const active = running({ runner: "r-1", startedAt: new Date(NOW - 4 * MIN).toISOString() });
+  const q1 = queued({ createdAt: new Date(NOW - 3 * MIN).toISOString() });
+  const q2 = queued({ createdAt: new Date(NOW - 1 * MIN).toISOString() });
+  const t = target({ slotsPerNode: 1, pods: [{ name: "r-1", repo: "app", phase: "Running", node: "n1", startedAt: iso(0) }] });
+  const m = buildModel(state([t], [q2, active, q1, ...history]), NOW, HOUR6);
+  const q = m.targets[0].queue;
+  assert.deepEqual(q.map((x) => x.job.id), [q1.id, q2.id]);
+  assert.equal(q[0].startsAt, NOW + 6 * MIN, "when the running build should finish");
+  assert.equal(q[1].startsAt, NOW + 16 * MIN, "after the first queued build");
+  assert.equal(m.queueCount, 2);
+});
+
+test("a free bay means the next job starts now", () => {
+  const m = buildModel(state([target()], [queued()]), NOW, HOUR6);
+  assert.equal(m.targets[0].queue[0].startsAt, NOW);
+});
+
+test("timeline never uses more lanes than bays, and skips jobs outside the window", () => {
+  const overlapping = [0, 1, 2, 3].map((i) => job({ startedAt: iso((20 + i) * MIN), completedAt: iso((40 + i) * MIN) }));
+  const old = job({ createdAt: iso(-20 * 60 * MIN), startedAt: iso(-20 * 60 * MIN), completedAt: iso(-19 * 60 * MIN) });
+  const m = buildModel(state([target({ slotsPerNode: 2 })], [...overlapping, old]), NOW, HOUR6);
+  const lanes = m.targets[0].lanes;
+  assert.equal(lanes.length, 2);
+  assert.equal(lanes.flat().length, 4);
+});
+
+test("metrics cover the window: pass rate, waits, runs, busy share", () => {
+  const jobs = [
+    job(), // waits 1m, runs 10m
+    job({ conclusion: "failure" }),
+    job({ conclusion: "cancelled" }), // not counted in pass rate
+    job({ createdAt: iso(-30 * 60 * MIN), startedAt: iso(-30 * 60 * MIN), completedAt: iso(-29 * 60 * MIN) }), // too old
+  ];
+  const m = buildModel(state([target({ slotsPerNode: 2 })], jobs), NOW, HOUR6).metrics;
+  assert.equal(m.jobs, 3);
+  assert.equal(m.failed, 1);
+  assert.equal(m.passRate, 0.5);
+  assert.equal(m.waitP50, MIN);
+  assert.equal(m.runP50, 10 * MIN);
+  assert.ok(Math.abs(m.busy - (30 * MIN) / (HOUR6 * 2)) < 1e-9);
+});
+
+test("an unreachable target offers no bays", () => {
+  const down = target({ id: "t2", name: "Shed", ok: false, error: "No route to host", nodes: [] });
+  const m = buildModel(state([target(), down]), NOW, HOUR6);
+  assert.equal(m.totalSlots, 3);
+  assert.equal(m.multi, true);
+});
+
+test("repos with activity come first; ones without jobs fold away", () => {
+  const data = state([target()], [job()]);
+  data.repos.push({ owner: "acme", name: "quiet", url: "u", targetIds: ["t1"] });
+  data.jobs["acme/quiet"] = [];
+  const m = buildModel(data, NOW, HOUR6);
+  assert.deepEqual(m.activeRepos.map((r) => r.name), ["app"]);
+  assert.deepEqual(m.quietRepos.map((r) => r.name), ["quiet"]);
+  assert.equal(m.activeRepos[0].passRate, 1);
+});

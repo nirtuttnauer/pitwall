@@ -26,13 +26,21 @@ export function bytes(q) {
   return parseFloat(m[1]) * (unit ? (unit.endsWith("i") ? 1024 : 1000) ** pow[unit[0]] : 1);
 }
 
-export const DEFAULTS = { runsPerRepo: 30, piEveryMs: 15_000, ghEveryMs: 15_000 };
+export const DEFAULTS = { runsPerRepo: 30, piEveryMs: 15_000, ghEveryMs: 15_000, rateFloor: 50 };
 
-export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, headers = {}, repoCache = {}, onRepos, ...opts }) {
+class RateLimited extends Error {
+  constructor(until) {
+    super("GitHub rate limit reached");
+    this.until = until;
+  }
+}
+
+export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, now = Date.now, headers = {}, repoCache = {}, onRepos, ...opts }) {
   const cfg = { ...DEFAULTS, ...opts };
   const state = {
     targets: [], // one entry per enabled target, in config order
-    github: { ok: false, error: "Not checked yet", checkedAt: null, rateRemaining: null },
+    // warning: some repos failed but others loaded; pausedUntil: waiting out GitHub's rate limit
+    github: { ok: false, error: "Not checked yet", warning: null, checkedAt: null, rateRemaining: null, pausedUntil: null },
     repos: [], // union across targets: { owner, name, url, targetIds }
     jobs: {}, // "owner/name" -> [job]
   };
@@ -95,7 +103,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         node: p.spec.nodeName || null,
         startedAt: p.status.startTime || p.metadata.creationTimestamp,
       }));
-    Object.assign(t, { ok: true, error: null, checkedAt: Date.now(), host, nodes, pods, vitals: data.vitals ?? null, runnerCpuM, repos });
+    Object.assign(t, { ok: true, error: null, checkedAt: now(), host, nodes, pods, vitals: data.vitals ?? null, runnerCpuM, repos });
     if (JSON.stringify(cache[t.id]) !== JSON.stringify(repos)) {
       cache[t.id] = repos;
       onRepos?.(cache);
@@ -110,7 +118,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
           const { host, stdout } = await piSnapshot(t.hosts);
           parse(t, host, JSON.parse(stdout));
         } catch (e) {
-          Object.assign(t, { ok: false, error: String(e?.message ?? e), checkedAt: Date.now() });
+          Object.assign(t, { ok: false, error: String(e?.message ?? e), checkedAt: now() });
         }
       }),
     );
@@ -130,6 +138,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
   // ---------- GitHub ----------
 
   let token = null;
+  let rateReset = 0; // when GitHub's hourly allowance refills
   const etags = new Map(); // url -> { etag, body }
   const jobCache = new Map(); // runId -> { done, jobs }
 
@@ -149,8 +158,17 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     });
     const remaining = res.headers.get("x-ratelimit-remaining");
     if (remaining) state.github.rateRemaining = Number(remaining);
+    const resetAt = Number(res.headers.get("x-ratelimit-reset")) * 1000;
+    if (resetAt) rateReset = resetAt;
     if (res.status === 304 && cached) return cached.body; // conditional hits don't spend rate limit
     if (res.status === 401) token = null;
+    // Rate limited (primary: remaining 0; secondary: Retry-After): stop asking until it lifts.
+    const retryAfter = Number(res.headers.get("retry-after"));
+    if ((res.status === 403 || res.status === 429) && (remaining === "0" || retryAfter > 0)) {
+      const reset = Number(res.headers.get("x-ratelimit-reset")) * 1000;
+      state.github.pausedUntil = retryAfter > 0 ? now() + retryAfter * 1000 : reset > now() ? reset : now() + 60_000;
+      throw new RateLimited(state.github.pausedUntil);
+    }
     if (!res.ok) throw new Error(`GitHub ${res.status} on ${path}`);
     const body = await res.json();
     const etag = res.headers.get("etag");
@@ -207,13 +225,23 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     return perRun.flat().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }
 
+  const pausedMessage = (until) => `GitHub's hourly request limit is nearly used up. Pitwall will try again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+
   async function pollGitHub() {
     if (!state.repos.length) {
       state.jobs = {}; // no targets left: drop their old jobs
       return;
     }
-    try {
-      const results = await limit(state.repos, 3, async (r) => {
+    if (state.github.pausedUntil && now() < state.github.pausedUntil) return; // still rate limited
+    state.github.pausedUntil = null;
+
+    // Each repo stands alone: one that fails keeps its last good jobs and is named in a warning.
+    const failed = [];
+    let limited = null;
+    const results = await limit(state.repos, 3, async (r) => {
+      const key = `${r.owner}/${r.name}`;
+      if (limited) return [key, state.jobs[key] ?? []];
+      try {
         const labelToTarget = new Map(state.targets.filter((t) => r.targetIds.includes(t.id)).map((t) => [t.label, t.id]));
         const jobs = (await repoJobs(r))
           .map((j) => {
@@ -221,22 +249,34 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
             return label ? { ...j, label, targetId: labelToTarget.get(label) } : null;
           })
           .filter(Boolean);
-        return [`${r.owner}/${r.name}`, jobs];
-      });
-      state.jobs = Object.fromEntries(results);
-      state.github = { ...state.github, ok: true, error: null, checkedAt: Date.now() };
-    } catch (e) {
-      state.github = { ...state.github, ok: false, error: String(e?.message ?? e), checkedAt: Date.now() };
+        return [key, jobs];
+      } catch (e) {
+        if (e instanceof RateLimited) limited = e;
+        else failed.push({ name: r.name, error: String(e?.message ?? e) });
+        return [key, state.jobs[key] ?? []];
+      }
+    });
+    state.jobs = Object.fromEntries(results);
+    const base = { ...state.github, checkedAt: now() };
+    if (limited) state.github = { ...base, ok: false, error: pausedMessage(limited.until), warning: null };
+    else if (failed.length === state.repos.length) state.github = { ...base, ok: false, error: failed[0].error, warning: null };
+    else if (failed.length) state.github = { ...base, ok: true, error: null, warning: `Couldn't refresh ${failed.map((f) => f.name).join(", ")} (${failed[0].error}). Showing the last data for ${failed.length > 1 ? "them" : "it"}.` };
+    else state.github = { ...base, ok: true, error: null, warning: null };
+    // Nearly out of allowance: stop early and leave the rest for the user's own `gh` use.
+    if (!limited && state.github.rateRemaining !== null && state.github.rateRemaining < cfg.rateFloor && rateReset > now()) {
+      state.github.pausedUntil = rateReset;
+      state.github.warning = pausedMessage(rateReset);
     }
   }
 
   // ---------- Loop ----------
 
   const timers = {};
+  let stopped = false;
   function every(key, ms, fn) {
     const tick = async () => {
       clearTimeout(timers[key]);
-      try { await fn(); } finally { timers[key] = setTimeout(tick, ms); }
+      try { await fn(); } finally { if (!stopped) timers[key] = setTimeout(tick, ms); }
     };
     return tick;
   }
@@ -251,6 +291,15 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     /** Config changed: refresh targets now, then GitHub. */
     reload() {
       targetsTick().then(githubTick);
+    },
+    stop() {
+      stopped = true;
+      for (const t of Object.values(timers)) clearTimeout(t);
+    },
+    /** One full pass with no timers, for tests. */
+    async pollOnce() {
+      await pollTargets();
+      await pollGitHub();
     },
   };
 }
