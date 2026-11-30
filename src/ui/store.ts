@@ -90,6 +90,10 @@ interface Source {
 
 let demo: string | null = null;
 let source: Source;
+// Screens can ask for data before the source is chosen (the app opens on the screen it was
+// left on), so everything that uses it waits for this.
+let sourceChosen!: () => void;
+const ready = new Promise<void>((resolve) => { sourceChosen = resolve; });
 
 async function demoSource(): Promise<Source> {
   // Fictional data (PITWALL_DEMO): no ssh, no GitHub, nothing saved.
@@ -177,6 +181,7 @@ function serverSource(): Source {
 export async function start() {
   demo = tauri ? await tauri.core.invoke("demo_mode").catch(() => null) : null;
   source = demo ? await demoSource() : tauri ? await tauriSource() : serverSource();
+  sourceChosen();
   const config = await source.loadConfig().catch(() => emptyConfig() as Config);
   // With nothing to watch yet, start on Settings with a blank target open.
   const first = !config.targets.length ? { screen: "settings" as Screen, targetDialog: "new" as const } : {};
@@ -201,8 +206,8 @@ async function poll() {
   setTimeout(poll, tauri ? 1000 : 3000);
 }
 
-export const readHistory = () => source.readHistory();
-export const saveConfig = (next: Config) => source.saveConfig(next);
+export const readHistory = () => ready.then(() => source.readHistory());
+export const saveConfig = (next: Config) => ready.then(() => source.saveConfig(next));
 
 // ---------- Preferences ----------
 

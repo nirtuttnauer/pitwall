@@ -102,7 +102,7 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
       <div className={lane}>
         <span />
         <div className="relative h-4 font-mono text-[11px] text-muted-foreground">
-          {hours.filter((h) => at(h) < 88 /* keep clear of the "now" label */).map((h) => <span key={h} className="absolute -translate-x-1/2" style={{ left: `${at(h)}%` }}>{hourLabel(h)}</span>)}
+          {!m.loading && hours.filter((h) => at(h) < 88 /* keep clear of the "now" label */).map((h) => <span key={h} className="absolute -translate-x-1/2" style={{ left: `${at(h)}%` }}>{hourLabel(h)}</span>)}
           <span className="absolute right-0 text-foreground/70">{m.loading ? "loading GitHub history…" : "now"}</span>
         </div>
       </div>
