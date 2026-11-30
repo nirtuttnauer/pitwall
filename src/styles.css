@@ -1,4 +1,4 @@
-/* Pi CI — one idea: what is in the Pi's two bays, and when does the queue move. */
+/* Pitwall — one idea: what is in each runner bay, and when does the queue move. */
 
 :root {
   --bg: #f4f3ef;
@@ -90,11 +90,7 @@ h2 .count { font-weight: 400; color: var(--ink-3); }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .brand { display: flex; align-items: center; gap: 10px; }
-.mark { width: 26px; height: 26px; flex: none; }
-.mark-bg { fill: #1c1c1a; stroke: var(--line-2); stroke-width: 0.5; }
-.mark-run { fill: var(--run); }
-.mark-pass { fill: var(--pass); }
-.mark-q { fill: none; stroke: #8e8a82; stroke-width: 0.7; }
+.mark { width: 28px; height: 28px; flex: none; display: block; }
 h1 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
 .host {
   font: 12px var(--mono);

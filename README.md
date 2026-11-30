@@ -1,6 +1,6 @@
-# Pi CI
+# Pitwall
 
-A dashboard for GitHub Actions jobs running on your own Kubernetes runners
+Pitwall is a live dashboard for GitHub Actions jobs on your own Kubernetes runners
 (Actions Runner Controller), built for a Raspberry Pi but works with any cluster.
 
 - **Runners** — each target's nodes with their CPU, memory, load and temperature, and
@@ -21,18 +21,18 @@ On each cluster you want to watch:
 
 1. **Actions Runner Controller** with at least one runner scale set
    ([GitHub's guide](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners-with-actions-runner-controller/quickstart-for-actions-runner-controller)).
-   Pi CI reads which repos the scale sets serve, so there's nothing to list by hand.
+   Pitwall reads which repos the scale sets serve, so there's nothing to list by hand.
 2. **SSH without a password prompt** from your Mac to the cluster's control-plane host,
-   using a key (Pi CI connects with `BatchMode`, so it can't answer prompts). Check with
+   using a key (Pitwall connects with `BatchMode`, so it can't answer prompts). Check with
    `ssh -o BatchMode=yes my-pi kubectl get nodes`.
-3. **A kubeconfig that SSH user can read.** Pi CI uses `$KUBECONFIG`, else `~/.kube/config`,
+3. **A kubeconfig that SSH user can read.** Pitwall uses `$KUBECONFIG`, else `~/.kube/config`,
    else k3s's `/etc/rancher/k3s/k3s.yaml`. k3s makes that file root-only, so copy it:
 
    ```bash
    mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config && chmod 600 ~/.kube/config
    ```
 
-   Pi CI only reads (`kubectl get`), so a read-only kubeconfig is enough.
+   Pitwall only reads (`kubectl get`), so a read-only kubeconfig is enough.
 4. *(Optional)* **metrics-server** for live CPU and memory per node. k3s includes it.
 
 On your Mac: Node 18+ and the [GitHub CLI](https://cli.github.com) logged in
@@ -53,7 +53,7 @@ A target is one cluster, reached over SSH. Add, edit and switch targets off in
 More machines in the same cluster show up on their own as more nodes. A separate
 cluster is another target.
 
-The desktop app keeps targets in `~/Library/Application Support/com.tuttnauer.pi-ci/config.json`;
+The desktop app keeps targets in `~/Library/Application Support/dev.pitwall.desktop/config.json`;
 the browser version in `config.json` next to `server.js` (git-ignored).
 
 ## Run
@@ -63,7 +63,7 @@ the browser version in `config.json` next to `server.js` (git-ignored).
 ```bash
 npm install
 npm run dev      # run it
-npm run build    # make Pi CI.app in src-tauri/target/release/bundle/macos
+npm run build    # make Pitwall.app in src-tauri/target/release/bundle/macos
 ```
 
 **In a browser.** No packages to install.
@@ -80,6 +80,7 @@ Then open http://localhost:4377 and add a target in Settings.
   `views.js` (rendering), `settings.js` (targets panel), `config.js` (target format and
   validation), `format.js`, `styles.css`, and the shared `poller.js`
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
+- `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands (`pi_snapshot`,
   `gh_token`, `load_config`, `save_config`) and re-checks every host before running
   `ssh`; the page calls GitHub directly

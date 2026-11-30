@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f8bb4c"/>
+      <stop offset="1" stop-color="#e38d17"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="560" cy="470" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff2c8" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#fff2c8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shell" x1="0" y1="260" x2="0" y2="760" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.42" stop-color="#f0ece5"/>
+      <stop offset="1" stop-color="#c9c2b6"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="420" x2="0" y2="580" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#36405a"/>
+      <stop offset="1" stop-color="#0d1016"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="100" x2="0" y2="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bounce" x1="560" y1="0" x2="820" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f2a531" stop-opacity="0"/>
+      <stop offset="1" stop-color="#f2a531" stop-opacity="0.35"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-300%" width="140%" height="700%"><feGaussianBlur stdDeviation="10"/></filter>
+    <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+    <!-- F1 profile on real proportions (~1.16:1): crown behind center, chin jutting past the visor -->
+    <path id="hull" d="M300 700
+      C 255 660 238 580 240 500
+      C 244 360 360 262 506 260
+      C 640 258 744 322 786 420
+      C 806 466 808 510 802 548
+      C 798 580 806 604 820 628
+      C 840 664 836 716 800 742
+      C 776 758 744 764 712 762
+      C 600 748 470 728 380 716
+      C 344 711 318 708 300 700 Z"/>
+    <clipPath id="hullClip"><use href="#hull"/></clipPath>
+    <!-- Wedge visor: tall at the front, tapering to the back -->
+    <!-- Visor: fully enclosed, its rounded front following the shell -->
+    <path id="visor" d="M534 414
+      C 620 388 712 392 768 426
+      C 792 448 798 520 790 566
+      L 600 568
+      C 566 566 542 550 536 522
+      L 530 462
+      C 528 440 528 422 534 414 Z"/>
+    <clipPath id="visorClip"><use href="#visor"/></clipPath>
+  </defs>
+
+  <g clip-path="url(#tile)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#sheen)"/>
+    <g fill="none" stroke="#7a3e00" stroke-opacity="0.09" stroke-width="2">
+      <circle cx="690" cy="790" r="560"/><circle cx="690" cy="790" r="640"/><circle cx="690" cy="790" r="720"/>
+    </g>
+    <ellipse cx="524" cy="790" rx="280" ry="16" fill="#6b3300" opacity="0.45" filter="url(#soft)"/>
+
+    <g transform="translate(512 506) rotate(4) translate(-530 -510)">
+      <use href="#hull" fill="url(#shell)"/>
+      <g clip-path="url(#hullClip)">
+        <path d="M240 500 C 238 590 262 664 300 700 C 344 712 380 716 430 722 C 330 680 268 600 252 470 Z" fill="#000" opacity="0.07"/>
+        <!-- Livery: amber band and green pinstripe on shared arcs -->
+        <path fill-rule="evenodd" fill="#24272d" d="M201 790 A 489 489 0 1 0 1179 790 A 489 489 0 1 0 201 790 Z M276 782 A 455 455 0 1 0 1186 782 A 455 455 0 1 0 276 782 Z"/>
+        <circle cx="731" cy="782" r="441" fill="none" stroke="#3fae6f" stroke-width="9"/>
+        <!-- Crown highlight: a thin crescent that follows the shell -->
+        <path d="M272 520 C 278 404 362 314 474 296" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" opacity="0.9"/>
+        <!-- Trim band -->
+        <path d="M300 700 C 318 708 344 711 380 716 C 470 728 600 748 712 762 C 744 764 776 758 800 742" fill="none" stroke="#1b1d21" stroke-width="18"/>
+        <!-- Chin vents -->
+        <g fill="#1b1d21" transform="rotate(24 800 684)">
+          <rect x="776" y="660" width="40" height="8" rx="4"/>
+          <rect x="776" y="680" width="40" height="8" rx="4"/>
+          <rect x="776" y="700" width="40" height="8" rx="4"/>
+        </g>
+        <!-- Visor -->
+        <use href="#visor" fill="#14161a" stroke="#14161a" stroke-width="9" stroke-linejoin="round"/>
+        <use href="#visor" fill="url(#glass)"/>
+        <g clip-path="url(#visorClip)">
+          <path d="M556 424 C 636 404 716 408 766 436" fill="none" stroke="#fff" stroke-opacity="0.55" stroke-width="6" stroke-linecap="round"/>
+          <path d="M630 590 L 718 400 L 752 400 L 664 590 Z" fill="#fff" opacity="0.06"/>
+          <rect x="604" y="532" width="54" height="14" rx="7" fill="#f2a531"/>
+          <rect x="666" y="535" width="54" height="14" rx="7" fill="#3fae6f"/>
+          <rect x="728" y="538" width="54" height="14" rx="7" fill="#6b7080"/>
+        </g>
+        <!-- Visor pivot -->
+        <circle cx="544" cy="488" r="16" fill="#2a2d33"/>
+        <circle cx="544" cy="488" r="5.5" fill="#a0a6b0"/>
+      </g>
+    </g>
+  </g>
+</svg>

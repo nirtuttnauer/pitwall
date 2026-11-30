@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Pi CI</title>
+<title>Pitwall</title>
+<link rel="icon" type="image/png" href="icon.png">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -13,15 +14,8 @@
 <main class="wrap">
   <header class="top">
     <div class="brand">
-      <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
-        <rect x="1" y="1" width="22" height="22" rx="6" class="mark-bg"/>
-        <rect x="5.5" y="6" width="13" height="3.6" rx="1.2" class="mark-run"/>
-        <rect x="5.5" y="11" width="13" height="3.6" rx="1.2" class="mark-pass"/>
-        <rect x="5.5" y="16.2" width="2.6" height="2" rx=".6" class="mark-q"/>
-        <rect x="9.3" y="16.2" width="2.6" height="2" rx=".6" class="mark-q"/>
-        <rect x="13.1" y="16.2" width="2.6" height="2" rx=".6" class="mark-q"/>
-      </svg>
-      <h1>Pi CI</h1>
+      <img class="mark" src="icon.png" alt="" width="28" height="28">
+      <h1>Pitwall</h1>
     </div>
     <div class="links">
       <span class="link-list" id="links"></span>
@@ -78,7 +72,7 @@
     <header class="s-head">
       <div>
         <h2 id="settings-title">Runner targets</h2>
-        <p class="dim">Each target is a Kubernetes cluster with Actions Runner Controller. Pi CI connects over SSH and finds its nodes, runner pods and repos.</p>
+        <p class="dim">Each target is a Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos.</p>
       </div>
     </header>
     <div class="t-list"></div>

@@ -1,4 +1,4 @@
-// Shared data layer for Pi CI, used by both the Node server and the Tauri app.
+// Shared data layer for Pitwall, used by both the Node server and the Tauri app.
 //
 // The caller supplies what differs between them:
 //   piSnapshot(hosts) -> { host, stdout }  a target's cluster snapshot (throws with a readable message)

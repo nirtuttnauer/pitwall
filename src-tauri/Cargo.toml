@@ -1,7 +1,7 @@
 [package]
-name = "pi-ci"
+name = "pitwall"
 version = "0.1.0"
-description = "Live status of the GitHub Actions jobs running on the Pi's runners"
+description = "Live status of GitHub Actions jobs on your own Kubernetes runners"
 edition = "2021"
 license = "Apache-2.0"
 

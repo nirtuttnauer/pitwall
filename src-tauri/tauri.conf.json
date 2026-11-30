@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Pi CI",
+  "productName": "Pitwall",
   "version": "0.1.0",
-  "identifier": "com.tuttnauer.pi-ci",
+  "identifier": "dev.pitwall.desktop",
   "build": {
     "frontendDist": "../src"
   },
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "Pi CI",
+        "title": "Pitwall",
         "width": 1180,
         "height": 900,
         "minWidth": 420,

@@ -1,4 +1,4 @@
-// Pi CI page: picks a data source, builds the model, and patches each section.
+// Pitwall page: picks a data source, builds the model, and patches each section.
 
 import { buildModel, kind, stepInfo, runMs } from "./model.js";
 import { dur } from "./format.js";
@@ -14,7 +14,7 @@ const store = {
 
 let data = null;
 let skew = 0;
-let windowKey = store.get("pi-ci:window", "6h");
+let windowKey = store.get("pitwall:window", "6h");
 const open = new Set();
 const showAll = new Set();
 const now = () => Date.now() + skew;
@@ -50,7 +50,7 @@ if (tauri) {
   saveConfig = async (next) => {
     const res = await fetch("/api/config", {
       method: "PUT",
-      headers: { "Content-Type": "application/json", "X-Pi-CI": "1" },
+      headers: { "Content-Type": "application/json", "X-Pitwall": "1" },
       body: JSON.stringify(next),
     });
     const body = await res.json();
@@ -132,7 +132,7 @@ function updateChrome(m) {
   if (key === lastChrome) return;
   lastChrome = key;
   const win = tauri.window.getCurrentWindow();
-  win.setTitle(m.runningCount || m.queueCount ? `Pi CI · ${m.runningCount} running · ${m.queueCount} queued` : "Pi CI").catch(() => {});
+  win.setTitle(m.runningCount || m.queueCount ? `Pitwall · ${m.runningCount} running · ${m.queueCount} queued` : "Pitwall").catch(() => {});
   win.setBadgeCount(m.queueCount || undefined).catch(() => {});
 }
 
@@ -185,11 +185,11 @@ function setRail(open, remember = true) {
   document.documentElement.classList.toggle("rail-closed", !open);
   $("rail-toggle").setAttribute("aria-expanded", String(open));
   $("rail").inert = !open;
-  if (remember && !narrow.matches) store.set("pi-ci:rail", open ? "open" : "closed");
+  if (remember && !narrow.matches) store.set("pitwall:rail", open ? "open" : "closed");
 }
 const railOpen = () => !document.documentElement.classList.contains("rail-closed");
-setRail(narrow.matches ? false : store.get("pi-ci:rail", "open") === "open", false);
-narrow.addEventListener("change", (e) => setRail(e.matches ? false : store.get("pi-ci:rail", "open") === "open", false));
+setRail(narrow.matches ? false : store.get("pitwall:rail", "open") === "open", false);
+narrow.addEventListener("change", (e) => setRail(e.matches ? false : store.get("pitwall:rail", "open") === "open", false));
 $("rail-toggle").addEventListener("click", () => setRail(!railOpen()));
 $("rail-close").addEventListener("click", () => setRail(false));
 $("scrim").addEventListener("click", () => setRail(false));
@@ -203,7 +203,7 @@ document.addEventListener("click", (e) => {
   const win = e.target.closest("[data-window]");
   if (win) {
     windowKey = win.dataset.window;
-    store.set("pi-ci:window", windowKey);
+    store.set("pitwall:window", windowKey);
     return render();
   }
   const a = e.target.closest("a[href^='https://']");
@@ -275,7 +275,7 @@ async function poll() {
     render();
   } catch {
     $("alert").hidden = false;
-    patch($("alert"), "<p>The Pi CI server isn't running. Start it with <code>npm start</code>.</p>");
+    patch($("alert"), "<p>The Pitwall server isn't running. Start it with <code>npm start</code>.</p>");
   }
   setTimeout(poll, tauri ? 1000 : 3000);
 }

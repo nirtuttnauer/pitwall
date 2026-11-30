@@ -81,7 +81,7 @@ export function fleet(m) {
   if (!m.targets.length) {
     return `<div class="card onboard">
       <b>Add a runner target to get started</b>
-      <span>A target is a Kubernetes cluster running Actions Runner Controller, reached over SSH. Pi CI reads its nodes, runner pods and repos from there.</span>
+      <span>A target is a Kubernetes cluster running Actions Runner Controller, reached over SSH. Pitwall reads its nodes, runner pods and repos from there.</span>
       <button type="button" class="btn primary" data-open-settings>Add a target</button>
     </div>`;
   }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Pi CI — browser version. Polls each configured target and GitHub in the background
+// Pitwall — browser version. Polls each configured target and GitHub in the background
 // (src/poller.js) and serves the dashboard on localhost. The Tauri app in src-tauri/ runs
 // the same page and poller without this server.
 //
@@ -26,7 +26,7 @@ const sshOpts = [
   "-o", "BatchMode=yes",
   "-o", "ConnectTimeout=4",
   "-o", "ControlMaster=auto",
-  "-o", "ControlPath=/tmp/pi-ci-%C", // macOS caps socket paths at ~104 chars, so not $TMPDIR
+  "-o", "ControlPath=/tmp/pitwall-%C", // macOS caps socket paths at ~104 chars, so not $TMPDIR
   "-o", "ControlPersist=120",
 ];
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
@@ -54,7 +54,7 @@ const poller = createPoller({
   piSnapshot,
   ghToken: async () => (await run("gh", ["auth", "token"])).stdout,
   getConfig: () => config,
-  headers: { "User-Agent": "pi-ci-dashboard" },
+  headers: { "User-Agent": "pitwall" },
   repoCache,
   onRepos: (cache) => writeFile(REPO_CACHE, JSON.stringify(cache)).catch(() => {}),
 });
@@ -64,6 +64,7 @@ const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
 };
 
 const json = (res, status, body) => {
@@ -92,7 +93,7 @@ createServer(async (req, res) => {
     // Only this page may save: a custom header forces a CORS preflight that other sites
     // can't pass, and the Origin, when sent, must be this server.
     const origin = req.headers.origin;
-    if (req.headers["x-pi-ci"] !== "1" || (origin && origin !== `http://localhost:${PORT}` && origin !== `http://127.0.0.1:${PORT}`)) {
+    if (req.headers["x-pitwall"] !== "1" || (origin && origin !== `http://localhost:${PORT}` && origin !== `http://127.0.0.1:${PORT}`)) {
       return json(res, 403, { error: "Forbidden" });
     }
     try {
@@ -120,4 +121,4 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end();
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`Pi CI → http://localhost:${PORT}`));
+}).listen(PORT, "127.0.0.1", () => console.log(`Pitwall → http://localhost:${PORT}`));

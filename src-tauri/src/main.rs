@@ -1,4 +1,4 @@
-// Pi CI desktop app. The page (../src) does all polling and rendering; this side only
+// Pitwall desktop app. The page (../src) does all polling and rendering; this side only
 // exposes a few narrow commands:
 //   pi_snapshot   — SSH to one of a target's hosts and return its cluster snapshot as JSON
 //   gh_token      — the token from `gh auth token`, for GitHub API calls
@@ -108,7 +108,7 @@ async fn pi_snapshot(hosts: Vec<String>) -> Result<Snapshot, String> {
                     "-o", "BatchMode=yes",
                     "-o", "ConnectTimeout=4",
                     "-o", "ControlMaster=auto",
-                    "-o", "ControlPath=/tmp/pi-ci-%C",
+                    "-o", "ControlPath=/tmp/pitwall-%C",
                     "-o", "ControlPersist=120",
                     &host,
                     REMOTE,
@@ -170,7 +170,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .invoke_handler(tauri::generate_handler![pi_snapshot, gh_token, load_config, save_config])
         .run(tauri::generate_context!())
-        .expect("error while running Pi CI");
+        .expect("error while running Pitwall");
 }
 
 #[cfg(test)]
