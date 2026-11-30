@@ -148,12 +148,6 @@ h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 .bay-n { font-size: 11px; font-weight: 600; color: var(--ink-3); letter-spacing: 0.06em; text-transform: uppercase; }
 .state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--ink-3); }
 
-.bay.busy {
-  border-color: color-mix(in srgb, var(--run) 30%, var(--line));
-  background:
-    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--run) 10%, transparent), transparent 60%),
-    var(--surface);
-}
 .bay.busy .state { color: var(--run-ink); }
 .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--run); position: relative; }
 .pulse::after {
