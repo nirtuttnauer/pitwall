@@ -236,7 +236,8 @@ h1 { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -0.01em; }
 .q-sub { display: flex; gap: 10px; font-size: 12px; margin-top: 2px; white-space: nowrap; overflow: hidden; }
 .q-sub .branch { overflow: hidden; text-overflow: ellipsis; }
 .q-wait { font-size: 12px; color: var(--ink-2); white-space: nowrap; }
-.q-wait.long { color: var(--fail-ink); }
+/* Only the push at the head of the queue turns red; a column of red says nothing. */
+.q-list > li:first-child .q-wait.long { color: var(--fail-ink); }
 .q-eta { font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .q-empty { padding: 28px 20px; display: grid; gap: 4px; border-top: 1px solid var(--line); }
 .q-empty b { font-weight: 600; }
@@ -720,9 +721,10 @@ pre + .log-skip { border-bottom: 0; border-top: 1px dashed var(--line-2); }
 .hero-cell + .hero-cell { border-left: 1px solid var(--line); }
 .hero-v { font-size: 44px; font-weight: 650; letter-spacing: -0.04em; line-height: 1; min-height: 44px; display: flex; align-items: center; white-space: nowrap; }
 .hero-v small { font-size: 22px; font-weight: 500; color: var(--ink-3); letter-spacing: -0.02em; margin-left: 2px; align-self: flex-end; padding-bottom: 4px; }
-.hero-v .chip { font-size: 13px; line-height: 26px; padding: 0 11px; border-radius: 7px; letter-spacing: 0; }
+.hero-word.success { color: var(--pass-ink); }
+.hero-word.failure { color: var(--fail-ink); }
 .hero-k { font-size: 13px; font-weight: 500; margin-top: 8px; }
-.hero-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hero-sub { font-size: 12px; color: var(--ink-3); margin-top: 2px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 
 /* ---------- Free bays: a quiet row, so running work dominates ---------- */
 
@@ -795,3 +797,13 @@ pre + .log-skip { border-bottom: 0; border-top: 1px dashed var(--line-2); }
 .i-flush .i-usage th { height: 36px; padding: 0 18px; background: var(--sunken); }
 .i-flush .i-usage td { height: 50px; padding: 0 18px; }
 .i-flush .i-usage th:first-child, .i-flush .i-usage td:first-child { padding-left: 18px; }
+
+/* Timeline legend: the four job states, named once beside the window switch. */
+.legend { display: flex; gap: 14px; margin-left: auto; margin-right: 16px; font-size: 12px; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 10px; height: 10px; border-radius: 3px; background: var(--quiet); }
+.legend i.success { background: var(--pass); }
+.legend i.failure { background: var(--fail); }
+.legend i.running { background: var(--run); }
+.legend i.cancelled { background: var(--queue); opacity: 0.55; }
+@container main (max-width: 620px) { .legend { display: none; } }

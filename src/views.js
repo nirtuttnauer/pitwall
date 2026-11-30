@@ -123,7 +123,7 @@ export function hero(m) {
     cell(q.length, q.length === 1 ? "job waiting" : "jobs waiting", q.length ? `<span data-until="${next}"${free > 0 ? "" : ' data-busy="1"'}></span>` : "the queue is empty") +
     cell(q.length ? `<span data-elapsed="${oldest}" data-coarse="1"></span>` : "—", "longest wait", q.length ? `${esc(q[0].job.repo)} · ${esc(q[0].job.name)}` : "nothing is waiting") +
     (last
-      ? `<div class="hero-cell hero-last"><div class="hero-v">${chip(last.kind)}</div><div class="hero-k">last finished · <span data-ago="${Date.parse(last.completedAt)}"></span></div><div class="hero-sub">${esc(last.repo)} · ${link(last.url, last.name)}</div></div>`
+      ? `<div class="hero-cell hero-last"><div class="hero-v hero-word ${last.kind}">${KIND_LABEL[last.kind]}</div><div class="hero-k">last finished · <span data-ago="${Date.parse(last.completedAt)}"></span></div><div class="hero-sub">${esc(last.repo)} · ${link(last.url, last.name)}</div></div>`
       : "")
   );
 }
@@ -219,7 +219,7 @@ export function metrics(m) {
     stat(pct(x.passRate), "passed", "", Number.isFinite(x.passRate) ? x.passRate : 0) +
     stat(dur(x.waitP50), "typical wait", `slowest 10%: ${dur(x.waitP90)}`) +
     stat(dur(x.runP50), "typical run") +
-    stat(pct(x.busy), `of ${m.totalSlots} bays busy`, "", x.busy)
+    stat(pct(x.busy), "of bay time used", "", x.busy)
   );
 }
 
