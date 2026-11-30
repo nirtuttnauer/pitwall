@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" class="panel-doc">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Pitwall</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<!-- The menu bar panel: the headline and Activity, kept current by the main window. -->
+<div class="panel" id="panel">
+  <header class="p-head">
+    <img class="mark" src="icon.png" alt="" width="22" height="22">
+    <b>Pitwall</b>
+    <span class="p-window" id="p-window"></span>
+  </header>
+  <div class="hero" id="p-hero"></div>
+  <div class="stats" id="p-metrics"></div>
+  <div class="timeline" id="p-timeline"></div>
+  <footer class="p-foot">
+    <div class="legend" aria-hidden="true">
+      <span><i class="success"></i>Passed</span><span><i class="failure"></i>Failed</span><span><i class="cancelled"></i>Cancelled</span><span><i class="running"></i>Running</span>
+    </div>
+    <button type="button" class="btn" id="p-open">Open Pitwall</button>
+  </footer>
+</div>
+<script type="module" src="panel.js"></script>
+</body>
+</html>

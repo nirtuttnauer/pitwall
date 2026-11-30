@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "panel",
+  "description": "The menu bar panel: listen for what the main window sends, and size itself to its content",
+  "windows": ["panel"],
+  "permissions": ["core:default", "core:window:allow-set-size", "core:window:allow-hide"]
+}

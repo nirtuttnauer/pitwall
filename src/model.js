@@ -159,12 +159,14 @@ export function buildModel(data, now, windowMs) {
     const js = (data.jobs[`${owner}/${name}`] ?? []).map((j) => ({ ...j, repo: name, repoFull: `${owner}/${name}`, kind: kind(j) }));
     const done = js.filter(counted);
     const pass = done.filter((j) => j.kind === "success").length;
-    const ran = js.filter((j) => j.kind !== "queued"); // waiting jobs belong to the queue, not to history
+    // Waiting jobs belong to the queue, not to history. Running ones lead the list.
+    const ran = js.filter((j) => j.kind !== "queued").sort((a, b) => (b.kind === "running") - (a.kind === "running"));
+    const started = ran.filter((j) => j.startedAt); // got a runner: these are the results worth a glance
     return {
-      name, url, jobs: js, ran,
+      name, url, jobs: js, ran, started,
       running: js.filter((j) => j.kind === "running").length,
       queued: js.filter((j) => j.kind === "queued").length,
-      last: ran[0] ?? js[0],
+      last: started[0] ?? ran[0] ?? js[0],
       passRate: done.length ? pass / done.length : NaN,
       runP50: median(done.map(runMs).filter((x) => x > 0)),
       waitP50: median(js.filter((j) => j.startedAt).map(waitMs).filter((x) => x >= 0)),

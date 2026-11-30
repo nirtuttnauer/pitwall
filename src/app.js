@@ -171,8 +171,21 @@ function render() {
   if (checked) $("updated").dataset.ago = checked;
 
   updateChrome(m);
+  sendPanel(m);
   notifyFinished();
 }
+
+// The menu bar panel (app only) shows the headline and Activity; it is fed from here.
+let lastPanel = "";
+function sendPanel(m, force = false) {
+  if (!tauri) return;
+  const payload = { hero: view.hero(m), metrics: $("metrics")._html ?? "", timeline: $("timeline")._html ?? "", window: windowKey, skew };
+  const key = JSON.stringify(payload);
+  if (key === lastPanel && !force) return;
+  lastPanel = key;
+  tauri.event.emitTo("panel", "pitwall:panel", payload).catch(() => {});
+}
+if (tauri) tauri.event.listen("pitwall:panel-ready", () => { lastPanel = ""; render(); });
 
 const sig = (lanes) => lanes.map((l) => l.map((s) => `${s.job.id}:${s.job.kind}:${s.end}`).join(",")).join("|");
 

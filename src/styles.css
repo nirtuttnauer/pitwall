@@ -807,3 +807,35 @@ pre + .log-skip { border-bottom: 0; border-top: 1px dashed var(--line-2); }
 .legend i.running { background: var(--run); }
 .legend i.cancelled { background: var(--queue); opacity: 0.55; }
 @container main (max-width: 620px) { .legend { display: none; } }
+
+/* Jobs cancelled before they got a runner stay in the list, quietly. */
+.j-row.never > :not(.j-acts) { opacity: 0.55; }
+.j-row { grid-template-columns: 76px minmax(0, 1.2fr) minmax(0, 1fr) 104px 72px 64px 132px; }
+
+/* ---------- Menu bar panel ---------- */
+/* The headline and Activity in a small window under the menu bar item. */
+
+.panel-doc, .panel-doc body { background: transparent; overflow: hidden; -webkit-user-select: none; user-select: none; cursor: default; }
+.panel {
+  width: 420px; padding: 14px 18px 14px; display: grid; gap: 16px;
+  background: var(--bg); border: 1px solid var(--line-2); border-radius: 14px;
+}
+.p-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.p-head .mark { width: 22px; height: 22px; }
+.p-head b { font-weight: 650; }
+.p-window { margin-left: auto; font-size: 12px; color: var(--ink-3); }
+.panel .hero { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 16px; padding: 0; }
+.panel .hero-cell { padding: 0 16px; }
+.panel .hero-cell:nth-child(odd) { padding-left: 0; border-left: 0; }
+.panel .hero-v { font-size: 30px; min-height: 30px; }
+.panel .hero-v small { font-size: 16px; padding-bottom: 2px; }
+.panel .hero-k { margin-top: 6px; }
+.panel .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 14px; margin: 0; padding-top: 16px; border-top: 1px solid var(--line); }
+.panel .stat:nth-child(4) { border-left: 0; padding-left: 0; }
+.panel .stat-v { font-size: 20px; }
+.panel .tl-bar { pointer-events: none; }
+.panel .tl-track { height: 22px; }
+.p-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.p-foot .legend { margin: 0; gap: 10px; font-size: 11px; display: flex; }
+.p-foot .btn { height: 28px; font-size: 12px; flex: none; }
+.panel .stat-sub { white-space: normal; }

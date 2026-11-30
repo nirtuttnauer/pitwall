@@ -309,7 +309,7 @@ export function repos(m, open, showAll, ui) {
       const row = `<div class="r-row${isOpen ? " open" : ""}" data-repo="${esc(r.name)}" role="button" tabindex="0" aria-expanded="${isOpen}">
         <div class="r-name"><span class="caret"></span>${esc(r.name)}${live}</div>
         <div class="r-latest">${chip(r.last.kind)}<span class="branch">${esc(r.last.branch)}</span></div>
-        <div class="r-strip" role="img" aria-label="${esc(stripSummary(r.ran))}">${strip(r.ran)}</div>
+        <div class="r-strip" role="img" aria-label="${esc(stripSummary(r.started))}">${strip(r.started)}</div>
         <div class="r-num num">${pct(r.passRate)}</div>
         <div class="r-num num hide-md">${dur(r.runP50)}</div>
         <div class="r-num dim hide-sm" data-ago="${r.lastAt}"></div>
@@ -324,15 +324,15 @@ export function repos(m, open, showAll, ui) {
         ? `<button type="button" class="j-more j-queued" data-open-queue>${r.queued} waiting in the queue</button>`
         : "";
       const jobs = shown
-        .map((j) => `<div class="j-row">
+        .map((j) => `<div class="j-row${j.startedAt ? "" : " never"}">
           ${chip(j.kind)}
           <div class="j-name">${link(j.url, j.name)}${
             stepInfo(j)?.failed
               ? `<span class="j-fail">at ${esc(stepInfo(j).failed)}</span>`
-              : `<span class="j-title">${esc(j.title)}</span>`
+              : ""
           }</div>
-          <span class="branch hide-sm">${esc(j.branch)}</span>
-          <span class="num dim hide-md">${j.startedAt ? `waited ${dur(waitMs(j))}` : ""}</span>
+          <span class="branch hide-sm" title="${esc(j.title)}">${esc(j.branch)}</span>
+          <span class="num dim hide-md">${j.startedAt ? `waited ${dur(waitMs(j))}` : "never started"}</span>
           <span class="num">${j.completedAt ? dur(runMs(j)) : j.startedAt ? `<span data-elapsed="${Date.parse(j.startedAt)}"></span>…` : ""}</span>
           <span class="dim hide-sm" data-ago="${Date.parse(j.createdAt)}"></span>
           <span class="j-acts">${jobActions(ui, j)}</span>

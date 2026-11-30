@@ -4,7 +4,8 @@
 //   gh_token      — the token from `gh auth token`, for GitHub API calls
 //   load_config / save_config — the targets, stored as JSON in the app's config folder
 //   job_log       — the end of one job's log, via `gh api`
-//   update_tray   — the menu bar item's title and menu lines
+//   update_tray   — the menu bar item's title and right-click menu lines
+//   open_main     — bring the main window forward from the menu bar panel
 //   history_load / history_append / history_save — finished jobs, one JSON object per line
 //   check_update / install_update — signed updates from GitHub Releases
 //   demo_mode     — whether PITWALL_DEMO asks for fictional data
@@ -15,8 +16,10 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 /// Bytes of a job log handed to the page (the end is where failures are).
 const LOG_TAIL: usize = 400_000;
@@ -290,6 +293,41 @@ fn update_tray(app: AppHandle, title: String, lines: Vec<String>) -> Result<(), 
     tray.set_menu(Some(menu)).map_err(|e| e.to_string())
 }
 
+/// When the panel last hid itself, so the click that took its focus doesn't reopen it.
+static PANEL_HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Show the panel centred under the menu bar item, or hide it if it is open.
+fn toggle_panel(app: &AppHandle, rect: tauri::Rect) {
+    let Some(panel) = app.get_webview_window("panel") else { return };
+    if panel.is_visible().unwrap_or(false) {
+        let _ = panel.hide();
+        return;
+    }
+    if now_ms().saturating_sub(PANEL_HIDDEN_AT.load(Ordering::Relaxed)) < 300 {
+        return;
+    }
+    let scale = panel.scale_factor().unwrap_or(1.0);
+    let at = rect.position.to_physical::<f64>(scale);
+    let item = rect.size.to_physical::<f64>(scale);
+    let width = panel.outer_size().map_or(420.0 * scale, |s| s.width as f64);
+    let x = (at.x + item.width / 2.0 - width / 2.0).max(8.0 * scale);
+    let _ = panel.set_position(PhysicalPosition::new(x, at.y + item.height + 6.0 * scale));
+    let _ = panel.show();
+    let _ = panel.set_focus();
+}
+
+#[tauri::command]
+fn open_main(app: AppHandle) {
+    if let Some(panel) = app.get_webview_window("panel") {
+        let _ = panel.hide();
+    }
+    show_window(&app);
+}
+
 fn show_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -325,7 +363,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             pi_snapshot, gh_token, load_config, save_config, job_log, update_tray, history_load, history_append, history_save,
-            check_update, install_update, demo_mode
+            check_update, install_update, demo_mode, open_main
         ])
         .setup(|app| {
             let menu = tray_menu(app.handle(), &[])?;
@@ -333,20 +371,43 @@ fn main() {
                 .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
                 .tooltip("Pitwall")
                 .menu(&menu)
+                .show_menu_on_left_click(false) // left click opens the panel, right click the menu
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
+                        toggle_panel(tray.app_handle(), rect);
+                    }
+                })
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_window(app),
                     "quit" => app.exit(0),
                     _ => {}
                 })
                 .build(app)?;
+            WebviewWindowBuilder::new(app, "panel", WebviewUrl::App("panel.html".into()))
+                .title("Pitwall")
+                .inner_size(420.0, 560.0)
+                .decorations(false)
+                .transparent(true)
+                .resizable(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .visible_on_all_workspaces(true)
+                .visible(false)
+                .build()?;
             Ok(())
         })
         // Closing the window keeps Pitwall in the menu bar; Quit is in the tray menu and ⌘Q.
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            // The panel goes away as soon as you click elsewhere.
+            WindowEvent::Focused(false) if window.label() == "panel" => {
+                PANEL_HIDDEN_AT.store(now_ms(), Ordering::Relaxed);
+                let _ = window.hide();
+            }
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("error while running Pitwall")
