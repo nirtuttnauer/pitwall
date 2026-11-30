@@ -141,7 +141,9 @@ function render() {
   $("alert").hidden = !errs.length;
 
   // Sections
-  $("bay-count").textContent = m.targets.length ? `${m.runningCount} of ${m.totalSlots} busy` : "";
+  const nodeCount = m.targets.reduce((n, T) => n + T.nodes.length, 0);
+  $("bay-count").textContent = nodeCount > 1 ? `${nodeCount} nodes` : "";
+  patch($("hero"), m.loading ? "" : view.hero(m));
   patch($("fleet"), view.fleet(m, ui));
   $("queue-count").textContent = m.queueCount ? `${m.queueCount} waiting` : "";
   $("queue-badge").textContent = m.queueCount || "";

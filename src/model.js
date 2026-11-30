@@ -173,12 +173,13 @@ export function buildModel(data, now, windowMs) {
     .sort((a, b) => (b.running + b.queued > 0) - (a.running + a.queued > 0) || b.lastAt - a.lastAt);
   const quietRepos = repos.filter((r) => !r.jobs.length);
 
+  const lastFinished = all.filter(counted).reduce((best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best), null);
   const runningCount = targets.reduce((n, T) => n + T.runningCount, 0);
   const queueCount = targets.reduce((n, T) => n + T.queue.length, 0);
   return {
     loading: !data.github.checkedAt,
     multi: targets.length > 1,
     targets, from, metrics, activeRepos, quietRepos, expected,
-    runningCount, queueCount, totalSlots,
+    runningCount, queueCount, totalSlots, lastFinished,
   };
 }

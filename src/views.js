@@ -27,21 +27,8 @@ function jobActions(ui, j) {
 
 // ---------- Fleet: targets › nodes › bays ----------
 
-function bay(b, i, loading, blocked, ui) {
+function bay(b, i, loading, ui) {
   const n = `<span class="bay-n">Bay ${i + 1}</span>`;
-  if (b.idle && blocked) {
-    // A runner pod is waiting but the scheduler can't place it: CPU is still reserved.
-    return `<article class="bay idle blocked">
-      <header>${n}<span class="state">Waiting for CPU</span></header>
-      <div class="idle-msg"><span>A runner is queued for this bay</span><span class="dim">it starts once a running pod frees its reserved CPU</span></div>
-    </article>`;
-  }
-  if (b.idle) {
-    return `<article class="bay idle">
-      <header>${n}<span class="state">Idle</span></header>
-      <div class="idle-msg"><span>Free for the next job</span>${Number.isFinite(b.lastDone) ? `<span class="dim">last one finished <span data-ago="${b.lastDone}"></span></span>` : ""}</div>
-    </article>`;
-  }
   const j = b.job;
   const st = j && stepInfo(j);
   // Steps are the truest progress; fall back to elapsed vs typical run time.
@@ -99,6 +86,44 @@ function nodeHead(n) {
   </div>`;
 }
 
+/** Busy bays are cards; free ones are a quiet row of chips, so running work dominates. */
+function nodeBays(n, T, m, ui) {
+  if (!n.bays.length) return `<div class="no-bays dim">No bays: this node isn't taking runner pods.</div>`;
+  const busy = n.bays.map((b, i) => ({ b, i })).filter((x) => !x.b.idle);
+  const free = n.bays.map((b, i) => ({ b, i })).filter((x) => x.b.idle);
+  const cards = busy.length ? `<div class="bays">${busy.map((x) => bay(x.b, x.i, m.loading, ui)).join("")}</div>` : "";
+  if (!free.length) return cards;
+  // A runner pod the scheduler can't place yet means a "free" bay is really waiting for CPU.
+  const blocked = T.waiting.length > 0;
+  const lastDone = free[0].b.lastDone;
+  const note = blocked
+    ? `<span class="free-note">a runner is queued and starts once a running pod frees its reserved CPU</span>`
+    : !busy.length && Number.isFinite(lastDone) ? `<span class="free-note">last job finished <span data-ago="${lastDone}"></span></span>` : "";
+  return `${cards}<div class="free-bays${blocked ? " blocked" : ""}">
+    <span class="free-label">${blocked ? "Waiting for CPU" : free.length === n.bays.length ? "All free" : "Free"}</span>
+    ${free.map((x) => `<span class="free-bay">Bay ${x.i + 1}</span>`).join("")}${note}
+  </div>`;
+}
+
+/** The headline: what is running, what is waiting, and how the last job went. */
+export function hero(m) {
+  if (!m.targets.length) return "";
+  const q = m.targets.flatMap((T) => T.queue);
+  const free = m.totalSlots - m.runningCount;
+  const cell = (value, label, sub) => `<div class="hero-cell"><div class="hero-v num">${value}</div><div class="hero-k">${label}</div><div class="hero-sub">${sub}</div></div>`;
+  const next = q.length ? Math.min(...q.map((x) => x.startsAt)) : null;
+  const oldest = q.length ? Math.min(...q.map((x) => x.since)) : null;
+  const last = m.lastFinished;
+  return (
+    cell(`${m.runningCount}<small>/${m.totalSlots}</small>`, "bays busy", free > 0 ? `${free} free` : "all in use") +
+    cell(q.length, q.length === 1 ? "job waiting" : "jobs waiting", q.length ? `<span data-until="${next}"></span>` : "the queue is empty") +
+    cell(q.length ? `<span data-elapsed="${oldest}"></span>` : "—", "longest wait", q.length ? `${esc(q[0].job.repo)} · ${esc(q[0].job.name)}` : "nothing is waiting") +
+    (last
+      ? `<div class="hero-cell hero-last"><div class="hero-v">${chip(last.kind)}</div><div class="hero-k">last finished · <span data-ago="${Date.parse(last.completedAt)}"></span></div><div class="hero-sub">${esc(last.repo)} · ${link(last.url, last.name)}</div></div>`
+      : "")
+  );
+}
+
 export function fleet(m, ui) {
   if (!m.targets.length) {
     return `<div class="card onboard">
@@ -122,9 +147,7 @@ export function fleet(m, ui) {
       const waiting = T.waiting.length
         ? `<div class="waiting-note">${T.waiting.length} runner pod${T.waiting.length > 1 ? "s" : ""} waiting for room on a node</div>`
         : "";
-      const nodes = T.nodes
-        .map((n) => `<div class="node">${nodeHead(n)}<div class="bays">${n.bays.map((b, i) => bay(b, i, m.loading, T.waiting.length > 0, ui)).join("") || `<div class="no-bays dim">No bays: this node isn't taking runner pods.</div>`}</div></div>`)
-        .join("");
+      const nodes = T.nodes.map((n) => `<div class="node">${nodeHead(n)}${nodeBays(n, T, m, ui)}</div>`).join("");
       return `<section class="target">${head}${nodes}${waiting}</section>`;
     })
     .join("");

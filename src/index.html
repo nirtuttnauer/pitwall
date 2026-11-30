@@ -9,13 +9,12 @@
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-<div class="titlebar" data-tauri-drag-region></div>
 <div class="shell">
-<main class="wrap">
-  <header class="top">
-    <div class="brand">
-      <img class="mark" src="icon.png" alt="" width="28" height="28">
-      <h1>Pitwall</h1>
+<main class="main">
+  <header class="top" data-tauri-drag-region>
+    <div class="brand" data-tauri-drag-region>
+      <img class="mark" src="icon.png" alt="" width="26" height="26" data-tauri-drag-region>
+      <h1 data-tauri-drag-region>Pitwall</h1>
     </div>
     <div class="seg screens" id="screens" role="group" aria-label="Screen">
       <button type="button" data-screen="now" aria-pressed="true">Now</button>
@@ -35,9 +34,11 @@
     </div>
   </header>
 
+  <div class="wrap">
   <div class="alert" id="alert" hidden></div>
 
   <div class="screen" id="screen-now">
+  <div class="hero" id="hero"></div>
   <section>
     <h2>Runners <span class="count" id="bay-count"></span></h2>
     <div class="fleet" id="fleet"></div>
@@ -59,6 +60,7 @@
   </div>
 
   <div class="screen i-screen" id="screen-insights" hidden></div>
+  </div>
 </main>
 
 <aside class="rail" id="rail" aria-label="Queue">
