@@ -47,7 +47,7 @@ function nodeSlots(target, node) {
 }
 
 export function buildModel(data, now, windowMs) {
-  const all = Object.entries(data.jobs).flatMap(([full, js]) => js.map((j) => ({ ...j, repo: full.split("/")[1], kind: kind(j) })));
+  const all = Object.entries(data.jobs).flatMap(([full, js]) => js.map((j) => ({ ...j, repo: full.split("/")[1], repoFull: full, kind: kind(j) })));
 
   // Typical run time per job name, falling back to the repo's, for ETAs.
   const runsBy = new Map();
@@ -154,7 +154,7 @@ export function buildModel(data, now, windowMs) {
 
   // ---- Repos: active ones first, then by latest activity; idle ones folded away.
   const repos = data.repos.map(({ owner, name, url }) => {
-    const js = (data.jobs[`${owner}/${name}`] ?? []).map((j) => ({ ...j, repo: name, kind: kind(j) }));
+    const js = (data.jobs[`${owner}/${name}`] ?? []).map((j) => ({ ...j, repo: name, repoFull: `${owner}/${name}`, kind: kind(j) }));
     const done = js.filter(counted);
     const pass = done.filter((j) => j.kind === "success").length;
     return {

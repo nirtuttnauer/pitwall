@@ -59,7 +59,10 @@ export function fakeGitHub(routes) {
     const route = routes[path];
     if (route === undefined) return res(404, { message: "Not Found" }, { "x-ratelimit-remaining": "4000" });
     if (typeof route === "function") return route(res, init);
-    const etag = `"${path}:${JSON.stringify(route).length}"`;
+    const text = JSON.stringify(route);
+    let hash = 0;
+    for (let i = 0; i < text.length; i++) hash = (hash * 31 + text.charCodeAt(i)) | 0;
+    const etag = `"${hash}"`;
     const base = { etag, "x-ratelimit-remaining": "4000", "x-ratelimit-reset": String((T0 + 3600_000) / 1000) };
     if (init.headers?.["If-None-Match"] === etag) return res(304, null, base);
     return res(200, route, base);

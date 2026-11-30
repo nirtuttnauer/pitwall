@@ -5,6 +5,8 @@ import { dur } from "./format.js";
 import * as view from "./views.js";
 import { emptyConfig, validateConfig } from "./config.js";
 import { initSettings, openSettings } from "./settings.js";
+import { runAction } from "./actions.js";
+import { excerpt } from "./log.js";
 
 const $ = (id) => document.getElementById(id);
 const store = {
@@ -17,6 +19,7 @@ let skew = 0;
 let windowKey = store.get("pitwall:window", "6h");
 const open = new Set();
 const showAll = new Set();
+const ui = { pending: new Map(), armed: null, error: null }; // action feedback, see views.js
 const now = () => Date.now() + skew;
 
 // ---------- Data source + config ----------
@@ -25,7 +28,7 @@ const now = () => Date.now() + skew;
 
 const tauri = window.__TAURI__;
 let config = emptyConfig();
-let readState, loadConfig, saveConfig;
+let readState, loadConfig, saveConfig, doAction, fetchLog;
 
 if (tauri) {
   document.documentElement.classList.add("tauri");
@@ -43,6 +46,11 @@ if (tauri) {
     poller.reload();
   };
   readState = async () => ({ ...poller.state, now: Date.now() });
+  doAction = (req) => runAction(poller, req);
+  fetchLog = (repo, jobId) => {
+    const [owner, name] = repo.split("/");
+    return invoke("job_log", { owner, repo: name, jobId });
+  };
   config = await loadConfig().catch(() => emptyConfig());
   poller.start();
 } else {
@@ -56,6 +64,15 @@ if (tauri) {
     const body = await res.json();
     if (!res.ok) throw body.errors ? { errors: body.errors } : new Error(body.error ?? `server ${res.status}`);
     config = body;
+  };
+  doAction = async (req) => {
+    const res = await fetch("/api/action", { method: "POST", headers: { "Content-Type": "application/json", "X-Pitwall": "1" }, body: JSON.stringify(req) });
+    if (!res.ok) throw new Error((await res.json()).error ?? `server ${res.status}`);
+  };
+  fetchLog = async (repo, jobId) => {
+    const res = await fetch(`/api/log?repo=${encodeURIComponent(repo)}&job=${jobId}`, { cache: "no-store" });
+    if (!res.ok) throw new Error((await res.json()).error ?? `server ${res.status}`);
+    return res.text();
   };
   readState = async () => {
     const res = await fetch("/api/state", { cache: "no-store" });
@@ -87,13 +104,13 @@ function render() {
 
   // Connection
   patch($("links"), view.links(m, github));
-  const errs = !github.ok && github.checkedAt ? [github.error] : github.warning ? [github.warning] : [];
+  const errs = [ui.error, !github.ok && github.checkedAt ? github.error : github.warning].filter(Boolean);
   patch($("alert"), errs.map((e) => `<p>${e.replace(/[<>&]/g, "")}</p>`).join(""));
   $("alert").hidden = !errs.length;
 
   // Sections
   $("bay-count").textContent = m.targets.length ? `${m.runningCount} of ${m.totalSlots} busy` : "";
-  patch($("fleet"), view.fleet(m));
+  patch($("fleet"), view.fleet(m, ui));
   $("queue-count").textContent = m.queueCount ? `${m.queueCount} waiting` : "";
   $("queue-badge").textContent = m.queueCount || "";
   patch($("queue"), view.queue(m));
@@ -113,7 +130,7 @@ function render() {
       tl._sig = tlSig;
       patch(tl, view.timeline(m, t));
     }
-    patch($("repos"), view.repos(m, open, showAll));
+    patch($("repos"), view.repos(m, open, showAll, ui));
   }
   const checked = Math.max(0, github.checkedAt || 0, ...data.targets.map((T) => T.checkedAt || 0));
   if (checked) $("updated").dataset.ago = checked;
@@ -128,9 +145,14 @@ const sig = (lanes) => lanes.map((l) => l.map((s) => `${s.job.id}:${s.job.kind}:
 let lastChrome = "";
 function updateChrome(m) {
   if (!tauri) return;
-  const key = `${m.runningCount}/${m.queueCount}`;
+  const runningJobs = m.targets.flatMap((T) => T.nodes.flatMap((n) => n.bays)).filter((b) => b.job).map((b) => `▶ ${b.job.repo} · ${b.job.name}`);
+  const queuedJobs = m.targets.flatMap((T) => T.queue).map((q) => `◦ ${q.job.repo} · ${q.job.name}`);
+  const lines = [...runningJobs, ...queuedJobs.slice(0, 6), ...(queuedJobs.length > 6 ? [`+ ${queuedJobs.length - 6} more queued`] : [])];
+  const key = `${m.runningCount}/${m.queueCount}/${lines.join("|")}`;
   if (key === lastChrome) return;
   lastChrome = key;
+  const title = m.runningCount || m.queueCount ? `${m.runningCount} · ${m.queueCount}` : "";
+  tauri.core.invoke("update_tray", { title, lines: lines.length ? lines : ["Nothing running"] }).catch(() => {});
   const win = tauri.window.getCurrentWindow();
   win.setTitle(m.runningCount || m.queueCount ? `Pitwall · ${m.runningCount} running · ${m.queueCount} queued` : "Pitwall").catch(() => {});
   win.setBadgeCount(m.queueCount || undefined).catch(() => {});
@@ -198,8 +220,61 @@ $("scrim").addEventListener("click", () => setRail(false));
 
 $("settings-open").addEventListener("click", showSettings);
 
+// ---------- Actions: re-run, cancel, log ----------
+
+const PENDING_LABEL = { rerunJob: "Re-queued", cancelRun: "Cancelling…" };
+let armTimer;
+
+async function onAction(btn) {
+  const action = btn.dataset.act, repo = btn.dataset.repo, id = Number(btn.dataset.id);
+  if (action === "log") return openLog(repo, Number(btn.dataset.job));
+  const key = `${action}:${id}`;
+  // Cancelling takes two clicks; the first arms the button for a few seconds.
+  if (action === "cancelRun" && ui.armed !== key) {
+    ui.armed = key;
+    clearTimeout(armTimer);
+    armTimer = setTimeout(() => { ui.armed = null; render(); }, 4000);
+    return render();
+  }
+  ui.armed = null;
+  ui.error = null;
+  ui.pending.set(key, PENDING_LABEL[action]);
+  render();
+  try {
+    await doAction({ action, repo, id });
+    setTimeout(() => { ui.pending.delete(key); render(); }, 20_000); // by then the poll shows the real state
+  } catch (e) {
+    ui.pending.delete(key);
+    ui.error = `Couldn't ${action === "cancelRun" ? "cancel that run" : "re-run that job"}: ${String(e?.message ?? e)}`;
+    setTimeout(() => { ui.error = null; render(); }, 10_000);
+    render();
+  }
+}
+
+async function openLog(repo, jobId) {
+  const job = Object.values(data.jobs).flat().find((j) => j.id === jobId);
+  const failed = job?.steps?.find((s) => s.conclusion === "failure")?.name;
+  $("log-title").textContent = job ? `${repo.split("/")[1]} · ${job.name}` : "Job log";
+  $("log-sub").textContent = [job?.branch, failed && `failed at ${failed}`].filter(Boolean).join(" · ");
+  $("log-link").href = job?.url ?? "#";
+  $("log-body").innerHTML = `<p class="log-empty">Loading the log…</p>`;
+  $("log").showModal();
+  try {
+    $("log-body").innerHTML = view.logBody(excerpt(await fetchLog(repo, jobId)));
+    $("log-first-error")?.scrollIntoView({ block: "center" });
+  } catch (e) {
+    $("log-body").innerHTML = `<p class="log-empty"></p>`;
+    $("log-body").firstChild.textContent = String(e?.message ?? e);
+  }
+}
+$("log").addEventListener("click", (e) => {
+  if (e.target === $("log") || e.target.closest("[data-close]")) $("log").close();
+});
+
 document.addEventListener("click", (e) => {
   if (e.target.closest("[data-open-settings]")) return showSettings();
+  const actBtn = e.target.closest("[data-act]");
+  if (actBtn) return onAction(actBtn);
   const win = e.target.closest("[data-window]");
   if (win) {
     windowKey = win.dataset.window;

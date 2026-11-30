@@ -176,6 +176,21 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     return body;
   }
 
+  /** A write to GitHub (POST and friends). Resolves when GitHub accepts it. */
+  async function request(method, path) {
+    if (!token) token = (await ghToken()).trim();
+    const res = await fetch(`https://api.github.com${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...headers },
+    });
+    if (res.status === 401) token = null;
+    if (!res.ok) {
+      let message = "";
+      try { message = (await res.json()).message ?? ""; } catch {}
+      throw new Error(message || `GitHub ${res.status}`);
+    }
+  }
+
   async function limit(items, n, fn) {
     const out = [];
     let i = 0;
@@ -195,7 +210,8 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     const { workflow_runs: runs } = await gh(`/repos/${owner}/${name}/actions/runs?per_page=${cfg.runsPerRepo}`);
     const perRun = await limit(runs, 4, async (r) => {
       const hit = jobCache.get(r.id);
-      if (hit && hit.done) return hit.jobs;
+      // Finished runs never change, unless re-run: that bumps run_attempt.
+      if (hit && hit.done && r.status === "completed" && hit.attempt === r.run_attempt) return hit.jobs;
       const { jobs } = await gh(`/repos/${owner}/${name}/actions/runs/${r.id}/jobs?per_page=100`);
       const mapped = jobs.map((j) => ({
         id: j.id,
@@ -219,7 +235,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
           .filter((s) => !/^(Post |Complete job)/.test(s.name))
           .map((s) => ({ name: stepName(s.name), status: s.status, conclusion: s.conclusion })),
       }));
-      jobCache.set(r.id, { done: r.status === "completed", jobs: mapped });
+      jobCache.set(r.id, { done: r.status === "completed", attempt: r.run_attempt, jobs: mapped });
       return mapped;
     });
     return perRun.flat().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
@@ -291,6 +307,11 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     /** Config changed: refresh targets now, then GitHub. */
     reload() {
       targetsTick().then(githubTick);
+    },
+    request,
+    /** Ask GitHub again now (after an action), without waiting for the next tick. */
+    refresh() {
+      return githubTick();
     },
     stop() {
       stopped = true;

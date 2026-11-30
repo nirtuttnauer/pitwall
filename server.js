@@ -14,6 +14,7 @@ import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createPoller } from "./src/poller.js";
 import { validateConfig, isValidHost, emptyConfig } from "./src/config.js";
+import { runAction } from "./src/actions.js";
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -61,6 +62,20 @@ const poller = createPoller({
 });
 poller.start();
 
+const LOG_TAIL = 400_000; // characters of a job log sent to the page
+
+/** A job log through `gh`. Logs carry color codes, which newer gh versions only print when allowed. */
+async function ghLog(apiPath) {
+  const opts = { maxBuffer: 64 << 20, timeout: 30_000 };
+  try {
+    return (await run("gh", ["api", "--allow-escape-sequences", apiPath], opts)).stdout;
+  } catch (e) {
+    if (!/unknown flag/.test(String(e.stderr))) throw e;
+    return (await run("gh", ["api", apiPath], opts)).stdout; // older gh: no such flag, no such check
+  }
+}
+const logError = (text) => (/404|Not Found/.test(String(text)) ? "GitHub has no log for this job yet (logs appear once a job finishes, and expire after a while)." : String(text).trim().split("\n").pop());
+
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -90,14 +105,42 @@ const server = createServer(async (req, res) => {
   if (path === "/api/state") return json(res, 200, { ...poller.state, now: Date.now() });
 
   if (path === "/api/config" && req.method === "GET") return json(res, 200, config);
-  if (path === "/api/config" && req.method === "PUT") {
-    // Only this page may save: a custom header forces a CORS preflight that other sites
-    // can't pass, and the Origin, when sent, must be this server.
+
+  // Job log: text, last part only. The repo must be one a target serves.
+  if (path === "/api/log" && req.method === "GET") {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    const repo = q.get("repo"), job = q.get("job");
+    if (!poller.state.repos.some((r) => `${r.owner}/${r.name}` === repo) || !/^\d{1,20}$/.test(job ?? "")) return json(res, 400, { error: "Unknown repo or job." });
+    try {
+      const stdout = await ghLog(`repos/${repo}/actions/jobs/${job}/logs`);
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end(stdout.slice(-LOG_TAIL));
+    } catch (e) {
+      return json(res, 502, { error: logError(e.stderr || e.message) });
+    }
+  }
+
+  // Everything below changes something, so only this page may call it: a custom header
+  // forces a CORS preflight that other sites can't pass, and the Origin, when sent, must
+  // be this server.
+  const ownPage = () => {
     const origin = req.headers.origin;
     const port = server.address().port;
-    if (req.headers["x-pitwall"] !== "1" || (origin && origin !== `http://localhost:${port}` && origin !== `http://127.0.0.1:${port}`)) {
-      return json(res, 403, { error: "Forbidden" });
+    return req.headers["x-pitwall"] === "1" && (!origin || origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`);
+  };
+
+  if (path === "/api/action" && req.method === "POST") {
+    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
+    try {
+      await runAction(poller, JSON.parse(await readBody(req)));
+      return json(res, 200, { ok: true });
+    } catch (e) {
+      return json(res, 400, { error: String(e?.message ?? e) });
     }
+  }
+
+  if (path === "/api/config" && req.method === "PUT") {
+    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
     try {
       const { config: next, errors } = validateConfig(JSON.parse(await readBody(req)));
       if (Object.keys(errors).length) return json(res, 400, { errors });

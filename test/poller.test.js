@@ -174,3 +174,30 @@ test("disabled targets are skipped; removing every target clears jobs", async ()
   assert.deepEqual(poller.state.targets, []);
   assert.deepEqual(poller.state.jobs, {});
 });
+
+test("a re-run reopens a finished run instead of serving it from cache", async () => {
+  const routes = {
+    [runsPath("acme/app")]: { workflow_runs: [{ ...apiRun(1), run_attempt: 1 }] },
+    [jobsPath("acme/app", 1)]: { jobs: [apiJob(11, { conclusion: "failure" })] },
+  };
+  const { poller } = setup({ routes });
+  await poller.pollOnce();
+  assert.equal(poller.state.jobs["acme/app"][0].conclusion, "failure");
+  // Re-run: same run id, next attempt, a new job id that passes.
+  routes[runsPath("acme/app")] = { workflow_runs: [{ ...apiRun(1), run_attempt: 2 }] };
+  routes[jobsPath("acme/app", 1)] = { jobs: [apiJob(12)] };
+  await poller.pollOnce();
+  assert.deepEqual(poller.state.jobs["acme/app"].map((j) => [j.id, j.conclusion]), [[12, "success"]]);
+});
+
+test("request sends an authenticated write and reports GitHub's message on failure", async () => {
+  const { poller, gh } = setup({
+    routes: {
+      "/repos/acme/app/actions/jobs/11/rerun": (res, init) => (init.method === "POST" ? res(201, {}, {}) : res(405, {}, {})),
+      "/repos/acme/app/actions/runs/1/cancel": (res) => ({ ...res(409, null, {}), json: async () => ({ message: "Cannot cancel a workflow run that is completed." }) }),
+    },
+  });
+  await poller.request("POST", "/repos/acme/app/actions/jobs/11/rerun");
+  assert.equal(gh.calls.at(-1).headers.Authorization, "Bearer test-token");
+  await assert.rejects(poller.request("POST", "/repos/acme/app/actions/runs/1/cancel"), /Cannot cancel/);
+});

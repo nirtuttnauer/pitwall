@@ -87,6 +87,19 @@
     </footer>
   </form>
 </dialog>
+<dialog class="logview" id="log" aria-labelledby="log-title">
+  <header class="log-head">
+    <div>
+      <h2 id="log-title">Job log</h2>
+      <p class="dim" id="log-sub"></p>
+    </div>
+    <a class="btn" id="log-link" href="#" target="_blank" rel="noreferrer">Open on GitHub</a>
+    <button type="button" class="icon-btn" data-close aria-label="Close the log">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </button>
+  </header>
+  <div class="log-body" id="log-body"></div>
+</dialog>
 <div class="tip" id="tip" hidden></div>
 <script type="module" src="app.js"></script>
 </body>

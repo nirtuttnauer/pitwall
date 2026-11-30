@@ -11,9 +11,11 @@ Pitwall is a live dashboard for GitHub Actions jobs on your own Kubernetes runne
 - **Activity** — a 6h/24h timeline of what ran in each bay, with pass rate, wait and
   run times, and how busy the bays were. Hover a bar for details.
 - **Repos** — recent jobs per repo; failed jobs name the step that failed.
+- **Actions** — re-run a failed or cancelled job, cancel a run (two clicks), and read a
+  failed job's log from where it went wrong, without opening GitHub.
 
-The desktop app also notifies you when a job it watched finishes, and shows the queue
-on its Dock badge.
+The desktop app also notifies you when a job it watched finishes, shows the queue on its
+Dock badge, and lives in the menu bar (running · queued) after you close its window.
 
 ## Before you start
 
@@ -91,10 +93,11 @@ CI runs the same on every push.
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands (`pi_snapshot`,
-  `gh_token`, `load_config`, `save_config`) and re-checks every host before running
+  `gh_token`, `load_config`, `save_config`, `job_log`, `update_tray`) and re-checks every host before running
   `ssh`; the page calls GitHub directly
 - `server.js` — the browser version: runs the same poller, serves `src/`, and saves
-  targets through `/api/config` (accepted only from this page)
+  targets and runs actions through `/api/config` and `/api/action` (accepted only from
+  this page)
 
 ## Troubleshooting
 

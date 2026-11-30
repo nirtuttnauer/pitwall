@@ -3,13 +3,20 @@
 //   pi_snapshot   — SSH to one of a target's hosts and return its cluster snapshot as JSON
 //   gh_token      — the token from `gh auth token`, for GitHub API calls
 //   load_config / save_config — the targets, stored as JSON in the app's config folder
+//   job_log       — the end of one job's log, via `gh api`
+//   update_tray   — the menu bar item's title and menu lines
 // Hosts and labels are checked here too, so the webview can't pass ssh options.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use tauri::Manager;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+
+/// Bytes of a job log handed to the page (the end is where failures are).
+const LOG_TAIL: usize = 400_000;
 
 /// Runs on the target; the same script the browser server uses.
 const REMOTE: &str = include_str!("../../pi-snapshot.sh");
@@ -144,6 +151,74 @@ async fn gh_token() -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// A GitHub owner or repo name: letters, digits, '.', '_' and '-', not starting with '-' or '.'.
+fn valid_slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && !s.starts_with(['-', '.'])
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+#[tauri::command]
+async fn job_log(owner: String, repo: String, job_id: u64) -> Result<String, String> {
+    if !valid_slug(&owner) || !valid_slug(&repo) {
+        return Err("Unknown repo.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        // Logs carry color codes, which newer gh versions only print when allowed;
+        // older ones don't know the flag, so retry without it.
+        let path = format!("repos/{owner}/{repo}/actions/jobs/{job_id}/logs");
+        let run = |args: &[&str]| Command::new(gh_path()).args(args).output().map_err(|e| format!("Couldn't run gh ({e})."));
+        let mut o = run(&["api", "--allow-escape-sequences", &path])?;
+        if !o.status.success() && String::from_utf8_lossy(&o.stderr).contains("unknown flag") {
+            o = run(&["api", &path])?;
+        }
+        if !o.status.success() {
+            let err = String::from_utf8_lossy(&o.stderr);
+            return Err(if err.contains("404") || err.contains("Not Found") {
+                "GitHub has no log for this job yet (logs appear once a job finishes, and expire after a while).".into()
+            } else {
+                last_line(&o.stderr)
+            });
+        }
+        let start = o.stdout.len().saturating_sub(LOG_TAIL);
+        Ok(String::from_utf8_lossy(&o.stdout[start..]).into_owned())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn tray_menu(app: &AppHandle, lines: &[String]) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::new(app)?;
+    for (i, line) in lines.iter().take(12).enumerate() {
+        let text: String = line.chars().take(80).collect();
+        menu.append(&MenuItem::with_id(app, format!("info-{i}"), text, false, None::<&str>)?)?;
+    }
+    if !lines.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    menu.append(&MenuItem::with_id(app, "open", "Open Pitwall", true, None::<&str>)?)?;
+    menu.append(&MenuItem::with_id(app, "quit", "Quit Pitwall", true, Some("CmdOrCtrl+Q"))?)?;
+    Ok(menu)
+}
+
+#[tauri::command]
+fn update_tray(app: AppHandle, title: String, lines: Vec<String>) -> Result<(), String> {
+    let Some(tray) = app.tray_by_id("main") else { return Ok(()) };
+    let title: String = title.chars().take(24).collect();
+    tray.set_title(Some(title)).map_err(|e| e.to_string())?;
+    let menu = tray_menu(&app, &lines).map_err(|e| e.to_string())?;
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())
+}
+
+fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
 #[tauri::command]
 fn load_config(app: tauri::AppHandle) -> Result<Config, String> {
     let path = config_path(&app)?;
@@ -168,9 +243,38 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        .invoke_handler(tauri::generate_handler![pi_snapshot, gh_token, load_config, save_config])
-        .run(tauri::generate_context!())
-        .expect("error while running Pitwall");
+        .invoke_handler(tauri::generate_handler![pi_snapshot, gh_token, load_config, save_config, job_log, update_tray])
+        .setup(|app| {
+            let menu = tray_menu(app.handle(), &[])?;
+            TrayIconBuilder::with_id("main")
+                .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+                .tooltip("Pitwall")
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => show_window(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .build(app)?;
+            Ok(())
+        })
+        // Closing the window keeps Pitwall in the menu bar; Quit is in the tray menu and ⌘Q.
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while running Pitwall")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let RunEvent::Reopen { .. } = event {
+                show_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
 
 #[cfg(test)]
@@ -184,6 +288,16 @@ mod tests {
         }
         for bad in ["", "-oProxyCommand=sh", "a b", "pi;rm", "@pi", "me@-x", "pi\nhost", "me@@pi"] {
             assert!(!valid_host(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn slugs() {
+        for ok in ["acme", "my-repo", "Repo_1.2"] {
+            assert!(valid_slug(ok), "{ok}");
+        }
+        for bad in ["", "-x", ".hidden", "a/b", "a b", "a;b", "../x"] {
+            assert!(!valid_slug(bad), "{bad:?}");
         }
     }
 

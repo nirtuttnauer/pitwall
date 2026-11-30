@@ -7,9 +7,27 @@ import { KIND_LABEL, waitMs, runMs, stepInfo } from "./model.js";
 const link = (href, text, cls = "") => `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noreferrer">${esc(text)}</a>`;
 const chip = (k) => `<span class="chip ${k}">${KIND_LABEL[k]}</span>`;
 
+// ---------- Actions on a job ----------
+// ui.pending: "action:id" -> label while GitHub catches up; ui.armed: the cancel waiting for a second click.
+
+const ACT_LABEL = { rerunJob: "Re-run", cancelRun: "Cancel run", log: "Log" };
+function act(ui, action, j, cls = "") {
+  const id = action === "cancelRun" ? j.runId : j.id;
+  const key = `${action}:${id}`;
+  if (ui.pending.has(key)) return `<span class="act-note">${esc(ui.pending.get(key))}</span>`;
+  const armed = ui.armed === key;
+  return `<button type="button" class="act ${cls}${armed ? " armed" : ""}" data-act="${action}" data-repo="${esc(j.repoFull)}" data-id="${id}" data-job="${j.id}">${armed ? "Really cancel?" : ACT_LABEL[action]}</button>`;
+}
+function jobActions(ui, j) {
+  if (j.kind === "failure") return act(ui, "log", j) + act(ui, "rerunJob", j);
+  if (j.kind === "cancelled") return act(ui, "rerunJob", j);
+  if (j.kind === "running" || j.kind === "queued") return act(ui, "cancelRun", j, "danger");
+  return "";
+}
+
 // ---------- Fleet: targets › nodes › bays ----------
 
-function bay(b, i, loading, blocked) {
+function bay(b, i, loading, blocked, ui) {
   const n = `<span class="bay-n">Bay ${i + 1}</span>`;
   if (b.idle && blocked) {
     // A runner pod is waiting but the scheduler can't place it: CPU is still reserved.
@@ -34,7 +52,7 @@ function bay(b, i, loading, blocked) {
     : `<div class="track${Number.isFinite(b.expected) ? "" : " unknown"}"><i data-progress="${b.since}" data-exp="${b.expected}"></i></div>`;
   const stepLine = st?.current ? `<div class="bay-step"><span class="num">${st.currentIndex + 1}/${st.total}</span>${esc(st.current)}</div>` : "";
   return `<article class="bay busy">
-    <header>${n}<span class="state"><i class="pulse"></i>Running</span><span class="clock num" data-clock="${b.since}"></span></header>
+    <header>${n}<span class="state"><i class="pulse"></i>Running</span>${j ? act(ui, "cancelRun", j, "danger quiet") : ""}<span class="clock num" data-clock="${b.since}"></span></header>
     <div class="bay-body">
       <div class="bay-repo">${esc(b.repo)}</div>
       <div class="bay-job">${j ? link(j.url, j.name) : `<span class="dim">${loading ? "Loading job…" : "Starting runner…"}</span>`}</div>
@@ -77,7 +95,7 @@ function nodeHead(n) {
   </div>`;
 }
 
-export function fleet(m) {
+export function fleet(m, ui) {
   if (!m.targets.length) {
     return `<div class="card onboard">
       <b>Add a runner target to get started</b>
@@ -101,7 +119,7 @@ export function fleet(m) {
         ? `<div class="waiting-note">${T.waiting.length} runner pod${T.waiting.length > 1 ? "s" : ""} waiting for room on a node</div>`
         : "";
       const nodes = T.nodes
-        .map((n) => `<div class="node">${nodeHead(n)}<div class="bays">${n.bays.map((b, i) => bay(b, i, m.loading, T.waiting.length > 0)).join("") || `<div class="no-bays dim">No bays: this node isn't taking runner pods.</div>`}</div></div>`)
+        .map((n) => `<div class="node">${nodeHead(n)}<div class="bays">${n.bays.map((b, i) => bay(b, i, m.loading, T.waiting.length > 0, ui)).join("") || `<div class="no-bays dim">No bays: this node isn't taking runner pods.</div>`}</div></div>`)
         .join("");
       return `<section class="target">${head}${nodes}${waiting}</section>`;
     })
@@ -239,7 +257,7 @@ function strip(jobs, n = 16) {
 const JOBS_SHOWN = 10;
 
 /** open: repos expanded; showAll: expanded repos listing every job, not just the latest 10. */
-export function repos(m, open, showAll) {
+export function repos(m, open, showAll, ui) {
   if (!m.activeRepos.length && !m.quietRepos.length) return `<div class="r-empty">Waiting for the Pi to list its repos…</div>`;
   const rows = m.activeRepos
     .map((r) => {
@@ -271,6 +289,7 @@ export function repos(m, open, showAll) {
           <span class="num dim hide-md">${j.startedAt ? `waited ${dur(waitMs(j))}` : ""}</span>
           <span class="num">${j.completedAt ? dur(runMs(j)) : j.startedAt ? `<span data-elapsed="${Date.parse(j.startedAt)}"></span>…` : ""}</span>
           <span class="dim hide-sm" data-ago="${Date.parse(j.createdAt)}"></span>
+          <span class="j-acts">${jobActions(ui, j)}</span>
         </div>`)
         .join("");
       return row + `<div class="r-detail">${jobs}${more}</div>`;
@@ -280,6 +299,15 @@ export function repos(m, open, showAll) {
     ? `<p class="r-quiet">No recent Pi jobs: ${m.quietRepos.map((r) => link(r.url, r.name)).join("<span class='sep'>·</span>")}</p>`
     : "";
   return `<div class="r-head"><span>Repo</span><span>Latest</span><span>Last 16 jobs</span><span class="r">Passed</span><span class="r hide-md">Typical run</span><span class="r hide-sm">Last job</span></div>${rows}${quiet}`;
+}
+
+// ---------- Log viewer ----------
+
+export function logBody(ex) {
+  if (!ex.lines.length) return `<p class="log-empty">The log is empty.</p>`;
+  const skipped = ex.skipped ? `<div class="log-skip">${ex.skipped.toLocaleString()} earlier lines not shown</div>` : "";
+  const cut = ex.cut ? `<div class="log-skip">${ex.cut.toLocaleString()} later lines not shown</div>` : "";
+  return skipped + `<pre>${ex.lines.map((l, i) => `<span class="ll ${l.kind}"${i === ex.firstError ? ' id="log-first-error"' : ""}>${esc(l.text) || " "}</span>`).join("")}</pre>` + cut;
 }
 
 // ---------- First load ----------

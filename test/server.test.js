@@ -73,3 +73,14 @@ test("rejects bad targets with field errors and saves good config", async () => 
   assert.equal(saved.targets[0].name, "Off");
   assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), saved);
 });
+
+test("actions and logs are refused for other sites and unknown repos", async () => {
+  const post = (headers) => fetch(`${base}/api/action`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ action: "cancelRun", repo: "acme/app", id: 1 }) });
+  assert.equal((await post({})).status, 403, "missing X-Pitwall");
+  assert.equal((await post({ "X-Pitwall": "1", Origin: "https://evil.example" })).status, 403, "foreign origin");
+  const own = await post({ "X-Pitwall": "1" });
+  assert.equal(own.status, 400, "repo not served by any target");
+  assert.match((await own.json()).error, /isn't served/);
+  assert.equal(await status("/api/log?repo=acme/app&job=1"), 400);
+  assert.equal(await status("/api/log?repo=acme/app&job=1;id"), 400);
+});
