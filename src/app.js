@@ -1,173 +1,3 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pi CI</title>
-<style>
-  :root {
-    --bg: #f4f2ee; --panel: #fbfaf7; --ink: #1d1c1a; --ink-2: #5d5a54; --ink-3: #98948c;
-    --rule: #e2ded6; --rule-2: #d3cec4;
-    --pass: #2f8f57; --fail: #cf3f27; --run: #d98c13; --queue: #6d6a63; --skip: #b5b0a6;
-    --run-bg: #fbf1de; --fail-bg: #fbe9e5;
-    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
-    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #151514; --panel: #1c1c1a; --ink: #ecebe7; --ink-2: #aaa69e; --ink-3: #6f6c66;
-      --rule: #2a2a27; --rule-2: #3a3935;
-      --pass: #4cb67a; --fail: #ec6248; --run: #f0a72e; --queue: #8d8a83; --skip: #55534e;
-      --run-bg: #2b2414; --fail-bg: #2e1a16;
-    }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.45 var(--sans); -webkit-font-smoothing: antialiased; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 28px 24px 64px; }
-  .num, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
-  a { color: inherit; }
-
-  header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 28px; }
-  h1 { font-size: 15px; font-weight: 600; margin: 0; letter-spacing: .01em; }
-  h1 span { color: var(--ink-3); font-weight: 400; }
-  .links { display: flex; gap: 18px; font-size: 12px; color: var(--ink-2); }
-  .link i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--skip); vertical-align: 1px; }
-  .link.ok i { background: var(--pass); }
-  .link.bad i { background: var(--fail); }
-
-  h2 { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--ink-3); margin: 0 0 10px; display: flex; justify-content: space-between; }
-  h2 em { font-style: normal; font-weight: 400; text-transform: none; letter-spacing: 0; }
-
-  /* Now: slots + queue */
-  .now { display: grid; grid-template-columns: 1.15fr 1fr; gap: 28px; margin-bottom: 32px; }
-  .slots { display: grid; gap: 8px; }
-  .slot { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px; display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; min-height: 74px; }
-  .slot.busy { border-color: color-mix(in srgb, var(--run) 45%, var(--rule)); background: var(--run-bg); }
-  .slot .repo { font-weight: 600; }
-  .slot .job { color: var(--ink-2); grid-column: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .slot .meta { color: var(--ink-3); font-size: 12px; grid-column: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .slot .clock { grid-column: 2; grid-row: 1 / span 3; align-self: center; font-size: 22px; color: var(--run); }
-  .slot.idle { color: var(--ink-3); align-content: center; }
-  .slot.idle .clock { color: var(--ink-3); font-size: 13px; }
-
-  .queue { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; min-height: 156px; }
-  .queue ol { list-style: none; margin: 0; padding: 0; }
-  .queue li { display: grid; grid-template-columns: 22px 1fr auto; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--rule); align-items: baseline; }
-  .queue li:first-child { border-top: 0; }
-  .queue .pos { color: var(--ink-3); font-size: 12px; }
-  .queue .what { min-width: 0; }
-  .queue .what b { font-weight: 600; }
-  .queue .what div { color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .queue .wait { color: var(--ink-2); }
-  .queue .wait.long { color: var(--fail); }
-  .empty { padding: 22px 16px; color: var(--ink-3); font-size: 13px; }
-
-  /* Metrics */
-  .metrics { display: grid; grid-template-columns: repeat(6, 1fr); border-top: 1px solid var(--rule-2); border-bottom: 1px solid var(--rule-2); margin-bottom: 32px; }
-  .metric { padding: 14px 16px 14px 0; }
-  .metric + .metric { padding-left: 16px; border-left: 1px solid var(--rule); }
-  .metric .v { font-size: clamp(17px, 2.2vw, 24px); line-height: 1.1; white-space: nowrap; }
-  .metric .v small { font-size: 13px; color: var(--ink-3); margin-left: 2px; }
-  .metric .k { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
-
-  /* Repos */
-  table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; font-size: 11px; font-weight: 500; color: var(--ink-3); padding: 0 10px 8px; border-bottom: 1px solid var(--rule-2); white-space: nowrap; }
-  th.r, td.r { text-align: right; }
-  td { padding: 11px 10px; border-bottom: 1px solid var(--rule); vertical-align: middle; white-space: nowrap; }
-  tr.repo { cursor: pointer; }
-  tr.repo:hover td { background: color-mix(in srgb, var(--panel) 70%, transparent); }
-  tr.repo td:first-child { font-weight: 600; }
-  tr.repo td:first-child::before { content: "›"; display: inline-block; width: 14px; color: var(--ink-3); transition: transform .15s; }
-  tr.repo.open td:first-child::before { transform: rotate(90deg); }
-  td.dim, .dim { color: var(--ink-3); }
-  .latest { display: inline-flex; gap: 8px; align-items: baseline; max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
-
-  .chip { font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 3px; letter-spacing: .02em; }
-  .chip.success { color: var(--pass); background: color-mix(in srgb, var(--pass) 12%, transparent); }
-  .chip.failure { color: var(--fail); background: var(--fail-bg); }
-  .chip.running { color: var(--run); background: var(--run-bg); }
-  .chip.queued { color: var(--queue); box-shadow: inset 0 0 0 1px var(--rule-2); }
-  .chip.other { color: var(--ink-3); box-shadow: inset 0 0 0 1px var(--rule); }
-
-  .strip { display: inline-flex; gap: 3px; vertical-align: middle; }
-  .strip i { width: 9px; height: 16px; border-radius: 2px; background: var(--skip); }
-  .strip i.success { background: var(--pass); }
-  .strip i.failure { background: var(--fail); }
-  .strip i.running { background: var(--run); animation: pulse 1.4s ease-in-out infinite; }
-  .strip i.queued { background: transparent; box-shadow: inset 0 0 0 1.5px var(--queue); }
-  .strip i.none { background: transparent; box-shadow: inset 0 0 0 1px var(--rule); }
-  @keyframes pulse { 50% { opacity: .35; } }
-
-  tr.detail td { padding: 0 0 0 24px; background: var(--panel); }
-  .jobs { width: 100%; }
-  .jobs td { font-size: 13px; padding: 8px 10px; }
-  .jobs tr:last-child td { border-bottom: 0; }
-  .jobs a { text-decoration: none; }
-  .jobs a:hover { text-decoration: underline; }
-  .jobs .title { max-width: 320px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
-
-  .note { color: var(--ink-3); font-size: 12px; margin-top: 18px; }
-  .err { color: var(--fail); font-size: 12px; margin: -16px 0 20px; }
-
-  @media (max-width: 860px) {
-    .now { grid-template-columns: 1fr; }
-    .metrics { grid-template-columns: repeat(3, 1fr); }
-    .metric:nth-child(4) { border-left: 0; padding-left: 0; }
-    .hide-sm { display: none; }
-    .latest { max-width: 150px; }
-  }
-  @media (max-width: 600px) {
-    .wrap { padding: 20px 16px 48px; }
-    .hide-xs { display: none; }
-    .metrics { grid-template-columns: repeat(2, 1fr); }
-    .metric:nth-child(4) { border-left: 1px solid var(--rule); padding-left: 16px; }
-    .metric:nth-child(odd) { border-left: 0; padding-left: 0; }
-  }
-  .table-scroll { overflow-x: auto; }
-</style>
-</head>
-<body>
-<div class="wrap">
-  <header>
-    <h1>Pi CI <span id="host">· my-pi</span></h1>
-    <div class="links">
-      <span class="link" id="l-pi"><i></i>Pi</span>
-      <span class="link" id="l-gh"><i></i>GitHub</span>
-    </div>
-  </header>
-  <div class="err" id="err" hidden></div>
-
-  <section class="now">
-    <div>
-      <h2>Running <em id="slot-count"></em></h2>
-      <div class="slots" id="slots"></div>
-    </div>
-    <div>
-      <h2>Queue <em id="queue-count"></em></h2>
-      <div class="queue" id="queue"></div>
-    </div>
-  </section>
-
-  <section>
-    <h2>Last 24 hours</h2>
-    <div class="metrics" id="metrics"></div>
-  </section>
-
-  <section>
-    <h2>Repos <em>click a row for its jobs</em></h2>
-    <div class="table-scroll"><table>
-      <thead><tr>
-        <th>Repo</th><th>Latest</th><th>Last 12 jobs</th>
-        <th class="r">Pass rate</th><th class="r hide-sm">Typical run</th><th class="r hide-sm">Typical wait</th><th class="r hide-xs">Last job</th>
-      </tr></thead>
-      <tbody id="repos"></tbody>
-    </table></div>
-    <p class="note" id="note"></p>
-  </section>
-</div>
-
-<script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const DAY = 864e5;
@@ -328,18 +158,59 @@ $("repos").addEventListener("click", (e) => {
   render();
 });
 
+// ---------- Data source ----------
+// In the Tauri app the poller runs right here, with Rust doing the SSH and `gh` calls.
+// In a browser, server.js runs the poller and this page reads /api/state.
+
+const tauri = window.__TAURI__;
+let readState;
+
+if (tauri) {
+  document.documentElement.classList.add("tauri");
+  const { invoke } = tauri.core;
+  const { createPoller } = await import("./poller.js");
+  const poller = createPoller({
+    piSnapshot: () => invoke("pi_snapshot"),
+    ghToken: () => invoke("gh_token"),
+  });
+  poller.start();
+  readState = async () => ({ ...poller.state, now: Date.now() });
+
+  // Links open in the default browser, not inside the app window.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a[href^='https://']");
+    if (!a) return;
+    e.preventDefault();
+    invoke("plugin:opener|open_url", { url: a.href });
+  });
+} else {
+  readState = async () => (await fetch("/api/state", { cache: "no-store" })).json();
+}
+
+// Window title and Dock badge follow the queue (app only).
+let lastSummary = "";
+function updateChrome() {
+  if (!tauri || !data) return;
+  const all = Object.values(data.jobs).flat();
+  const running = all.filter((j) => kind(j) === "running").length;
+  const queued = all.filter((j) => kind(j) === "queued").length;
+  const summary = `${running}/${queued}`;
+  if (summary === lastSummary) return;
+  lastSummary = summary;
+  const win = tauri.window.getCurrentWindow();
+  win.setTitle(running || queued ? `Pi CI · ${running} running · ${queued} queued` : "Pi CI").catch(() => {});
+  win.setBadgeCount(queued || undefined).catch(() => {});
+}
+
 async function poll() {
   try {
-    const res = await fetch("/api/state", { cache: "no-store" });
-    data = await res.json();
+    data = await readState();
     skew = data.now - Date.now();
     render();
+    updateChrome();
   } catch {
-    $("err").hidden = false; $("err").textContent = "The Pi CI server isn't running (start it with: node server.js).";
+    $("err").hidden = false; $("err").textContent = "The Pi CI server isn't running (start it with: npm start).";
   }
-  setTimeout(poll, 3000);
+  setTimeout(poll, tauri ? 1000 : 3000);
 }
 poll();
-</script>
-</body>
-</html>

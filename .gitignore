@@ -1,3 +1,5 @@
 .repos.json
 node_modules/
 .DS_Store
+src-tauri/target/
+src-tauri/gen/
