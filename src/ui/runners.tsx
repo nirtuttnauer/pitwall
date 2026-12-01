@@ -6,11 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
-import { ago, approx, clock, pct } from "../format.js";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
 import { ActionButton, ChangeChip, ExtLink } from "./bits";
 import { openSettings } from "./store";
-import type { Bay, Model, NodeInfo, Target } from "./types";
+import type { Bay, Model, NodeInfo, Step, Target } from "./types";
 
 const level = (x: number, warm: number, hot: number) => (x > hot ? "hot" : x > warm ? "warm" : "");
 const TONE: Record<string, string> = { hot: "text-fail-ink", warm: "text-run-ink", "": "" };
@@ -40,6 +41,12 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
       </div>
     </div>
   );
+}
+
+/** How long a step took, or has taken so far; null when it hasn't started or GitHub gave no times. */
+function stepMs(s: Step, now: number): number | null {
+  if (s.status === "in_progress") { const at = Date.parse(s.at ?? ""); return Number.isFinite(at) ? Math.max(0, now - at) : null; }
+  return s.status === "completed" && Number.isFinite(s.ms) ? (s.ms as number) : null;
 }
 
 /**
@@ -72,6 +79,15 @@ function BayCard({ b, i, loading, now, reservedM }: { b: Bay; i: number; loading
   // How long the step in progress has been going, when GitHub says when it began.
   const stepAt = st && st.currentIndex >= 0 ? Date.parse(st.steps[st.currentIndex].at ?? "") : NaN;
   const started = new Date(b.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  // The step bar is drawn in time. Steps that ran are as wide as they took (a sliver at least: 3%
+  // of the time so far). Steps still to come share the time the job typically has left, so the
+  // filled part is also how far through the job is; with no typical run, each gets an average step.
+  const spent = st ? st.steps.reduce((sum: number, x: Step) => sum + (stepMs(x, now) ?? 0), 0) : 0;
+  const slim = Math.max(1, spent * 0.03);
+  const toCome = st ? st.steps.filter((x: Step) => stepMs(x, now) === null).length : 0;
+  const ran = st ? st.total - toCome : 0;
+  const ahead = toCome ? Math.max(slim, known ? Math.max(0, b.expected - elapsed) / toCome : spent / Math.max(1, ran)) : slim;
+  const nextStep = st && st.currentIndex >= 0 ? (st.steps[st.currentIndex + 1] as Step | undefined) : undefined;
   return (
     <Card className="gap-0 overflow-hidden py-0">
       <div className="grid gap-3.5 px-5 pt-4 pb-5">
@@ -97,11 +113,20 @@ function BayCard({ b, i, loading, now, reservedM }: { b: Bay; i: number; loading
         {/* How far: steps are the truest progress; without them, elapsed against the typical run. */}
         <div className="grid gap-2">
           {st ? (
+            // Each step is as wide as the time it took, so the bar shows where the job's time went.
             <div className="flex h-1.5 gap-[3px]" role="img" aria-label={`Step ${st.currentIndex + 1} of ${st.total}`}>
-              {st.steps.map((s: { name: string; status: string; conclusion: string | null }, k: number) => (
-                <i key={k} title={s.name} className={cn("flex-1 rounded-sm",
-                  s.status === "in_progress" ? "animate-pulse bg-run" : s.conclusion === "failure" ? "bg-fail" : s.status === "completed" ? "bg-run/70" : "bg-run/15")} />
-              ))}
+              {st.steps.map((s: Step, k: number) => {
+                const took = stepMs(s, now);
+                return (
+                  <Tooltip key={k}>
+                    <TooltipTrigger asChild>
+                      <i style={{ flexGrow: took === null ? ahead : Math.max(took, slim) }} className={cn("min-w-1.5 basis-0 rounded-sm transition-[flex-grow] duration-1000 ease-linear",
+                        s.status === "in_progress" ? "animate-pulse bg-run" : s.conclusion === "failure" ? "bg-fail" : s.status === "completed" ? "bg-run/70" : "bg-run/15")} />
+                    </TooltipTrigger>
+                    <TooltipContent>{s.name}{took !== null ? ` · ${dur(took)}${s.status === "in_progress" ? " so far" : ""}` : " · not started"}</TooltipContent>
+                  </Tooltip>
+                );
+              })}
             </div>
           ) : (
             <Progress value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0} className={cn("h-1.5 bg-run/15 [&>div]:bg-run", !known && "animate-pulse")} />
@@ -113,8 +138,9 @@ function BayCard({ b, i, loading, now, reservedM }: { b: Bay; i: number; loading
                   <span className="truncate">{st.current}</span>
                   {Number.isFinite(stepAt) && <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums" title="How long this step has been running">{clock(now - stepAt)}</span>}
                 </>
-              : <span className="text-muted-foreground">{j ? "Waiting for its first step" : "Picking up a job"}</span>}
+              : <span className="text-muted-foreground">{!j ? "Picking up a job" : st && st.done > 0 ? "Between steps" : "Waiting for its first step"}</span>}
           </div>
+          {st?.current && <p className="-mt-1 truncate text-xs text-muted-foreground">{nextStep ? <>then {nextStep.name}</> : "the last step"}</p>}
         </div>
       </div>
       {/* When: how long it has run, how long it should still take, and what it is using. */}
