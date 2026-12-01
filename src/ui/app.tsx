@@ -1,7 +1,7 @@
 // The app shell: sidebar, header, the current screen, and the queue beside it.
 
 import { useEffect, useMemo, useState } from "react";
-import { ChartColumn, Download, Gauge, GitPullRequest, ListOrdered, Settings, X } from "lucide-react";
+import { ChartColumn, Download, Gauge, GitPullRequest, Keyboard, ListOrdered, Settings, X } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -10,7 +10,7 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset,
-  SidebarMenu, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarSeparator, SidebarTrigger, useSidebar,
+  SidebarMenu, SidebarMenuAction, SidebarMenuBadge, SidebarMenuButton, SidebarMenuItem, SidebarProvider, SidebarSeparator, SidebarTrigger, useSidebar,
 } from "@/components/ui/sidebar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -123,6 +123,8 @@ function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
           )}
           <SidebarMenuItem>
             <SidebarMenuButton isActive={s.screen === "settings"} onClick={() => openSettings()} title="Settings (⌘,)"><Settings />Settings</SidebarMenuButton>
+            {/* The shortcuts are only useful if they can be found. */}
+            <SidebarMenuAction title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts" onClick={() => setShortcutsOpen(true)}><Keyboard /></SidebarMenuAction>
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarFooter>

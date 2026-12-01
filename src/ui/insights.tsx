@@ -27,7 +27,7 @@ type Day = Data["daily"][number];
 /** Headline card: the recent half of the window against the half before it. */
 function Trend({ title, pick, fmt, higherIsBetter, ins }: { title: string; pick: (s: Summary) => number; fmt: (x: number) => string; higherIsBetter: boolean; ins: Data }) {
   const cur = pick(ins.recent), before = pick(ins.before);
-  let note: React.ReactNode = "nothing earlier to compare yet";
+  let note: React.ReactNode = "no earlier period yet";
   if (Number.isFinite(cur) && Number.isFinite(before)) {
     const diff = cur - before;
     const better = diff > 0 === higherIsBetter;
@@ -221,12 +221,14 @@ function FixFirst({ list }: { list: Fix[] }) {
     <Card><CardContent>
       <ul>{list.slice(0, 6).map((g) => (
         <Row key={`${g.repo}/${g.name}/${g.step}`} repo={g.repo} job={g.name} failedOnly>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <b>{repoName(g.repo)}</b> · {g.name}
             <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <span>{g.step ? `fails at ${g.step}` : "fails before its first step"}</span>
               {g.reason && <span className="rounded-md border px-1.5 text-[11px] leading-[18px]">{REASON_LABEL[g.reason]}</span>}
             </div>
+            {/* The cost of each against the costliest, so the ranking reads at a glance. */}
+            <Progress value={(g.lostMs / list[0].lostMs) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" />
           </div>
           <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
             <span className="text-[13px] tabular-nums">{dur(g.lostMs)} of bay time</span>
@@ -275,7 +277,7 @@ const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: {
   return (
     <>
       <div className="grid grid-cols-2 gap-4 @4xl/main:grid-cols-4">
-        <StatCard title="Jobs recorded" value={ins.total.jobs} note={`over ${covered} day${covered === 1 ? "" : "s"} · Pitwall keeps 90`} />
+        <StatCard title="Jobs recorded" value={ins.total.jobs} note={`over ${covered} day${covered === 1 ? "" : "s"}, of 90 kept`} />
         <Trend title="Pass rate" pick={(s) => s.passRate} fmt={pct} higherIsBetter ins={ins} />
         <Trend title="Typical wait" pick={(s) => s.waitP50} fmt={dur} higherIsBetter={false} ins={ins} />
         <Trend title="Typical run" pick={(s) => s.runP50} fmt={dur} higherIsBetter={false} ins={ins} />
