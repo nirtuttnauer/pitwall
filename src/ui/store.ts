@@ -98,6 +98,8 @@ type ActionRequest = { action: Action; repo: string; id: number };
 interface Source {
   readState: () => Promise<RawState>;
   readHistory: () => Promise<unknown[]>;
+  /** The hosts' health samples (see health.js). */
+  readHealth: () => Promise<unknown[]>;
   loadConfig: () => Promise<Config>;
   saveConfig: (next: Config) => Promise<void>;
   doAction: (req: ActionRequest) => Promise<void>;
@@ -122,6 +124,7 @@ async function demoSource(): Promise<Source> {
   return {
     readState: async () => d.demoState(Date.now()) as unknown as RawState,
     readHistory: async () => d.demoHistory(Date.now()),
+    readHealth: async () => [],
     loadConfig: async () => config,
     saveConfig: async () => { throw new Error("This is the demo: targets aren't saved."); },
     doAction: async () => { throw new Error("this is the demo, so nothing was changed"); },
@@ -137,10 +140,18 @@ async function tauriSource(): Promise<Source> {
   // History lives in a file next to the config: load, drop what's older than 90 days, append as jobs finish.
   let history: any[] = [];
   try {
-    const loaded = parseLines(await invoke("history_load"));
+    const loaded = parseLines(await invoke("log_load", { name: "history" }));
     history = prune(loaded, Date.now());
-    if (history.length !== loaded.length) await invoke("history_save", { lines: toLines(history) });
+    if (history.length !== loaded.length) await invoke("log_save", { name: "history", lines: toLines(history) });
   } catch { /* no history yet */ }
+  // The hosts' health samples: the same pattern, kept 30 days.
+  const { parseHealth, healthLines, pruneHealth } = await import("../health.js");
+  let health: any[] = [];
+  try {
+    const loaded = parseHealth(await invoke("log_load", { name: "health" }));
+    health = pruneHealth(loaded, Date.now());
+    if (health.length !== loaded.length) await invoke("log_save", { name: "health", lines: healthLines(health) });
+  } catch { /* no samples yet */ }
   const poller: any = createPoller({
     piSnapshot: (hosts: string[], { full = true } = {}) => invoke("pi_snapshot", { hosts, full }),
     ghToken: () => invoke("gh_token"),
@@ -149,13 +160,18 @@ async function tauriSource(): Promise<Source> {
     recorded: history.map((r) => r.id),
     onHistory: (records: any[]) => {
       history.push(...records);
-      invoke("history_append", { lines: toLines(records) }).catch(() => {});
+      invoke("log_append", { name: "history", lines: toLines(records) }).catch(() => {});
+    },
+    onHealth: (samples: any[]) => {
+      health.push(...samples);
+      invoke("log_append", { name: "health", lines: healthLines(samples) }).catch(() => {});
     },
   } as any);
   return {
     begin: () => poller.start(),
     readState: async () => ({ ...poller.state, now: Date.now() }),
     readHistory: async () => history,
+    readHealth: async () => health,
     loadConfig: async () => validateConfig(await invoke("load_config")).config as Config,
     saveConfig: async (next) => {
       await invoke("save_config", { config: next });
@@ -181,6 +197,7 @@ function serverSource(): Source {
       return res.json();
     },
     readHistory: async () => (await fetch("/api/history", { cache: "no-store" })).json(),
+    readHealth: async () => (await fetch("/api/health", { cache: "no-store" })).json(),
     loadConfig: async () => (await fetch("/api/config", { cache: "no-store" })).json(),
     saveConfig: async (next) => {
       const res = await fetch("/api/config", { method: "PUT", headers: json, body: JSON.stringify(next) });
@@ -242,6 +259,7 @@ async function poll() {
 }
 
 export const readHistory = () => ready.then(() => source.readHistory());
+export const readHealth = () => ready.then(() => source.readHealth());
 export const saveConfig = (next: Config) => ready.then(() => source.saveConfig(next));
 
 // ---------- Preferences ----------

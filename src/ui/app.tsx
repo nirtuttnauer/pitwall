@@ -26,7 +26,7 @@ import { Insights } from "./insights";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
 import { Repos } from "./repos";
-import { Fleet } from "./runners";
+import { Fleet, NodeVitals } from "./runners";
 import { SettingsScreen } from "./settings";
 import { installUpdate, openSettings, setQueueOpen, setScreen, setWindow, tauri, updateChrome, useStore, type State } from "./store";
 import type { Model, WindowKey } from "./types";
@@ -70,9 +70,9 @@ function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
   const links = [
     ...(m?.targets ?? []).map((T) => {
       const stale = isStale(T.checkedAt, now);
-      return { name: T.name, state: stale ? "wait" as const : T.ok ? "ok" as const : T.checkedAt ? "bad" as const : "wait" as const, title: stale ? `No answer since ${ago(T.checkedAt!, now)}` : T.ok ? `Reached over ${T.host}` : T.error ?? "Connecting…" };
+      return { name: T.name, nodes: T.ok ? T.nodes : [], state: stale ? "wait" as const : T.ok ? "ok" as const : T.checkedAt ? "bad" as const : "wait" as const, title: stale ? `No answer since ${ago(T.checkedAt!, now)}` : T.ok ? `Reached over ${T.host}` : T.error ?? "Connecting…" };
     }),
-    ...(github ? [{ name: "GitHub", state: github.ok ? "ok" as const : github.checkedAt ? "bad" as const : "wait" as const, title: github.ok ? `${github.rateRemaining ?? "?"} API calls left this hour` : github.error ?? "Connecting…" }] : []),
+    ...(github ? [{ name: "GitHub", nodes: [], state: github.ok ? "ok" as const : github.checkedAt ? "bad" as const : "wait" as const, title: github.ok ? `${github.rateRemaining ?? "?"} API calls left this hour` : github.error ?? "Connecting…" }] : []),
   ];
   return (
     <Sidebar variant="inset" collapsible="offcanvas">
@@ -105,8 +105,11 @@ function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
         {/* Connection status sits at the bottom, out of the way until something is wrong. */}
         <ul className="grid gap-0.5 px-2 pb-1 text-[13px]" aria-label="Connections">
           {links.map((l) => (
-            <li key={l.name} title={l.title} className={cn("flex h-6 items-center gap-2.5 text-sidebar-foreground/80", l.state === "bad" && "text-fail-ink")}>
-              <Dot state={l.state} /><span className="truncate">{l.name}</span><span className="sr-only">: {WORD[l.state]}</span>
+            <li key={l.name} className="grid gap-0.5 pb-1">
+              <div title={l.title} className={cn("flex h-6 items-center gap-2.5 text-sidebar-foreground/80", l.state === "bad" && "text-fail-ink")}>
+                <Dot state={l.state} /><span className="truncate">{l.name}</span><span className="sr-only">: {WORD[l.state]}</span>
+              </div>
+              {l.nodes.map((n) => <NodeVitals key={n.name} n={n} named={l.nodes.length > 1} />)}
             </li>
           ))}
         </ul>

@@ -7,7 +7,8 @@
 //   live_log      — the log a runner pod is writing for its running job, over SSH
 //   update_tray   — the menu bar item's title and right-click menu lines
 //   open_main     — bring the main window forward from the menu bar panel
-//   history_load / history_append / history_save — finished jobs, one JSON object per line
+//   log_load / log_append / log_save — the two line-per-record files: finished jobs ("history")
+//                    and the hosts' vitals ("health")
 //   check_update / install_update — signed updates from GitHub Releases
 //   demo_mode     — whether PITWALL_DEMO asks for fictional data
 // Hosts and labels are checked here too, so the webview can't pass ssh options.
@@ -293,27 +294,31 @@ fn demo_mode() -> Option<String> {
     std::env::var("PITWALL_DEMO").ok().filter(|v| !v.is_empty() && v != "0")
 }
 
-fn history_path(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(config_path(app)?.with_file_name("history.jsonl"))
+/// The file behind one of the two record logs. The name is checked, so the page can't reach other files.
+fn log_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    match name {
+        "history" | "health" => Ok(config_path(app)?.with_file_name(format!("{name}.jsonl"))),
+        _ => Err("Unknown log.".into()),
+    }
 }
 
 /// Each line must be one JSON object on a single line, so the file stays line-delimited.
 fn check_lines(lines: &[String]) -> Result<(), String> {
-    if lines.len() > 50_000 {
-        return Err("Too many history lines.".into());
+    if lines.len() > 100_000 {
+        return Err("Too many lines.".into());
     }
     for l in lines {
         let ok = l.len() <= 20_000 && !l.contains('\n') && serde_json::from_str::<serde_json::Value>(l).is_ok_and(|v| v.is_object());
         if !ok {
-            return Err("History lines must be single-line JSON objects.".into());
+            return Err("Lines must be single-line JSON objects.".into());
         }
     }
     Ok(())
 }
 
 #[tauri::command]
-fn history_load(app: AppHandle) -> Result<String, String> {
-    match std::fs::read_to_string(history_path(&app)?) {
+fn log_load(app: AppHandle, name: String) -> Result<String, String> {
+    match std::fs::read_to_string(log_path(&app, &name)?) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(e.to_string()),
@@ -321,10 +326,10 @@ fn history_load(app: AppHandle) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn history_append(app: AppHandle, lines: Vec<String>) -> Result<(), String> {
+fn log_append(app: AppHandle, name: String, lines: Vec<String>) -> Result<(), String> {
     use std::io::Write;
     check_lines(&lines)?;
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(history_path(&app)?).map_err(|e| e.to_string())?;
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log_path(&app, &name)?).map_err(|e| e.to_string())?;
     for l in &lines {
         writeln!(f, "{l}").map_err(|e| e.to_string())?;
     }
@@ -333,9 +338,9 @@ fn history_append(app: AppHandle, lines: Vec<String>) -> Result<(), String> {
 
 /// Replace the whole file (used after pruning old records).
 #[tauri::command]
-fn history_save(app: AppHandle, lines: Vec<String>) -> Result<(), String> {
+fn log_save(app: AppHandle, name: String, lines: Vec<String>) -> Result<(), String> {
     check_lines(&lines)?;
-    let path = history_path(&app)?;
+    let path = log_path(&app, &name)?;
     let tmp = path.with_extension("jsonl.tmp");
     let mut text = lines.join("\n");
     if !text.is_empty() {
@@ -442,7 +447,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            pi_snapshot, gh_token, load_config, save_config, job_log, live_log, update_tray, history_load, history_append, history_save,
+            pi_snapshot, gh_token, load_config, save_config, job_log, live_log, update_tray, log_load, log_append, log_save,
             check_update, install_update, demo_mode, open_main
         ])
         .setup(|app| {

@@ -36,5 +36,9 @@ echo ',"podMetrics":'; k get --raw '/apis/metrics.k8s.io/v1beta1/pods?labelSelec
 read -r load _ < /proc/loadavg
 temp=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo null)
 set -- $(free -b | awk '/^Mem:/ { print $2, $7 }')
-printf ',"vitals":{"hostname":"%s","load":%s,"cpus":%s,"tempMilliC":%s,"memTotal":%s,"memAvailable":%s,"uptime":%s}}\n' \
-  "$(hostname)" "$load" "$(nproc)" "$temp" "$1" "$2" "$(cut -d. -f1 /proc/uptime)"
+# Raspberry Pi power flags (bit 0: under-voltage now) and how often the service manager has
+# had to restart k3s: both say "the host is in trouble", which explains jobs that died.
+throttled=$(vcgencmd get_throttled 2>/dev/null | sed -n 's/^throttled=\(0x[0-9a-fA-F]*\)$/"\1"/p')
+restarts=$(systemctl show k3s -p NRestarts --value 2>/dev/null | grep -E '^[0-9]+$')
+printf ',"vitals":{"hostname":"%s","load":%s,"cpus":%s,"tempMilliC":%s,"memTotal":%s,"memAvailable":%s,"uptime":%s,"throttled":%s,"k3sRestarts":%s}}\n' \
+  "$(hostname)" "$load" "$(nproc)" "$temp" "$1" "$2" "$(cut -d. -f1 /proc/uptime)" "${throttled:-null}" "${restarts:-null}"

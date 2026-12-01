@@ -7,6 +7,7 @@
 //   getConfig()       -> { targets }       the targets to watch (see config.js)
 
 import { buildModel } from "./model.js";
+import { healthSample, EVERY_MS as HEALTH_EVERY_MS } from "./health.js";
 
 /** "Run actions/checkout@3d3c…" -> "actions/checkout" */
 const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").replace(/^Run (\S+?)@v[\d.]+$/, "$1");
@@ -58,7 +59,7 @@ export function historyRecord(repo, j, usage, seen = {}) {
   };
 }
 
-export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, now = Date.now, headers = {}, repoCache = {}, onRepos, recorded = [], onHistory, getHistory, ...opts }) {
+export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, now = Date.now, headers = {}, repoCache = {}, onRepos, recorded = [], onHistory, getHistory, onHealth, ...opts }) {
   const cfg = { ...DEFAULTS, ...opts };
   const state = {
     targets: [], // one entry per enabled target, in config order
@@ -72,6 +73,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
   const inHistory = new Set(recorded); // job ids already written to history
   const firstEta = new Map(); // job id -> the start time predicted when it was first seen waiting
   const busyAtStart = new Map(); // job id -> bays busy on its target when it was first seen running
+  const healthAt = new Map(); // targetId -> when its health was last sampled
   const shapes = new Map(); // targetId -> { ars, nodes, at }: the slow-changing part of its last full snapshot
 
   // ---------- Targets ----------
@@ -164,6 +166,12 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
           const shape = shapes.get(t.id);
           const { host, stdout } = await piSnapshot(t.hosts, { full: !shape || now() - shape.at >= cfg.fullEveryMs });
           parse(t, host, JSON.parse(stdout));
+          // One health sample a minute per target, for the record of what the host went through.
+          if (onHealth && now() - (healthAt.get(t.id) ?? 0) >= HEALTH_EVERY_MS) {
+            const sample = healthSample(t, now());
+            healthAt.set(t.id, now());
+            if (sample) onHealth([sample]);
+          }
         } catch (e) {
           Object.assign(t, { ok: false, error: String(e?.message ?? e), checkedAt: now() });
         }

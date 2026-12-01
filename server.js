@@ -17,6 +17,7 @@ import { validateConfig, isValidHost, emptyConfig } from "./src/config.js";
 import { runAction } from "./src/actions.js";
 import { parseLines, toLines, prune } from "./src/history.js";
 import { runnerPodFor, liveLogCommand } from "./src/livelog.js";
+import { parseHealth, healthLines, pruneHealth } from "./src/health.js";
 import { demoState, demoHistory, demoConfig, demoLog } from "./src/demo.js";
 
 const run = promisify(execFile);
@@ -28,6 +29,7 @@ const DATA = process.env.PITWALL_DATA || HERE; // where config.json and caches l
 const CONFIG = join(DATA, "config.json");
 const REPO_CACHE = join(DATA, ".repos.json");
 const HISTORY = join(DATA, "history.jsonl"); // finished jobs, one JSON object per line
+const HEALTH = join(DATA, "health.jsonl"); // the hosts' vitals, one sample a minute
 
 const sshOpts = [
   "-o", "BatchMode=yes",
@@ -77,8 +79,20 @@ try {
   if (history.length !== loaded.length) await writeFile(HISTORY, toLines(history).join("\n") + (history.length ? "\n" : ""));
 } catch {}
 
+// Health samples: the same pattern, kept 30 days.
+let health = [];
+try {
+  const loaded = parseHealth(await readFile(HEALTH, "utf8"));
+  health = pruneHealth(loaded, Date.now());
+  if (health.length !== loaded.length) await writeFile(HEALTH, healthLines(health).join("\n") + (health.length ? "\n" : ""));
+} catch {}
+
 const poller = createPoller({
   piSnapshot,
+  onHealth: (samples) => {
+    health.push(...samples);
+    appendFile(HEALTH, healthLines(samples).join("\n") + "\n").catch(() => {});
+  },
   ghToken: async () => (await run("gh", ["auth", "token"])).stdout,
   getConfig: () => config,
   getHistory: () => history,
@@ -154,6 +168,7 @@ const server = createServer(async (req, res) => {
 
   if (path === "/api/config" && req.method === "GET") return json(res, 200, config);
   if (path === "/api/history" && req.method === "GET") return json(res, 200, history);
+  if (path === "/api/health" && req.method === "GET") return json(res, 200, health);
 
   // Job log: text, last part only. The repo must be one a target serves.
   if (path === "/api/log" && req.method === "GET") {

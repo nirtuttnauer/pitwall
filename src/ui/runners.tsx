@@ -14,38 +14,29 @@ import type { Bay, Model, NodeInfo, Target } from "./types";
 
 const level = (x: number, warm: number, hot: number) => (x > hot ? "hot" : x > warm ? "warm" : "");
 const TONE: Record<string, string> = { hot: "text-fail-ink", warm: "text-run-ink", "": "" };
-const BAR: Record<string, string> = { hot: "[&>div]:bg-fail", warm: "[&>div]:bg-run", "": "[&>div]:bg-idle" };
 
-function Meter({ name, frac, title, warm = 0.8, hot = 0.92 }: { name: string; frac: number; title: string; warm?: number; hot?: number }) {
-  if (!Number.isFinite(frac)) return null;
-  const l = level(frac, warm, hot);
-  return (
-    <span className="inline-flex items-center gap-1.5" title={title}>
-      <span className="text-muted-foreground">{name}</span>
-      <Progress value={Math.round(Math.min(1, frac) * 100)} className={cn("h-1 w-12", BAR[l])} />
-      <span className={cn("tabular-nums", TONE[l])}>{pct(frac)}</span>
-    </span>
-  );
-}
-
-function NodeHead({ n }: { n: NodeInfo }) {
+/**
+ * A node's vitals in two short lines, for the sidebar: CPU and memory in use, then load and
+ * temperature. Colour only appears when a reading is running warm or hot.
+ */
+export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
   const u = n.usage, v = n.vitals;
-  const facts = [n.arch, `${Math.round(n.cpuM / 1000)} cores`, `${(n.mem / 2 ** 30).toFixed(0)} GB`, n.control && "control plane"].filter(Boolean).join(" · ");
   const temp = v && Number.isFinite(v.tempMilliC) ? v.tempMilliC! / 1000 : NaN;
+  const facts = [n.arch, `${Math.round(n.cpuM / 1000)} cores`, `${(n.mem / 2 ** 30).toFixed(0)} GB`, n.control && "control plane"].filter(Boolean).join(" · ");
+  const pair = "flex items-baseline justify-between gap-1.5";
+  const key = "text-sidebar-foreground/55";
+  const pctCell = (name: string, frac: number, warm: number, hot: number, title: string) => (
+    <span className={pair} title={title}><span className={key}>{name}</span><span className={cn("tabular-nums", TONE[level(frac, warm, hot)])}>{pct(frac)}</span></span>
+  );
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 text-xs">
-      <div className="flex min-w-0 items-center gap-2">
-        <i className={cn("size-2 rounded-full", n.ready ? "bg-pass" : "bg-fail")} aria-hidden="true" />
-        <b className="font-mono text-[13px] font-semibold">{n.name}</b>
-        <span className="sr-only">{n.ready ? "ready" : "not ready"}</span>
-        <span className="text-muted-foreground">{facts}</span>
-        {!n.ready ? <Badge variant="outline" className="text-fail-ink">Not ready</Badge> : !n.schedulable ? <Badge variant="outline">Cordoned</Badge> : null}
-      </div>
-      <div className="flex flex-wrap items-center gap-4">
-        {u && <Meter name="cpu" frac={u.cpuM / n.cpuM} title={`${(u.cpuM / 1000).toFixed(1)} of ${(n.cpuM / 1000).toFixed(0)} cores in use`} warm={0.85} hot={0.95} />}
-        {u && <Meter name="mem" frac={u.mem / n.mem} title={`${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`} />}
-        {v && <span title={`1-minute load average on ${v.cpus} cores`}><span className="text-muted-foreground">load </span><span className={cn("tabular-nums", TONE[level(v.load / v.cpus, 0.9, 1.5)])}>{v.load.toFixed(1)}</span></span>}
-        {Number.isFinite(temp) && <span title="CPU temperature"><span className="text-muted-foreground">temp </span><span className={cn("tabular-nums", TONE[level(temp, 65, 75)])}>{Math.round(temp)}°</span></span>}
+    <div className="grid gap-0.5 pl-[18px] text-[11px] leading-4 text-sidebar-foreground/80" title={facts}>
+      {named && <div className="truncate font-mono">{n.name}{!n.ready ? <span className="text-fail-ink"> · not ready</span> : !n.schedulable ? " · cordoned" : ""}</div>}
+      {!named && !n.ready && <div className="text-fail-ink">not ready</div>}
+      <div className="grid grid-cols-2 gap-x-4">
+        {u && pctCell("cpu", u.cpuM / n.cpuM, 0.85, 0.95, `${(u.cpuM / 1000).toFixed(1)} of ${(n.cpuM / 1000).toFixed(0)} cores in use`)}
+        {u && pctCell("mem", u.mem / n.mem, 0.8, 0.92, `${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`)}
+        {v && <span className={pair} title={`1-minute load average on ${v.cpus} cores`}><span className={key}>load</span><span className={cn("tabular-nums", TONE[level(v.load / v.cpus, 0.9, 1.5)])}>{v.load.toFixed(1)}</span></span>}
+        {Number.isFinite(temp) && <span className={pair} title="CPU temperature"><span className={key}>temp</span><span className={cn("tabular-nums", TONE[level(temp, 65, 75)])}>{Math.round(temp)}°</span></span>}
       </div>
     </div>
   );
@@ -171,7 +162,8 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
             <>
               {T.nodes.map((n, k) => (
                 <div key={n.name} className={cn("grid gap-3", k > 0 && "border-t border-dashed pt-4")}>
-                  <NodeHead n={n} />
+                  {/* Vitals live in the sidebar; here a node only needs its name, and only when there are several. */}
+                  {T.nodes.length > 1 && <div className="font-mono text-xs font-semibold">{n.name}</div>}
                   <NodeBays n={n} T={T} m={m} now={now} />
                 </div>
               ))}
