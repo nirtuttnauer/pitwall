@@ -1,50 +1,125 @@
-# Pitwall
+<p align="center">
+  <img src="assets/logo.svg" width="112" alt="Pitwall logo">
+</p>
 
-Pitwall is a live dashboard for GitHub Actions jobs on your own Kubernetes runners
-(Actions Runner Controller), built for a Raspberry Pi but works with any cluster.
+<h1 align="center">Pitwall</h1>
 
-![Pitwall showing two nodes, three running jobs and their progress](docs/now.jpg)
+<p align="center">
+  <b>The pit wall for your self-hosted GitHub Actions runners.</b>
+</p>
+
+<p align="center">
+  See every job on your own Kubernetes runners as it runs: which bay it is in, which step<br>
+  it is on, when it will finish, and what is waiting behind it.<br>
+  Built for a Raspberry Pi, works with any cluster running Actions Runner Controller.
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux-desktop%20app-e38d17" alt="Desktop app for macOS and Linux">
+  <img src="https://img.shields.io/badge/or-in%20your%20browser-e38d17" alt="Or in your browser">
+  <img src="https://img.shields.io/badge/license-Apache%202.0-555" alt="License: Apache 2.0">
+</p>
+
+<p align="center">
+  <a href="#try-it-in-a-minute">Try the demo</a> ·
+  <a href="#what-you-get">What you get</a> ·
+  <a href="#set-up">Set up</a> ·
+  <a href="#run">Run</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
+  <img src="docs/now-light.jpg" alt="The Now screen: three jobs running in their bays with step progress and time left, and the queue beside them">
+</picture>
 
 ## Try it in a minute
 
-No cluster needed: this opens the dashboard with fictional data.
+No cluster needed. This opens the dashboard on fictional data:
 
 ```bash
 git clone https://github.com/nirtuttnauer/pitwall && cd pitwall
+npm install
 npm run demo
 ```
 
-Then open http://localhost:4377. With a cluster, the three steps are:
+Then open http://localhost:4377.
 
-1. Check the [prerequisites](#before-you-start) (runner controller, SSH, kubeconfig, `gh`).
-2. Run `npm start` (browser) or install the desktop app from
-   [Releases](https://github.com/nirtuttnauer/pitwall/releases).
+## What you get
+
+### Now: what is running, and when it ends
+
+Each node shows its **bays**, one per job it can run at once, sized from the node's CPU
+and the runner pod's request. A busy bay shows the job, a bar of its steps drawn to their
+usual length, the time left from that job's typical run, and the CPU and memory it is
+using right now. Below, a 6-hour or 24-hour timeline shows what ran in each bay.
+
+The **queue** (press `Q`) lists what is waiting, oldest first, with an estimated start for
+each push. When a newer push has replaced an older one, one button cancels the outdated
+runs.
+
+### Pull requests: one row per change
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/prs-dark.jpg">
+  <img src="docs/prs-light.jpg" alt="The Pull requests screen: a searchable list of changes with their state, one opened to show its runs">
+</picture>
+
+Every push and pull request with its runs and jobs, searchable and filterable by state.
+From a row you can:
+
+- **Re-run** a failed or cancelled job, or **cancel** a run, without opening GitHub.
+- **Read the log** from where it went wrong. Running jobs stream theirs live from the
+  runner pod. Search it, and jump between errors with `N` and `P`.
+- **Follow** a pull request: it moves into the menu bar and you get one notification when
+  its run ends.
+
+### Insights: where the time goes
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/insights-dark.jpg">
+  <img src="docs/insights-light.jpg" alt="The Insights screen: jobs recorded, pass rate, typical wait and run, and the failures that cost the most bay time">
+</picture>
+
+Ninety days of history, kept on your machine:
+
+- **Fix first**: the failures that burned the most bay time, each tagged with why it
+  failed when Pitwall can tell: *flaky* (passed on the same commit), *broken* (failed at
+  the same step on the commit before) or *runner starved* (the host was overloaded or k3s
+  restarted while it ran).
+- Pass rate, wait and run time **day by day**.
+- The slowest steps, the hours when jobs wait, and the CPU and memory each job uses.
+
+### And around the edges
+
+- **Menu bar**: `running · queued` at a glance, with a panel on click. Closing the window
+  keeps Pitwall there.
+- **Notifications** when a job you were watching finishes, and the queue length on the
+  Dock badge.
+- **Light and dark**, following your system or set by hand.
+- **Keyboard first**. Press `?` in the app for the full list.
+
+| Key | Does |
+| --- | --- |
+| `1` `2` `3` | Now, Pull requests, Insights |
+| `Q` | Show or hide the queue |
+| `/` | Search pull requests, or the open log |
+| `J` `K` | Next and previous row |
+| `Enter` | Open or close the selected row |
+| `L` | Open the log of the selected row's first job |
+| `⌘ ,` | Settings |
+
+## Set up
+
+With a cluster, it is three steps:
+
+1. Check the [prerequisites](#before-you-start) below (runner controller, SSH, kubeconfig, `gh`).
+2. [Run](#run) the desktop app or the browser version.
 3. Add your cluster in **Settings**: its SSH host and your `runs-on` label.
 
 No runners yet? [`runner-setup/`](runner-setup/) has the scripts for a k3s cluster.
 
-## What you get
-
-- **Runners** — each target's nodes with their CPU, memory, load and temperature, and
-  each node's bays: the job in it, its current step, and time left from that job's
-  typical run. Bays per node are sized from the node's CPU and the runner pod's request.
-- **Queue** — a side rail (press `Q`) with each waiting job and an estimated start,
-  grouped by target.
-- **Activity** — a 6h/24h timeline of what ran in each bay, with pass rate, wait and
-  run times, and how busy the bays were. Hover a bar for details.
-- **Repos** — recent jobs per repo; failed jobs name the step that failed.
-- **Insights** — a second screen from stored history (90 days): pass rate, wait and run
-  time day by day, flaky jobs (failed and passed on the same commit), slowest steps,
-  when jobs wait, and the CPU and memory each job uses.
-- **Actions** — re-run a failed or cancelled job, cancel a run (two clicks), and read a
-  failed job's log from where it went wrong, without opening GitHub.
-
-![The Insights screen: trends, flaky jobs and slowest steps](docs/insights.jpg)
-
-The desktop app also notifies you when a job it watched finishes, shows the queue on its
-Dock badge, and lives in the menu bar (running · queued) after you close its window.
-
-## Before you start
+### Before you start
 
 On each cluster you want to watch:
 
@@ -64,10 +139,10 @@ On each cluster you want to watch:
    Pitwall only reads (`kubectl get`), so a read-only kubeconfig is enough.
 4. *(Optional)* **metrics-server** for live CPU and memory per node. k3s includes it.
 
-On your Mac: Node 18+ and the [GitHub CLI](https://cli.github.com) logged in
+On your Mac: Node 22+ and the [GitHub CLI](https://cli.github.com) logged in
 (`gh auth login`) with access to the repos' Actions.
 
-## Targets
+### Targets
 
 A target is one cluster, reached over SSH. Add, edit and switch targets off in
 **Settings** (the gear, or `⌘,`):
@@ -88,18 +163,19 @@ beside it as `history.jsonl`.
 
 ## Run
 
-**Desktop app, downloaded.** Get it from
-[Releases](https://github.com/nirtuttnauer/pitwall/releases). It updates itself from there
-(you click to install). The macOS build isn't notarized by Apple, so the first time,
-right-click the app and choose **Open**, or run `xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
-
-**Desktop app, from source (macOS or Linux).** Also needs [Rust](https://rustup.rs).
+**Desktop app, from source (macOS or Linux).** Needs Node 22+ and [Rust](https://rustup.rs).
 
 ```bash
 npm install
 npm run dev      # run it
 npm run build    # make Pitwall.app in src-tauri/target/release/bundle/macos
 ```
+
+**Desktop app, downloaded.** Builds are published on
+[Releases](https://github.com/nirtuttnauer/pitwall/releases), and the app updates itself
+from there (you click to install). The macOS build isn't notarized by Apple, so the first
+time, right-click the app and choose **Open**, or run
+`xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
 
 **In a browser.** `npm install` once, then:
 
@@ -114,28 +190,39 @@ history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.
 Run only one of the two at a time against the same folder.
 
-## Tests
+## Troubleshooting
+
+The dashboard shows each target's error under its name. Common ones:
+
+| Error | Fix |
+| ----- | --- |
+| `Permission denied (publickey)` or `Host key verification failed` | Run `ssh my-pi` once by hand to accept the host key and check your key is loaded (`ssh-add -l`). |
+| `… can't read /etc/rancher/k3s/k3s.yaml` | Copy the kubeconfig to `~/.kube/config` (step 3 above). |
+| `No runner scale sets … is Actions Runner Controller installed?` | Install ARC and a scale set, or point the target at the right cluster. |
+| A target works but shows no jobs | The runner label must match your workflows' `runs-on`, and `gh` needs access to those repos. |
+| No CPU or memory on nodes | metrics-server isn't running; everything else still works. |
+
+## Working on Pitwall
 
 ```bash
-npm test
-```
-
-Lints, type-checks and builds the page, then runs the JavaScript tests (`test/`, Node's
-built-in runner) and the Rust tests. CI runs the same on every push.
-
-```bash
+npm test          # lint, type-check, build the page, then the JavaScript and Rust tests
 npm run lint      # formatting, import order and lint rules (Biome), without changing anything
 npm run format    # the same, fixing what it can
 ```
 
-One commit reformatted every file. To keep `git blame` pointing at the change that wrote
-each line, tell git to skip it:
+CI runs `npm test` on every push. One commit reformatted every file; to keep `git blame`
+pointing at the change that wrote each line, tell git to skip it:
 
 ```bash
 git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
-## Layout
+[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules and how to release.
+
+<details>
+<summary><b>Where everything lives</b></summary>
+
+<br>
 
 - `src/` — the logic, in plain JavaScript with tests: `poller.js` (shared by both versions),
   `model.js` (bays, ETAs, timeline, metrics), `insights.js`, `history.js` (stored history),
@@ -165,17 +252,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   targets and runs actions through `/api/config` and `/api/action` (accepted only from
   this page)
 
-## Troubleshooting
-
-The dashboard shows each target's error under its name. Common ones:
-
-| Error | Fix |
-| ----- | --- |
-| `Permission denied (publickey)` or `Host key verification failed` | Run `ssh my-pi` once by hand to accept the host key and check your key is loaded (`ssh-add -l`). |
-| `… can't read /etc/rancher/k3s/k3s.yaml` | Copy the kubeconfig to `~/.kube/config` (step 3 above). |
-| `No runner scale sets … is Actions Runner Controller installed?` | Install ARC and a scale set, or point the target at the right cluster. |
-| A target works but shows no jobs | The runner label must match your workflows' `runs-on`, and `gh` needs access to those repos. |
-| No CPU or memory on nodes | metrics-server isn't running; everything else still works. |
+</details>
 
 ## License
 
