@@ -36,18 +36,20 @@ export const changeKey = (j: { repoFull: string; pr?: number | null; branch: str
 
 /** Newest change first; within a change, newest run first. */
 export function groupChanges(jobs: Job[]): Change[] {
-  const changes = new Map<string, Change & { byRun: Map<number, Run> }>();
+  const changes = new Map<string, Change>();
+  const runs = new Map<string, Run>(); // by change and run id
   for (const j of jobs) {
     const key = changeKey(j);
     let c = changes.get(key);
     if (!c) {
-      c = { key, repo: j.repo, repoFull: j.repoFull, branch: j.branch, pr: j.pr ?? null, runs: [], byRun: new Map() };
+      c = { key, repo: j.repo, repoFull: j.repoFull, branch: j.branch, pr: j.pr ?? null, runs: [] };
       changes.set(key, c);
     }
-    let run = c.byRun.get(j.runId);
+    const runKey = `${key}/${j.runId}`;
+    let run = runs.get(runKey);
     if (!run) {
       run = { id: j.runId, title: j.title, at: Date.parse(j.createdAt), jobs: [], kind: "cancelled" };
-      c.byRun.set(j.runId, run);
+      runs.set(runKey, run);
       c.runs.push(run);
     }
     run.jobs.push(j);
