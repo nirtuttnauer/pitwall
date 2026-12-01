@@ -49,10 +49,12 @@ export const changeName = (c: Change) => (c.pr ? `#${c.pr}` : c.branch);
  * When a waiting job should start, in words. The range comes from how quick and how slow
  * the jobs ahead of it have been; a narrow one is given as a single figure.
  */
-export function startsIn(q: Pick<QueueItem, "startsAt" | "startsLow" | "startsHigh">, now: number, allBusy: boolean) {
+/** short: just the time ("~8m", "40m–1h 17m"), for a column that is all start times. */
+export function startsIn(q: Pick<QueueItem, "startsAt" | "startsLow" | "startsHigh">, now: number, allBusy: boolean, short = false) {
   const d = q.startsAt - now;
   // With every bay busy, a start "now" really means "whenever one finishes".
   if (d < 45e3) return allBusy ? "when a bay frees up" : "next up";
   const low = Math.max(60e3, q.startsLow - now), high = q.startsHigh - now;
-  return high - low < 5 * 60e3 || approx(low) === approx(high) ? `in ~${approx(d)}` : `in ${approx(low)}–${approx(high)}`;
+  const time = high - low < 5 * 60e3 || approx(low) === approx(high) ? `~${approx(d)}` : `${approx(low)}–${approx(high)}`;
+  return short ? time : `in ${time}`;
 }

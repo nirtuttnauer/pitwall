@@ -33,25 +33,28 @@ export function StatusLine({ m, now }: { m: Model; now: number }) {
   const wait = q.length ? now - Math.min(...q.map((x) => x.since)) : 0;
   const last = m.lastFinished;
   const n = "font-semibold text-foreground tabular-nums";
-  const Sep = () => <span className="text-border" aria-hidden="true">|</span>;
+  // Each part carries its divider on the left, and the row is shifted so the first divider of
+  // every line falls outside: however the parts wrap, no divider is left dangling.
+  const part = "border-l pl-3 ml-3";
+  const nextText = next ? startsIn(next, now, free <= 0) : "";
   return (
-    <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[15px] text-muted-foreground">
-      <span><b className={n}>{m.runningCount} of {m.totalSlots}</b> bays busy</span>
-      {m.loading ? <Skeleton className="h-4 w-56 self-center" /> : (
-        <>
-          <Sep />
-          {q.length
-            ? <span><b className={n}>{q.length}</b> waiting, oldest <b className={n}>{wait >= 60e3 ? approx(wait) : dur(wait)}</b>{next && <>, {startsIn(next, now, free <= 0).replace(/^in /, "next in ")}</>}</span>
-            : <span>nothing waiting</span>}
-          {last && (
-            <>
-              <Sep />
-              <span className="min-w-0 truncate">last: <b className={cn("font-semibold", last.kind === "success" ? "text-pass-ink" : last.kind === "failure" ? "text-fail-ink" : "text-foreground")}>{label(last.kind)}</b>{" "}
+    <div className="overflow-hidden">
+      <p className="-ml-[25px] flex flex-wrap items-baseline gap-y-1 text-[15px] text-muted-foreground">
+        <span className={part}><b className={n}>{m.runningCount} of {m.totalSlots}</b> bays busy</span>
+        {m.loading ? <span className={part}><Skeleton className="inline-block h-4 w-56 align-middle" /></span> : (
+          <>
+            <span className={part}>
+              {q.length
+                ? <><b className={n}>{q.length}</b> waiting, oldest <b className={n}>{wait >= 60e3 ? approx(wait) : dur(wait)}</b>{nextText !== "next up" && <>, next {nextText}</>}</>
+                : "nothing waiting"}
+            </span>
+            {last && (
+              <span className={cn(part, "min-w-0 truncate")}>last: <b className={cn("font-semibold", last.kind === "success" ? "text-pass-ink" : last.kind === "failure" ? "text-fail-ink" : "text-foreground")}>{label(last.kind)}</b>{" "}
                 {last.repo} · <ExtLink href={last.url}>{last.name}</ExtLink>, {ago(Date.parse(last.completedAt!), now)}</span>
-            </>
-          )}
-        </>
-      )}
-    </p>
+            )}
+          </>
+        )}
+      </p>
+    </div>
   );
 }

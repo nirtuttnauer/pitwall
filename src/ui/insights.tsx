@@ -90,7 +90,8 @@ function DailyTable({ days }: { days: Day[] }) {
   );
 }
 
-const Empty = ({ children }: { children: React.ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
+/** A section with nothing to show yet says so in one quiet line, without a box around it. */
+const Empty = ({ children }: { children: React.ReactNode }) => <p className="text-[13px] text-muted-foreground">{children}</p>;
 /** A list row; when GitHub still lists a matching job, the row opens that job's log. */
 function Row({ children, repo, job, failedOnly }: { children: React.ReactNode; repo?: string; job?: string; failedOnly?: boolean }) {
   const target = repo && job ? latestJob(repo, job, failedOnly) : null;
@@ -118,7 +119,7 @@ function Steps({ ins }: { ins: Data }) {
   if (!ins.steps.length) return <Empty>Step timings appear once the same job has passed twice.</Empty>;
   const top = Math.max(...ins.steps.map((s) => s.p50));
   return (
-    <ul>{ins.steps.map((s) => {
+    <ul>{ins.steps.slice(0, 6).map((s) => {
       const moved = Number.isFinite(s.before) && Math.abs(s.p50 - s.before) > s.before * 0.1;
       return (
         <Row key={`${s.repo}/${s.job}/${s.step}`} repo={s.repo} job={s.job}>
@@ -165,7 +166,7 @@ function Hours({ ins }: { ins: Data }) {
 }
 
 function Usage({ ins }: { ins: Data }) {
-  if (!ins.usage.length) return <Card><CardContent><Empty>CPU and memory per job appear after Pitwall has watched a job run from start to finish.</Empty></CardContent></Card>;
+  if (!ins.usage.length) return <Empty>CPU and memory per job appear after Pitwall has watched a job run from start to finish.</Empty>;
   return (
     <Card className="overflow-hidden py-0">
       <Table>
@@ -187,7 +188,7 @@ const HOUR = 3600e3;
 function Health({ samples, now }: { samples: Sample[]; now: number }) {
   const from = Math.floor((now - 47 * HOUR) / HOUR) * HOUR;
   const recent = samples.filter((s) => s.t >= from);
-  if (recent.length < 10) return <Card><CardContent><Empty>Runner health appears after Pitwall has watched the host for a little while: it takes one sample a minute.</Empty></CardContent></Card>;
+  if (recent.length < 10) return <Empty>Runner health appears after Pitwall has watched the host for a little while: it takes one sample a minute.</Empty>;
   const hours = Array.from({ length: 48 }, (_, i) => {
     const start = from + i * HOUR, inside = recent.filter((s) => s.t >= start && s.t < start + HOUR);
     const max = (xs: (number | undefined)[]) => { const v = xs.filter((x): x is number => Number.isFinite(x)); return v.length ? Math.max(...v) : null; };
@@ -215,7 +216,7 @@ function Health({ samples, now }: { samples: Sample[]; now: number }) {
 
 /** What to fix first: failures ranked by the bay time they burned. */
 function FixFirst({ list }: { list: Fix[] }) {
-  if (!list.length) return <Card><CardContent><Empty>No failures in the last 30 days.</Empty></CardContent></Card>;
+  if (!list.length) return <Empty>No failures in the last 30 days.</Empty>;
   return (
     <Card><CardContent>
       <ul>{list.slice(0, 6).map((g) => (
@@ -239,9 +240,9 @@ function FixFirst({ list }: { list: Fix[] }) {
 
 /** The same 30 days of jobs replayed through more bays. It reports; it changes nothing. */
 function MoreBays({ history, bays, nodeMem, now }: { history: HistoryRecord[]; bays: number; nodeMem: number; now: number }) {
-  if (!bays) return <Card><CardContent><Empty>Waiting for the cluster to say how many bays it has.</Empty></CardContent></Card>;
+  if (!bays) return <Empty>Waiting for the cluster to say how many bays it has.</Empty>;
   const rows = [bays, bays + 1, bays + 2].map((n) => ({ n, ...replay(history, n, now, { nodeMem: nodeMem || NaN }) }));
-  if (rows[0].jobs < 10) return <Card><CardContent><Empty>This needs at least ten finished jobs in history.</Empty></CardContent></Card>;
+  if (rows[0].jobs < 10) return <Empty>This needs at least ten finished jobs in history.</Empty>;
   return (
     <Card className="gap-0 overflow-hidden py-0">
       <Table>
@@ -297,10 +298,10 @@ const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: {
       </Section>
       <div className="grid items-start gap-x-6 gap-y-7 @3xl/main:grid-cols-2">
         <div className="grid gap-7">
-          <Section title="Flaky jobs" note="failed and passed on the same commit"><Card><CardContent><Flaky ins={ins} now={now} /></CardContent></Card></Section>
+          <Section title="Flaky jobs" note="failed and passed on the same commit">{ins.flaky.length ? <Card><CardContent><Flaky ins={ins} now={now} /></CardContent></Card> : <Empty>None: nothing both failed and passed on the same commit.</Empty>}</Section>
           <Section title="When jobs wait" note="by hour a job was queued"><Card><CardContent><Hours ins={ins} /></CardContent></Card></Section>
         </div>
-        <Section title="Slowest steps" note="typical time in passing jobs"><Card><CardContent><Steps ins={ins} /></CardContent></Card></Section>
+        <Section title="Slowest steps" note="typical time in passing jobs">{ins.steps.length ? <Card><CardContent><Steps ins={ins} /></CardContent></Card> : <Empty>Step timings appear once the same job has passed twice.</Empty>}</Section>
       </div>
       <Section title="Runner health" note="the last two days"><Health samples={samples} now={now} /></Section>
       <Section title="More bays?" note="the last 30 days replayed"><MoreBays history={history} bays={bays} nodeMem={nodeMem} now={now} /></Section>

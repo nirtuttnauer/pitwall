@@ -178,7 +178,7 @@ function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?
         <span className="text-xs text-muted-foreground">{m ? queueSummary(m) : ""}</span>
         {onClose && <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Hide the queue" onClick={onClose}><X /></Button>}
       </div>
-      <p className="px-5 py-3 text-xs text-muted-foreground">Oldest first. Start times are estimates from each job's typical run.</p>
+      <p className="px-5 py-3 text-xs text-muted-foreground">Oldest first. The time beside each job is when it should start, estimated from how long the jobs ahead of it usually take.</p>
       {m && <Queue m={m} now={now} />}
     </>
   );

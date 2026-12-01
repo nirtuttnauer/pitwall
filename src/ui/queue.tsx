@@ -31,15 +31,16 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                 {/* Only the push at the head of the queue turns red; a column of red says nothing. */}
                 <span className={cn("ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums", i === 0 && waited > 3600e3 && "text-fail-ink")}>waiting {approx(waited)}</span>
               </div>
-              <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
-                <span className="min-w-0 flex-1 truncate" title={j.event.replace("_", " ")}>{j.title}</span>
-                <span className="opacity-0 transition-opacity group-focus-within/push:opacity-100 group-hover/push:opacity-100 has-[[data-armed]]:opacity-100"><ActionButton action="cancelRun" job={j} /></span>
+              {/* Cancel lies over the end of the title on hover, so it takes no room the rest of the time. */}
+              <div className="relative mt-0.5 text-xs text-muted-foreground">
+                <div className="truncate" title={j.event.replace("_", " ")}>{j.title}</div>
+                <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center bg-background pl-2 opacity-0 transition-opacity group-focus-within/push:pointer-events-auto group-focus-within/push:opacity-100 group-hover/push:pointer-events-auto group-hover/push:opacity-100 has-[[data-armed]]:pointer-events-auto has-[[data-armed]]:opacity-100"><ActionButton action="cancelRun" job={j} /></span>
               </div>
               <ul className="mt-2 grid gap-1 border-t border-dashed pt-2">
                 {items.map((item) => (
                   <li key={item.job.id} className="flex justify-between gap-3 text-xs whitespace-nowrap">
                     <ExtLink href={item.job.url} className="min-w-0 truncate">{item.job.name}</ExtLink>
-                    <span className="shrink-0 text-muted-foreground">{startsIn(item, now, allBusy)}</span>
+                    <span className="shrink-0 text-muted-foreground tabular-nums">{startsIn(item, now, allBusy, true)}</span>
                   </li>
                 ))}
               </ul>
