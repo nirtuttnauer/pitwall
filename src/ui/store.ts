@@ -7,6 +7,7 @@ import { emptyConfig, validateConfig } from "../config.js";
 import { runAction } from "../actions.js";
 import { sections } from "../log.js";
 import { runnerPodFor } from "../livelog.js";
+import { failureReasons, REASON_LABEL } from "../reasons.js";
 import { kind, stepInfo, runMs } from "../model.js";
 import { dur } from "../format.js";
 import { saveTheme, savedTheme } from "./theme";
@@ -43,6 +44,10 @@ export interface State {
   log: LogView | null;
   /** Finished-job records, for estimates; refreshed every few minutes. */
   history: unknown[];
+  /** The hosts' health samples, refreshed with history. */
+  health: unknown[];
+  /** Why failed jobs failed, where history and health can tell: job id -> "starved" | "flaky" | "broken". */
+  reasons: Record<number, string>;
   /** The Pull requests screen: its filter, search and opened rows, kept while you are elsewhere. */
   prs: { filter: string; search: string; open: string[]; focus: string | null };
   /** The pull request (or branch) being followed: a key from changeKey(), or null. */
@@ -72,6 +77,8 @@ let state: State = {
   notify: ((n) => (n === "failures" || n === "off" ? n : "all"))(saved.get("pitwall:notify", "all")),
   log: null,
   history: [],
+  health: [],
+  reasons: {},
   prs: { filter: "all", search: "", open: [], focus: null },
   followed: saved.get("pitwall:followed", "") || null,
   sweeping: false,
@@ -236,7 +243,9 @@ export async function start() {
   const first = !config.targets.length ? { screen: "settings" as Screen, targetDialog: "new" as const } : {};
   set({ config, demo: !!demo, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
   source.begin?.();
-  const loadHistory = () => source.readHistory().then((history) => set({ history })).catch(() => {});
+  const loadHistory = () => Promise.all([source.readHistory(), source.readHealth()])
+    .then(([history, health]) => set({ history, health, reasons: Object.fromEntries(failureReasons(history as never[], health as never[])) }))
+    .catch(() => {});
   loadHistory();
   setInterval(loadHistory, 5 * 60_000);
   setupNotifications();
@@ -513,10 +522,13 @@ function notifyFinished(data: RawState) {
       if (first || !notifyReady || state.notify === "off" || !(prev === "running" || prev === "queued")) continue;
       if (k !== "failure" && !(k === "success" && state.notify === "all")) continue;
       const failedAt = stepInfo(j)?.failed;
+      // The reason, if the history so far and the host's health can already tell.
+      const record = { id: j.id, repo: full, name: j.name, branch: j.branch, sha: (j as any).sha, target: (j as any).targetId, result: j.conclusion, failed: failedAt, started: Date.parse(j.startedAt ?? ""), completed: Date.parse(j.completedAt ?? "") };
+      const why = k === "failure" ? failureReasons([...(state.history as never[]), record as never], state.health as never[]).get(j.id) : undefined;
       tauri.core.invoke("plugin:notification|notify", {
         options: {
           title: `${k === "success" ? "Passed" : "Failed"}: ${full.split("/")[1]} · ${j.name}`,
-          body: k === "failure" && failedAt ? `Failed at ${failedAt} · ${j.branch}` : `${j.branch} · ran ${dur(runMs(j))}`,
+          body: k === "failure" && failedAt ? `Failed at ${failedAt}${why ? ` (${(REASON_LABEL as Record<string, string>)[why]})` : ""} · ${j.branch}` : `${j.branch} · ran ${dur(runMs(j))}`,
         },
       }).catch(() => {});
     }

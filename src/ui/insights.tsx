@@ -15,7 +15,9 @@ import { StatCard } from "./headline";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { latestJob, now as storeNow, openLog, readHistory } from "./store";
+import { failureReasons, fixFirst, REASON_LABEL } from "../reasons.js";
+import { replay } from "../whatif.js";
+import { latestJob, now as storeNow, openLog, readHealth, readHistory } from "./store";
 import type { Insights as Data, Summary } from "./types";
 
 const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
@@ -38,9 +40,10 @@ function Trend({ title, pick, fmt, higherIsBetter, ins }: { title: string; pick:
   return <StatCard title={`${title} · last ${ins.half} days`} value={Number.isFinite(cur) ? fmt(cur) : "—"} note={note} />;
 }
 
-/** One measure per day as thin bars on its own scale. */
-function Daily({ title, days, pick, fmt }: { title: string; days: Day[]; pick: (d: Day) => number; fmt: (x: number) => string }) {
-  const rows = days.map((d) => ({ day: dayLabel(d.day), v: Number.isFinite(pick(d)) ? pick(d) : null, d }));
+interface BarRow { label: string; v: number | null; note: string }
+
+/** One measure over time as thin bars on its own scale. */
+function Bars({ title, rows, fmt, none }: { title: string; rows: BarRow[]; fmt: (x: number) => string; none: string }) {
   const top = Math.max(0, ...rows.map((r) => r.v ?? 0));
   return (
     <figure className="min-w-0">
@@ -48,15 +51,15 @@ function Daily({ title, days, pick, fmt }: { title: string; days: Day[]; pick: (
       <ChartContainer config={series} className="aspect-auto h-32 w-full">
         <BarChart data={rows} margin={{ left: 0, right: 0, top: 4, bottom: 0 }} accessibilityLayer>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={6} minTickGap={28} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={6} minTickGap={28} />
           <ChartTooltip cursor={{ fill: "var(--muted)" }} content={({ active, payload }) => {
-            const row = active ? (payload?.[0]?.payload as (typeof rows)[number] | undefined) : undefined;
+            const row = active ? (payload?.[0]?.payload as BarRow | undefined) : undefined;
             if (!row) return null;
             return (
               <div className="grid gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md">
-                <span className="text-muted-foreground">{row.day}</span>
-                <b className="text-sm tabular-nums">{row.v === null ? "no jobs" : fmt(row.v)}</b>
-                <span className="text-muted-foreground">{row.d.jobs} job{row.d.jobs === 1 ? "" : "s"}{row.d.failed ? `, ${row.d.failed} failed` : ""}</span>
+                <span className="text-muted-foreground">{row.label}</span>
+                <b className="text-sm tabular-nums">{row.v === null ? none : fmt(row.v)}</b>
+                {row.note && <span className="text-muted-foreground">{row.note}</span>}
               </div>
             );
           }} />
@@ -65,6 +68,12 @@ function Daily({ title, days, pick, fmt }: { title: string; days: Day[]; pick: (
       </ChartContainer>
     </figure>
   );
+}
+
+/** One measure per day. */
+function Daily({ title, days, pick, fmt }: { title: string; days: Day[]; pick: (d: Day) => number; fmt: (x: number) => string }) {
+  const rows = days.map((d) => ({ label: dayLabel(d.day), v: Number.isFinite(pick(d)) ? pick(d) : null, note: `${d.jobs} job${d.jobs === 1 ? "" : "s"}${d.failed ? `, ${d.failed} failed` : ""}` }));
+  return <Bars title={title} rows={rows} fmt={fmt} none="no jobs" />;
 }
 
 function DailyTable({ days }: { days: Day[] }) {
@@ -173,8 +182,90 @@ function Usage({ ins }: { ins: Data }) {
   );
 }
 
+interface Sample { t: number; target: string; load?: number; temp?: number; under?: boolean; restarts?: number }
+const HOUR = 3600e3;
+
+/** The last two days of the hosts' health, hour by hour: the worst load and temperature in each. */
+function Health({ samples, now }: { samples: Sample[]; now: number }) {
+  const from = Math.floor((now - 47 * HOUR) / HOUR) * HOUR;
+  const recent = samples.filter((s) => s.t >= from);
+  if (recent.length < 10) return <Card><CardContent><Empty>Runner health appears after Pitwall has watched the host for a little while: it takes one sample a minute.</Empty></CardContent></Card>;
+  const hours = Array.from({ length: 48 }, (_, i) => {
+    const start = from + i * HOUR, inside = recent.filter((s) => s.t >= start && s.t < start + HOUR);
+    const max = (xs: (number | undefined)[]) => { const v = xs.filter((x): x is number => Number.isFinite(x)); return v.length ? Math.max(...v) : null; };
+    return { label: new Date(start).toLocaleString([], { weekday: "short", hour: "numeric" }), load: max(inside.map((s) => s.load)), temp: max(inside.map((s) => s.temp)), under: inside.some((s) => s.under), n: inside.length };
+  });
+  // The service manager's restart counter only moves when k3s was restarted.
+  let restarts = 0;
+  const counts = recent.filter((s) => Number.isFinite(s.restarts)).sort((a, b) => a.t - b.t);
+  for (let i = 1; i < counts.length; i++) if (counts[i].target === counts[i - 1].target && counts[i].restarts !== counts[i - 1].restarts) restarts++;
+  const watched = hours.filter((h) => h.n).length, under = hours.filter((h) => h.under).length;
+  const note = (h: (typeof hours)[number]) => (h.under ? "under-voltage" : "");
+  return (
+    <Card><CardContent>
+      <div className="grid gap-6 @3xl/main:grid-cols-2">
+        <Bars title="Highest load per core, by hour" rows={hours.map((h) => ({ label: h.label, v: h.load, note: note(h) }))} fmt={(x) => x.toFixed(1)} none="not watched" />
+        <Bars title="Highest temperature, by hour" rows={hours.map((h) => ({ label: h.label, v: h.temp, note: note(h) }))} fmt={(x) => `${Math.round(x)}°`} none="not watched" />
+      </div>
+      <p className="mt-4 text-xs text-muted-foreground">
+        In the {watched} hour{watched === 1 ? "" : "s"} watched: k3s restarted <b className={restarts ? "text-fail-ink" : "text-foreground"}>{restarts} time{restarts === 1 ? "" : "s"}</b>
+        {" "}and the host reported under-voltage in <b className={under ? "text-run-ink" : "text-foreground"}>{under} of them</b>. A load per core above 1 means jobs are waiting for CPU.
+      </p>
+    </CardContent></Card>
+  );
+}
+
+/** What to fix first: failures ranked by the bay time they burned. */
+function FixFirst({ list }: { list: ReturnType<typeof fixFirst> }) {
+  if (!list.length) return <Card><CardContent><Empty>No failures in the last 30 days.</Empty></CardContent></Card>;
+  return (
+    <Card><CardContent>
+      <ul>{list.slice(0, 6).map((g) => (
+        <Row key={`${g.repo}/${g.name}/${g.step}`} repo={g.repo} job={g.name} failedOnly>
+          <div className="min-w-0">
+            <b>{repoName(g.repo)}</b> · {g.name}
+            <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              <span>{g.step ? `fails at ${g.step}` : "fails before its first step"}</span>
+              {g.reason && <span className="rounded-md border px-1.5 text-[11px] leading-[18px]">{(REASON_LABEL as Record<string, string>)[g.reason]}</span>}
+            </div>
+          </div>
+          <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
+            <span className="text-[13px] tabular-nums">{dur(g.lostMs)} of bay time</span>
+            <span className="text-muted-foreground">{g.count} failure{g.count === 1 ? "" : "s"}</span>
+          </div>
+        </Row>
+      ))}</ul>
+    </CardContent></Card>
+  );
+}
+
+/** The same 30 days of jobs replayed through more bays. It reports; it changes nothing. */
+function MoreBays({ history, bays, nodeMem, now }: { history: unknown[]; bays: number; nodeMem: number; now: number }) {
+  if (!bays) return <Card><CardContent><Empty>Waiting for the cluster to say how many bays it has.</Empty></CardContent></Card>;
+  const rows = [bays, bays + 1, bays + 2].map((n) => ({ n, ...replay(history as never[], n, now, { nodeMem: nodeMem || NaN }) }));
+  if (rows[0].jobs < 10) return <Card><CardContent><Empty>This needs at least ten finished jobs in history.</Empty></CardContent></Card>;
+  return (
+    <Card className="gap-0 overflow-hidden py-0">
+      <Table>
+        <TableHeader className="bg-muted/50"><TableRow className="hover:bg-transparent"><TableHead className="pl-4">Bays</TableHead><TableHead className="text-right">Typical wait</TableHead><TableHead className="text-right">Slowest 10% wait</TableHead><TableHead className="pr-4 text-right">Starts over the node's memory</TableHead></TableRow></TableHeader>
+        <TableBody>
+          {rows.map((r, i) => (
+            <TableRow key={r.n} className="h-11 tabular-nums">
+              <TableCell className="pl-4"><b>{r.n}</b>{i === 0 && <span className="text-muted-foreground"> · as now</span>}</TableCell>
+              <TableCell className="text-right">{dur(r.waitP50)}</TableCell>
+              <TableCell className="text-right">{dur(r.waitP90)}</TableCell>
+              <TableCell className={"pr-4 text-right " + (r.memOver > 0.05 ? "text-fail-ink" : "")}>{pct(r.memOver)}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      <p className="border-t px-4 py-3 text-xs text-muted-foreground">{rows[0].jobs} jobs from the last 30 days, each taking as long as it really did. On an overloaded host more bays also make every job slower, which this does not count, so read the gains as a best case.</p>
+    </Card>
+  );
+}
+
 // Charts don't need the clock, so this redraws only when history is re-read.
-const View = memo(function View({ ins, now }: { ins: Data; now: number }) {
+const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: { ins: Data; now: number; history: unknown[]; samples: Sample[]; bays: number; nodeMem: number }) {
   if (!ins.total.jobs) {
     return <Card><CardHeader><CardTitle>No history yet</CardTitle><CardDescription>Pitwall records each job as it finishes. Trends, flaky jobs and slow steps appear here as history builds up.</CardDescription></CardHeader></Card>;
   }
@@ -190,6 +281,9 @@ const View = memo(function View({ ins, now }: { ins: Data; now: number }) {
         <Trend title="Typical wait" pick={(s) => s.waitP50} fmt={dur} higherIsBetter={false} ins={ins} />
         <Trend title="Typical run" pick={(s) => s.runP50} fmt={dur} higherIsBetter={false} ins={ins} />
       </div>
+      <Section title="Fix first" note="failures in the last 30 days, by the bay time they burned">
+        <FixFirst list={fixFirst(history as never[], failureReasons(history as never[], samples as never[]), now)} />
+      </Section>
       {ins.etaError.jobs >= 5 && (
         <p className="-mt-3 text-xs text-muted-foreground">Start estimates in the queue were off by a typical {dur(ins.etaError.typical)}, over {ins.etaError.jobs} jobs that waited.</p>
       )}
@@ -210,18 +304,20 @@ const View = memo(function View({ ins, now }: { ins: Data; now: number }) {
         </div>
         <Section title="Slowest steps" note="typical time in passing jobs"><Card><CardContent><Steps ins={ins} /></CardContent></Card></Section>
       </div>
+      <Section title="Runner health" note="the last two days"><Health samples={samples} now={now} /></Section>
+      <Section title="More bays?" note="the last 30 days replayed"><MoreBays history={history} bays={bays} nodeMem={nodeMem} now={now} /></Section>
       <Section title="What jobs use" note="sampled from the runner pod while it ran"><Usage ins={ins} /></Section>
     </>
   );
 });
 
-export function Insights() {
-  const [view, setView] = useState<{ ins: Data; now: number } | { failed: string } | null>(null);
+export function Insights({ bays, nodeMem }: { bays: number; nodeMem: number }) {
+  const [view, setView] = useState<{ ins: Data; now: number; history: unknown[]; samples: Sample[] } | { failed: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    const load = () => readHistory()
-      .then((history) => { if (live) setView({ ins: buildInsights(history, storeNow()) as unknown as Data, now: storeNow() }); })
+    const load = () => Promise.all([readHistory(), readHealth()])
+      .then(([history, samples]) => { if (live) setView({ ins: buildInsights(history, storeNow()) as unknown as Data, now: storeNow(), history, samples: samples as Sample[] }); })
       .catch((e) => { if (live) setView({ failed: String(e?.message ?? e) }); });
     load();
     const timer = setInterval(load, 60_000);
@@ -244,5 +340,5 @@ export function Insights() {
       </Card>
     );
   }
-  return <View ins={view.ins} now={view.now} />;
+  return <View ins={view.ins} now={view.now} history={view.history} samples={view.samples} bays={bays} nodeMem={nodeMem} />;
 }

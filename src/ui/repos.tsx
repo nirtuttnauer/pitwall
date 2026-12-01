@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ago, dur, pct } from "../format.js";
 import { runMs, stepInfo, waitMs } from "../model.js";
-import { ExtLink, JobActions, KIND_FILL, StatusBadge, label } from "./bits";
+import { ExtLink, JobActions, KIND_FILL, Reason, StatusBadge, label } from "./bits";
 import { setQueueOpen } from "./store";
 import type { Job, Model, Repo } from "./types";
 
@@ -41,6 +41,7 @@ export function JobRow({ j, now, branch = true }: { j: Job; now: number; branch?
       <div className={cn("flex min-w-0 items-baseline gap-2 whitespace-nowrap", !branch && "col-span-2", dim)}>
         <ExtLink href={j.url} className="truncate font-medium">{j.name}</ExtLink>
         {failed && <span className="truncate text-fail-ink">at {failed}</span>}
+        <Reason job={j} />
       </div>
       {branch && <span className={cn("truncate font-mono text-xs text-muted-foreground", dim)} title={j.title}>{j.branch}</span>}
       <span className={cn("hidden text-right text-xs text-muted-foreground tabular-nums @4xl/main:block", dim)}>{never ? "never started" : j.kind === "queued" ? `waiting ${dur(now - Date.parse(j.createdAt))}` : `waited ${dur(waitMs(j))}`}</span>

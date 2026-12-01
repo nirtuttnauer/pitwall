@@ -223,7 +223,7 @@ export function App() {
             <div id="content" className="@container/main min-w-0 flex-1 overflow-y-auto">
               <div className="mx-auto grid w-full max-w-[1160px] grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6">
                 {alerts.map((text, i) => <Alert key={i} variant="destructive"><AlertDescription>{text}</AlertDescription></Alert>)}
-                {s.screen === "settings" ? <SettingsScreen m={m} /> : s.screen === "insights" ? <Insights /> : s.screen === "prs" ? m && <PullRequestsScreen m={m} now={now} /> : m && <NowScreen s={s} m={m} now={now} />}
+                {s.screen === "settings" ? <SettingsScreen m={m} /> : s.screen === "insights" ? <Insights bays={m?.targets.some((T) => T.ok) ? m.totalSlots : 0} nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))} /> : s.screen === "prs" ? m && <PullRequestsScreen m={m} now={now} /> : m && <NowScreen s={s} m={m} now={now} />}
               </div>
             </div>
             {wide && s.queueOpen && <aside aria-label="Queue" className="flex w-[330px] shrink-0 flex-col overflow-y-auto border-l"><QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} /></aside>}

@@ -15,7 +15,7 @@ npm run dev     # the desktop app (needs Rust; run npm install first)
 
 ## Where things go
 
-- Data in, numbers out: `src/poller.js` fetches, `src/model.js` and `src/insights.js`
+- Data in, numbers out: `src/poller.js` fetches; `src/model.js`, `src/insights.js`, `src/reasons.js`, `src/whatif.js` and `src/health.js`
   compute. They are plain functions with tests in `test/`. Add a test with any change there.
 - The interface is React and TypeScript in `src/ui/`, built with Vite: `store.ts` holds
   state and side effects, `app.tsx` is the shell, and each screen part has its own file.
