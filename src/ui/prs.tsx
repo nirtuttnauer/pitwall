@@ -12,7 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
-import { ActionButton, ExtLink, KeyHint, KIND_FILL, label } from "./bits";
+import { ActionButton, ExtLink, KeyHint, KIND_FILL, KIND_INK, label } from "./bits";
 import { type Change, groupChanges, type Run } from "./changes";
 import { JobRow } from "./repos";
 import { setFollowed, setPrs, togglePr, useStore } from "./store";
@@ -35,13 +35,6 @@ const STATE_ICON: Record<Run["kind"], string> = {
   success: "text-pass",
   queued: "text-muted-foreground",
   cancelled: "text-muted-foreground/60",
-};
-const STATE_WORD: Record<Run["kind"], string> = {
-  running: "text-run-ink",
-  failure: "text-fail-ink",
-  success: "text-pass-ink",
-  queued: "text-foreground/80",
-  cancelled: "text-muted-foreground",
 };
 
 /** One square per job in a run, so its shape is readable before opening it. */
@@ -122,7 +115,7 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
             )}
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-            <span className={cn("shrink-0 font-medium", STATE_WORD[latest.kind])}>{label(latest.kind)}</span>
+            <span className={cn("shrink-0 font-medium", KIND_INK[latest.kind])}>{label(latest.kind)}</span>
             <span className="shrink-0 font-medium text-foreground/80">{c.repo}</span>
             <span className="truncate font-mono">{c.branch}</span>
             {c.runs.length > 1 && <span className="shrink-0">· {c.runs.length} runs</span>}

@@ -1,6 +1,6 @@
 // The app shell: sidebar, header, the current screen, and the queue beside it.
 
-import { ChartColumn, Download, Gauge, GitPullRequest, Keyboard, ListOrdered, Settings, X } from "lucide-react";
+import { ListOrdered, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -8,64 +8,26 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import {
-  Sidebar,
-  SidebarContent,
-  SidebarFooter,
-  SidebarGroup,
-  SidebarGroupContent,
-  SidebarHeader,
-  SidebarInset,
-  SidebarMenu,
-  SidebarMenuAction,
-  SidebarMenuBadge,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarProvider,
-  SidebarSeparator,
-  SidebarTrigger,
-  useSidebar,
-} from "@/components/ui/sidebar";
+import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
-import { Helmet, Legend, Section } from "./bits";
-import { groupChanges } from "./changes";
-import { LogDialog, ShortcutsDialog } from "./dialogs";
+import { Legend, Section } from "./bits";
+import { isStale, STALE_MS, useNow } from "./clock";
+import { LogDialog } from "./dialogs";
 import { Insights } from "./insights";
 import { buildModel } from "./logic";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
 import { Repos } from "./repos";
-import { Fleet, NodeVitals } from "./runners";
+import { Fleet } from "./runners";
 import { SettingsScreen } from "./settings";
-import {
-  installUpdate,
-  openSettings,
-  type State,
-  setQueueOpen,
-  setScreen,
-  setShortcutsOpen,
-  setWindow,
-  tauri,
-  updateChrome,
-  useStore,
-} from "./store";
+import { ShortcutsDialog, useShortcuts } from "./shortcuts";
+import { AppSidebar } from "./sidebar";
+import { type State, setQueueOpen, setWindow, tauri, updateChrome, useStore } from "./store";
 import type { Model, WindowKey } from "./types";
-
-/** The data source's time, refreshed every second so clocks and estimates tick. */
-export function useNow(skew: number) {
-  const [now, setNow] = useState(() => Date.now() + skew);
-  useEffect(() => {
-    const tick = () => setNow(Date.now() + skew);
-    tick();
-    const timer = setInterval(tick, 1000);
-    return () => clearInterval(timer);
-  }, [skew]);
-  return now;
-}
 
 function useMedia(query: string) {
   const [matches, setMatches] = useState(() => matchMedia(query).matches);
@@ -76,163 +38,6 @@ function useMedia(query: string) {
     return () => mq.removeEventListener("change", on);
   }, [query]);
   return matches;
-}
-
-function Dot({ state }: { state: "ok" | "bad" | "wait" }) {
-  return (
-    <i
-      aria-hidden="true"
-      className={cn(
-        "size-2 shrink-0 rounded-full",
-        state === "ok" ? "bg-pass" : state === "bad" ? "bg-fail" : "bg-idle/50",
-      )}
-    />
-  );
-}
-const WORD = { ok: "connected", bad: "not reachable", wait: "connecting" };
-
-/** Data this old is no longer a fair picture of the cluster. */
-const STALE_MS = 2 * 60_000;
-const isStale = (checkedAt: number | undefined, now: number) => !!checkedAt && now - checkedAt > STALE_MS;
-
-function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
-  const github = s.data?.github;
-  // Pull requests whose latest run failed: the ones that want attention.
-  const activeRepos = m?.activeRepos;
-  const failedChanges = useMemo(
-    () =>
-      activeRepos
-        ? groupChanges(activeRepos.flatMap((r) => r.jobs)).filter((c) => c.runs[0].kind === "failure").length
-        : 0,
-    [activeRepos],
-  );
-  const links = [
-    ...(m?.targets ?? []).map((T) => {
-      const stale = isStale(T.checkedAt, now);
-      return {
-        name: T.name,
-        nodes: T.ok ? T.nodes : [],
-        state: stale ? ("wait" as const) : T.ok ? ("ok" as const) : T.checkedAt ? ("bad" as const) : ("wait" as const),
-        title: stale
-          ? `No answer since ${ago(T.checkedAt ?? now, now)}`
-          : T.ok
-            ? `Reached over ${T.host}`
-            : (T.error ?? "Connecting…"),
-      };
-    }),
-    ...(github
-      ? [
-          {
-            name: "GitHub",
-            nodes: [],
-            state: github.ok ? ("ok" as const) : github.checkedAt ? ("bad" as const) : ("wait" as const),
-            title: github.ok
-              ? `${github.rateRemaining ?? "?"} API calls left this hour`
-              : (github.error ?? "Connecting…"),
-          },
-        ]
-      : []),
-  ];
-  return (
-    <Sidebar variant="inset" collapsible="offcanvas">
-      {/* In the app the window's traffic lights sit above the brand. */}
-      <SidebarHeader data-tauri-drag-region className={cn(tauri && "pt-10")}>
-        <div data-tauri-drag-region className="flex items-center gap-2.5 px-2 py-1">
-          <Helmet className="h-[19px] w-auto" />
-          <span className="text-[15px] font-semibold tracking-tight">Pitwall</span>
-        </div>
-      </SidebarHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton isActive={s.screen === "now"} title="Now (1)" onClick={() => setScreen("now")}>
-                  <Gauge />
-                  Now
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={s.screen === "prs"}
-                  title="Pull requests (2)"
-                  onClick={() => setScreen("prs")}
-                >
-                  <GitPullRequest />
-                  Pull requests
-                </SidebarMenuButton>
-                {failedChanges > 0 && (
-                  <SidebarMenuBadge className="text-fail-ink">{failedChanges} failed</SidebarMenuBadge>
-                )}
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  isActive={s.screen === "insights"}
-                  title="Insights (3)"
-                  onClick={() => setScreen("insights")}
-                >
-                  <ChartColumn />
-                  Insights
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
-      </SidebarContent>
-      <SidebarFooter>
-        {/* Connection status sits at the bottom, out of the way until something is wrong. */}
-        <ul className="grid gap-0.5 px-2 pb-1 text-[13px]" aria-label="Connections">
-          {links.map((l) => (
-            <li key={l.name} className="grid gap-0.5 pb-1">
-              <div
-                title={l.title}
-                className={cn(
-                  "flex h-6 items-center gap-2.5 text-sidebar-foreground/80",
-                  l.state === "bad" && "text-fail-ink",
-                )}
-              >
-                <Dot state={l.state} />
-                <span className="truncate">{l.name}</span>
-                <span className="sr-only">: {WORD[l.state]}</span>
-              </div>
-              {l.nodes.map((n) => (
-                <NodeVitals key={n.name} n={n} named={l.nodes.length > 1} />
-              ))}
-            </li>
-          ))}
-        </ul>
-        <SidebarSeparator className="mx-0" />
-        <SidebarMenu>
-          {s.update && (
-            <SidebarMenuItem>
-              <Button size="sm" className="w-full justify-start" disabled={s.update.busy} onClick={installUpdate}>
-                <Download />
-                {s.update.busy
-                  ? "Updating…"
-                  : s.update.failed
-                    ? "Update failed, try again"
-                    : `Update to ${s.update.version}`}
-              </Button>
-            </SidebarMenuItem>
-          )}
-          <SidebarMenuItem>
-            <SidebarMenuButton isActive={s.screen === "settings"} onClick={() => openSettings()} title="Settings (⌘,)">
-              <Settings />
-              Settings
-            </SidebarMenuButton>
-            {/* The shortcuts are only useful if they can be found. */}
-            <SidebarMenuAction
-              title="Keyboard shortcuts (?)"
-              aria-label="Keyboard shortcuts"
-              onClick={() => setShortcutsOpen(true)}
-            >
-              <Keyboard />
-            </SidebarMenuAction>
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </SidebarFooter>
-    </Sidebar>
-  );
 }
 
 function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
@@ -370,65 +175,7 @@ export function App() {
   useEffect(() => {
     if (!wide) setQueueOpen(false, false);
   }, [wide]);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // Shortcuts never fire while typing or inside a dialog (the log has its own).
-      const el = e.target as HTMLElement;
-      if (el.closest?.("input, textarea, select, [role=dialog]")) return;
-      if (e.key === "," && e.metaKey) {
-        e.preventDefault();
-        return openSettings();
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const rows = () => [...document.querySelectorAll<HTMLElement>("#content [data-row]")];
-      switch (e.key.toLowerCase()) {
-        case "1":
-          return setScreen("now");
-        case "2":
-          return setScreen("prs");
-        case "3":
-          return setScreen("insights");
-        case "q":
-          return setQueueOpen(!s.queueOpen, wide);
-        case "?":
-          return setShortcutsOpen(true);
-        case "/": {
-          const box = document.querySelector<HTMLInputElement>("#content [data-search]");
-          if (box) {
-            e.preventDefault();
-            box.focus();
-          }
-          return;
-        }
-        case "j":
-        case "k": {
-          // Move through the rows of the screen: pull requests, or repos.
-          const all = rows();
-          const at = all.indexOf(document.activeElement as HTMLElement);
-          const next = all[e.key.toLowerCase() === "j" ? Math.min(all.length - 1, at + 1) : Math.max(0, at - 1)];
-          next?.focus();
-          next?.scrollIntoView({ block: "nearest" });
-          return;
-        }
-        case "l": {
-          // The first job with a log in the selected row (opening the row first if it is closed).
-          const row = rows().find((r) => r === document.activeElement);
-          if (!row) return;
-          const logButton = () =>
-            (row.closest("li") ?? row.nextElementSibling)?.querySelector<HTMLElement>("[data-log]");
-          const ready = logButton();
-          if (ready) return ready.click();
-          if (row.getAttribute("aria-expanded") === "false") {
-            row.click();
-            requestAnimationFrame(() => logButton()?.click());
-          }
-          return;
-        }
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [s.queueOpen, wide]);
+  useShortcuts(s.queueOpen, wide);
 
   const github = s.data?.github;
   const alerts = [

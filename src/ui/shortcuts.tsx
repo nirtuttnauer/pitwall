@@ -1,0 +1,105 @@
+// Keyboard shortcuts: the handler behind them, and the list shown by "?".
+
+import { Fragment, useEffect } from "react";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { openSettings, setQueueOpen, setScreen, setShortcutsOpen, useStore } from "./store";
+
+const SHORTCUTS: [string, string][] = [
+  ["1 2 3", "Now, Pull requests, Insights"],
+  ["⌘ ,", "Settings"],
+  ["Q", "Show or hide the queue"],
+  ["/", "Search (pull requests, or the open log)"],
+  ["J K", "Next and previous row"],
+  ["Enter", "Open or close the selected row"],
+  ["L", "Open the log of the selected row's first job"],
+  ["Enter, Shift+Enter", "In a log search: next and previous match"],
+  ["N P", "In a log: next and previous error"],
+  ["W", "In a log: wrap long lines"],
+  ["⌘ B", "Show or hide the sidebar"],
+  ["?", "This list"],
+];
+
+export function ShortcutsDialog() {
+  const { shortcutsOpen } = useStore();
+  return (
+    <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
+      <DialogContent className="sm:max-w-[440px]">
+        <DialogHeader>
+          <DialogTitle>Keyboard shortcuts</DialogTitle>
+          <DialogDescription>They work whenever you are not typing in a field.</DialogDescription>
+        </DialogHeader>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-sm">
+          {SHORTCUTS.map(([keys, what]) => (
+            <Fragment key={keys}>
+              <dt className="font-mono text-xs leading-5 whitespace-nowrap text-muted-foreground">{keys}</dt>
+              <dd>{what}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Listen for the app's shortcuts. `wide` says whether the queue sits beside the page (and so is remembered). */
+export function useShortcuts(queueOpen: boolean, wide: boolean) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Shortcuts never fire while typing or inside a dialog (the log has its own).
+      const el = e.target as HTMLElement;
+      if (el.closest?.("input, textarea, select, [role=dialog]")) return;
+      if (e.key === "," && e.metaKey) {
+        e.preventDefault();
+        return openSettings();
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const rows = () => [...document.querySelectorAll<HTMLElement>("#content [data-row]")];
+      switch (e.key.toLowerCase()) {
+        case "1":
+          return setScreen("now");
+        case "2":
+          return setScreen("prs");
+        case "3":
+          return setScreen("insights");
+        case "q":
+          return setQueueOpen(!queueOpen, wide);
+        case "?":
+          return setShortcutsOpen(true);
+        case "/": {
+          const box = document.querySelector<HTMLInputElement>("#content [data-search]");
+          if (box) {
+            e.preventDefault();
+            box.focus();
+          }
+          return;
+        }
+        case "j":
+        case "k": {
+          // Move through the rows of the screen: pull requests, or repos.
+          const all = rows();
+          const at = all.indexOf(document.activeElement as HTMLElement);
+          const next = all[e.key.toLowerCase() === "j" ? Math.min(all.length - 1, at + 1) : Math.max(0, at - 1)];
+          next?.focus();
+          next?.scrollIntoView({ block: "nearest" });
+          return;
+        }
+        case "l": {
+          // The first job with a log in the selected row (opening the row first if it is closed).
+          const row = rows().find((r) => r === document.activeElement);
+          if (!row) return;
+          const logButton = () =>
+            (row.closest("li") ?? row.nextElementSibling)?.querySelector<HTMLElement>("[data-log]");
+          const ready = logButton();
+          if (ready) return ready.click();
+          if (row.getAttribute("aria-expanded") === "false") {
+            row.click();
+            requestAnimationFrame(() => logButton()?.click());
+          }
+          return;
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [queueOpen, wide]);
+}

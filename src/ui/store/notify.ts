@@ -2,7 +2,7 @@
 // and one per run for the followed pull request. History never notifies.
 
 import { dur } from "../../format.js";
-import { kind, runMs, stepInfo } from "../../model.js";
+import { KIND_LABEL, kind, runMs, stepInfo } from "../../model.js";
 import { changeName, groupChanges } from "../changes";
 import { failureReasons, REASON_LABEL } from "../logic";
 import { tauri } from "../tauri";
@@ -52,7 +52,7 @@ export function notifyFinished(data: RawState) {
     ) {
       const failed = run.jobs.filter((j) => j.kind === "failure").map((j) => j.name);
       notify(
-        `${{ success: "Passed", failure: "Failed", cancelled: "Cancelled" }[run.kind]}: ${followed.repo} ${changeName(followed)}`,
+        `${KIND_LABEL[run.kind]}: ${followed.repo} ${changeName(followed)}`,
         failed.length ? `Failed: ${failed.join(", ")}` : run.title,
       );
     }

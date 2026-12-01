@@ -22,6 +22,16 @@ export const KIND_FILL: Record<Kind, string> = {
   queued: "ring-1 ring-inset ring-idle",
 };
 
+/** The text tone for a state's word. Waiting and cancelled stay neutral. */
+export const KIND_INK: Record<Kind, string> = {
+  running: "text-run-ink",
+  failure: "text-fail-ink",
+  success: "text-pass-ink",
+  queued: "text-foreground/80",
+  cancelled: "text-muted-foreground",
+  skipped: "text-muted-foreground",
+};
+
 const KIND_BADGE: Record<Kind, string> = {
   success: "border-transparent bg-pass/15 text-pass-ink",
   failure: "border-transparent bg-fail/15 text-fail-ink",

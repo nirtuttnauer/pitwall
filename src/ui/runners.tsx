@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
-import { ActionButton, ChangeChip, ExtLink } from "./bits";
+import { ActionButton, ChangeChip, ExtLink, KIND_INK, label } from "./bits";
 import { startsIn } from "./changes";
 import { openSettings } from "./store";
 import type { Bay, Model, NodeInfo, Step, Target } from "./types";
@@ -163,6 +163,58 @@ function Fact({
 }
 
 /**
+ * A running job's steps, drawn in time. Steps that ran are as wide as they took (a sliver at
+ * least: 3% of the time so far). Steps still to come share the time the job typically has left
+ * (`left`), so the filled part is also how far through the job is; with no typical run, each
+ * gets an average step.
+ */
+function StepBar({
+  st,
+  now,
+  left,
+}: {
+  st: NonNullable<ReturnType<typeof stepInfo>>;
+  now: number;
+  left: number | null;
+}) {
+  const spent = st.steps.reduce((sum: number, x: Step) => sum + (stepMs(x, now) ?? 0), 0);
+  const slim = Math.max(1, spent * 0.03);
+  const toCome = st.steps.filter((x: Step) => stepMs(x, now) === null).length;
+  const ran = st.total - toCome;
+  const ahead = toCome ? Math.max(slim, left !== null ? left / toCome : spent / Math.max(1, ran)) : slim;
+  return (
+    <div className="flex h-1.5 gap-[3px]" role="img" aria-label={`Step ${st.currentIndex + 1} of ${st.total}`}>
+      {st.steps.map((s: Step, k: number) => {
+        const took = stepMs(s, now);
+        return (
+          <Tooltip key={k}>
+            <TooltipTrigger asChild>
+              <i
+                style={{ flexGrow: took === null ? ahead : Math.max(took, slim) }}
+                className={cn(
+                  "min-w-1.5 basis-0 rounded-sm transition-[flex-grow] duration-1000 ease-linear",
+                  s.status === "in_progress"
+                    ? "animate-pulse bg-run"
+                    : s.conclusion === "failure"
+                      ? "bg-fail"
+                      : s.status === "completed"
+                        ? "bg-run/70"
+                        : "bg-run/15",
+                )}
+              />
+            </TooltipTrigger>
+            <TooltipContent>
+              {s.name}
+              {took !== null ? ` · ${dur(took)}${s.status === "in_progress" ? " so far" : ""}` : " · not started"}
+            </TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
  * A bay with a runner in it. It reads top to bottom as three answers: whose job this is,
  * how far along it is, and when the bay will be free.
  */
@@ -189,16 +241,6 @@ function BayCard({
   // How long the step in progress has been going, when GitHub says when it began.
   const stepAt = st && st.currentIndex >= 0 ? Date.parse(st.steps[st.currentIndex].at ?? "") : NaN;
   const started = new Date(b.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  // The step bar is drawn in time. Steps that ran are as wide as they took (a sliver at least: 3%
-  // of the time so far). Steps still to come share the time the job typically has left, so the
-  // filled part is also how far through the job is; with no typical run, each gets an average step.
-  const spent = st ? st.steps.reduce((sum: number, x: Step) => sum + (stepMs(x, now) ?? 0), 0) : 0;
-  const slim = Math.max(1, spent * 0.03);
-  const toCome = st ? st.steps.filter((x: Step) => stepMs(x, now) === null).length : 0;
-  const ran = st ? st.total - toCome : 0;
-  const ahead = toCome
-    ? Math.max(slim, known ? Math.max(0, b.expected - elapsed) / toCome : spent / Math.max(1, ran))
-    : slim;
   const nextStep = st && st.currentIndex >= 0 ? (st.steps[st.currentIndex + 1] as Step | undefined) : undefined;
   return (
     <Card className="gap-0 overflow-hidden py-0">
@@ -231,37 +273,7 @@ function BayCard({
         {/* How far: steps are the truest progress; without them, elapsed against the typical run. */}
         <div className="grid gap-2">
           {st ? (
-            // Each step is as wide as the time it took, so the bar shows where the job's time went.
-            <div className="flex h-1.5 gap-[3px]" role="img" aria-label={`Step ${st.currentIndex + 1} of ${st.total}`}>
-              {st.steps.map((s: Step, k: number) => {
-                const took = stepMs(s, now);
-                return (
-                  <Tooltip key={k}>
-                    <TooltipTrigger asChild>
-                      <i
-                        style={{ flexGrow: took === null ? ahead : Math.max(took, slim) }}
-                        className={cn(
-                          "min-w-1.5 basis-0 rounded-sm transition-[flex-grow] duration-1000 ease-linear",
-                          s.status === "in_progress"
-                            ? "animate-pulse bg-run"
-                            : s.conclusion === "failure"
-                              ? "bg-fail"
-                              : s.status === "completed"
-                                ? "bg-run/70"
-                                : "bg-run/15",
-                        )}
-                      />
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      {s.name}
-                      {took !== null
-                        ? ` · ${dur(took)}${s.status === "in_progress" ? " so far" : ""}`
-                        : " · not started"}
-                    </TooltipContent>
-                  </Tooltip>
-                );
-              })}
-            </div>
+            <StepBar st={st} now={now} left={known ? Math.max(0, left) : null} />
           ) : (
             <Progress
               value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0}
@@ -388,21 +400,8 @@ function IdleCard({
           label="Last finished"
           value={
             last ? (
-              <span
-                className={
-                  last.kind === "success" ? "text-pass-ink" : last.kind === "failure" ? "text-fail-ink" : undefined
-                }
-              >
-                {
-                  {
-                    success: "Passed",
-                    failure: "Failed",
-                    cancelled: "Cancelled",
-                    skipped: "Skipped",
-                    running: "",
-                    queued: "",
-                  }[last.kind]
-                }
+              <span className={cn((last.kind === "success" || last.kind === "failure") && KIND_INK[last.kind])}>
+                {label(last.kind)}
               </span>
             ) : (
               "—"

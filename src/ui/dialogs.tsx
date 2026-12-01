@@ -1,6 +1,5 @@
 // The job log viewer: one collapsible section per step, with search across all of them.
 // A running job's log is live: it refreshes and follows the newest output.
-// Also here: the list of keyboard shortcuts.
 
 import { ArrowDown, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Minus, Search, WrapText, X } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
@@ -10,8 +9,8 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { dur } from "../format.js";
 import { ExtLink, KeyHint } from "./bits";
-import { closeLog, setShortcutsOpen, useStore } from "./store";
-import type { LogLine, LogSection } from "./types";
+import { closeLog, useStore } from "./store";
+import type { LogLine, LogSection, LogView } from "./types";
 
 const LINE: Record<string, string> = {
   error: "bg-fail/10 font-semibold text-fail-ink shadow-[inset_3px_0_0_var(--fail)]",
@@ -157,45 +156,11 @@ function Step({
   );
 }
 
-export function LogDialog() {
-  const { log } = useStore();
-  const sections = log?.sections;
-  const [open, setOpen] = useState<Set<number>>(new Set());
+/** Search across a log: how many matches there are, which one is selected, and keeping it in view. */
+function useLogSearch(sections: LogSection[] | null | undefined, body: React.RefObject<HTMLDivElement | null>) {
   const [search, setSearch] = useState("");
-  const [wrap, setWrap] = useState(false);
-  const [current, setCurrent] = useState(0); // which search match is selected
-  const [away, setAway] = useState(false); // a live log scrolled up from its tail
+  const [current, setCurrent] = useState(0); // which match is selected
   const query = search.trim().toLowerCase();
-  const body = useRef<HTMLDivElement>(null);
-  const searchBox = useRef<HTMLInputElement>(null);
-  const live = !!log?.live;
-  const loaded = !!sections;
-  const lastWithLines = sections?.findLastIndex((s) => s.lines.length) ?? -1;
-  // GitHub's own cleanup prints last, but the last thing the job itself did is what a reader wants.
-  const lastStep = sections?.findLastIndex((s) => s.lines.length && s.name !== "Clean up") ?? -1;
-
-  // A fresh log opens at what went wrong: the steps with errors, or else the last one that printed.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a different log opens or finishes loading, not on every refresh of a live one
-  useEffect(() => {
-    setSearch("");
-    setAway(false);
-    if (!sections) return setOpen(new Set());
-    const bad = sections.flatMap((s, i) => (s.errors > 0 || s.conclusion === "failure" ? [i] : []));
-    setOpen(new Set(bad.length ? bad : [live ? lastWithLines : lastStep >= 0 ? lastStep : lastWithLines]));
-    if (bad.length && !live)
-      requestAnimationFrame(() => body.current?.querySelector("[data-error]")?.scrollIntoView({ block: "center" }));
-  }, [log?.jobId, live, loaded]);
-
-  // A live log follows the newest output, unless you have scrolled up to read something.
-  const toTail = () => {
-    if (body.current) body.current.scrollTop = body.current.scrollHeight;
-  };
-  // biome-ignore lint/correctness/useExhaustiveDependencies: new output (sections) is the trigger; scrolling away must not pull the view back
-  useEffect(() => {
-    if (live && !away) toTail();
-  }, [sections, live]);
-
-  // Search: count the matches on screen and keep one selected and in view.
   const matchCount = useMemo(
     () =>
       query && sections
@@ -222,6 +187,134 @@ export function LogDialog() {
   const step = (by: number) => {
     if (matchCount) setCurrent((current + by + matchCount) % matchCount);
   };
+  return { search, setSearch, query, matchCount, current, step };
+}
+type LogSearch = ReturnType<typeof useLogSearch>;
+
+/** The viewer's top bar: what the log is, the search field with its match stepper, wrap, and the way out to GitHub. */
+function LogHeader({
+  log,
+  find,
+  searchBox,
+  wrap,
+  setWrap,
+}: {
+  log: LogView | null;
+  find: LogSearch;
+  searchBox: React.RefObject<HTMLInputElement | null>;
+  wrap: boolean;
+  setWrap: (wrap: boolean) => void;
+}) {
+  const { search, setSearch, query, matchCount, current, step } = find;
+  return (
+    <DialogHeader className="flex-row items-center gap-2 border-b py-3 pr-14 pl-5">
+      <div className="min-w-0 flex-1">
+        <DialogTitle className="flex items-center gap-2 text-[15px]">
+          <span className="truncate">{log?.title ?? "Job log"}</span>
+          {log?.live && (
+            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-run/15 px-1.5 py-0.5 text-[11px] font-semibold text-run-ink">
+              <i className="size-1.5 animate-pulse rounded-full bg-run" />
+              Live
+            </span>
+          )}
+        </DialogTitle>
+        <DialogDescription className="truncate text-xs">{log?.sub}</DialogDescription>
+      </div>
+      <div className="relative hidden items-center gap-1 sm:flex">
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          ref={searchBox}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search the log"
+          aria-label="Search the log"
+          className="h-8 w-52 pr-16 pl-8 text-[13px]"
+          spellCheck={false}
+        />
+        <KeyHint show={!search} className="right-[3.75rem]" />
+        {query && (
+          <span className="pointer-events-none absolute right-[3.75rem] text-[11px] text-muted-foreground tabular-nums">
+            {matchCount ? `${current + 1}/${matchCount}` : "0"}
+          </span>
+        )}
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          disabled={!matchCount}
+          aria-label="Previous match"
+          title="Previous match (Shift+Enter)"
+          onClick={() => step(-1)}
+        >
+          <ChevronUp />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          disabled={!matchCount}
+          aria-label="Next match"
+          title="Next match (Enter)"
+          onClick={() => step(1)}
+        >
+          <ChevronDown />
+        </Button>
+      </div>
+      <Button
+        variant={wrap ? "secondary" : "ghost"}
+        size="icon-sm"
+        aria-pressed={wrap}
+        aria-label="Wrap long lines"
+        title="Wrap long lines (W)"
+        onClick={() => setWrap(!wrap)}
+      >
+        <WrapText />
+      </Button>
+      {log && (
+        <Button asChild variant="outline" size="sm">
+          <ExtLink href={log.url} className="hover:no-underline">
+            Open on GitHub
+          </ExtLink>
+        </Button>
+      )}
+    </DialogHeader>
+  );
+}
+
+export function LogDialog() {
+  const { log } = useStore();
+  const sections = log?.sections;
+  const [open, setOpen] = useState<Set<number>>(new Set());
+  const [wrap, setWrap] = useState(false);
+  const [away, setAway] = useState(false); // a live log scrolled up from its tail
+  const body = useRef<HTMLDivElement>(null);
+  const searchBox = useRef<HTMLInputElement>(null);
+  const live = !!log?.live;
+  const loaded = !!sections;
+  const lastWithLines = sections?.findLastIndex((s) => s.lines.length) ?? -1;
+  // GitHub's own cleanup prints last, but the last thing the job itself did is what a reader wants.
+  const lastStep = sections?.findLastIndex((s) => s.lines.length && s.name !== "Clean up") ?? -1;
+  const find = useLogSearch(sections, body);
+  const { search, setSearch, query, step } = find;
+
+  // A fresh log opens at what went wrong: the steps with errors, or else the last one that printed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a different log opens or finishes loading, not on every refresh of a live one
+  useEffect(() => {
+    setSearch("");
+    setAway(false);
+    if (!sections) return setOpen(new Set());
+    const bad = sections.flatMap((s, i) => (s.errors > 0 || s.conclusion === "failure" ? [i] : []));
+    setOpen(new Set(bad.length ? bad : [live ? lastWithLines : lastStep >= 0 ? lastStep : lastWithLines]));
+    if (bad.length && !live)
+      requestAnimationFrame(() => body.current?.querySelector("[data-error]")?.scrollIntoView({ block: "center" }));
+  }, [log?.jobId, live, loaded]);
+
+  // A live log follows the newest output, unless you have scrolled up to read something.
+  const toTail = () => {
+    if (body.current) body.current.scrollTop = body.current.scrollHeight;
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new output (sections) is the trigger; scrolling away must not pull the view back
+  useEffect(() => {
+    if (live && !away) toTail();
+  }, [sections, live]);
 
   /** Move to the next or previous error line that is on screen. */
   const jumpError = (by: number) => {
@@ -271,75 +364,7 @@ export function LogDialog() {
         onKeyDown={onKey}
         className="flex h-[min(780px,calc(100vh-3rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1000px]"
       >
-        <DialogHeader className="flex-row items-center gap-2 border-b py-3 pr-14 pl-5">
-          <div className="min-w-0 flex-1">
-            <DialogTitle className="flex items-center gap-2 text-[15px]">
-              <span className="truncate">{log?.title ?? "Job log"}</span>
-              {live && (
-                <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-run/15 px-1.5 py-0.5 text-[11px] font-semibold text-run-ink">
-                  <i className="size-1.5 animate-pulse rounded-full bg-run" />
-                  Live
-                </span>
-              )}
-            </DialogTitle>
-            <DialogDescription className="truncate text-xs">{log?.sub}</DialogDescription>
-          </div>
-          <div className="relative hidden items-center gap-1 sm:flex">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              ref={searchBox}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search the log"
-              aria-label="Search the log"
-              className="h-8 w-52 pr-16 pl-8 text-[13px]"
-              spellCheck={false}
-            />
-            <KeyHint show={!search} className="right-[3.75rem]" />
-            {query && (
-              <span className="pointer-events-none absolute right-[3.75rem] text-[11px] text-muted-foreground tabular-nums">
-                {matchCount ? `${current + 1}/${matchCount}` : "0"}
-              </span>
-            )}
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              disabled={!matchCount}
-              aria-label="Previous match"
-              title="Previous match (Shift+Enter)"
-              onClick={() => step(-1)}
-            >
-              <ChevronUp />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              disabled={!matchCount}
-              aria-label="Next match"
-              title="Next match (Enter)"
-              onClick={() => step(1)}
-            >
-              <ChevronDown />
-            </Button>
-          </div>
-          <Button
-            variant={wrap ? "secondary" : "ghost"}
-            size="icon-sm"
-            aria-pressed={wrap}
-            aria-label="Wrap long lines"
-            title="Wrap long lines (W)"
-            onClick={() => setWrap(!wrap)}
-          >
-            <WrapText />
-          </Button>
-          {log && (
-            <Button asChild variant="outline" size="sm">
-              <ExtLink href={log.url} className="hover:no-underline">
-                Open on GitHub
-              </ExtLink>
-            </Button>
-          )}
-        </DialogHeader>
+        <LogHeader log={log} find={find} searchBox={searchBox} wrap={wrap} setWrap={setWrap} />
         <div className="relative min-h-0 flex-1">
           <div
             ref={body}
@@ -383,43 +408,6 @@ export function LogDialog() {
             </Button>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-const SHORTCUTS: [string, string][] = [
-  ["1 2 3", "Now, Pull requests, Insights"],
-  ["⌘ ,", "Settings"],
-  ["Q", "Show or hide the queue"],
-  ["/", "Search (pull requests, or the open log)"],
-  ["J K", "Next and previous row"],
-  ["Enter", "Open or close the selected row"],
-  ["L", "Open the log of the selected row's first job"],
-  ["Enter, Shift+Enter", "In a log search: next and previous match"],
-  ["N P", "In a log: next and previous error"],
-  ["W", "In a log: wrap long lines"],
-  ["⌘ B", "Show or hide the sidebar"],
-  ["?", "This list"],
-];
-
-export function ShortcutsDialog() {
-  const { shortcutsOpen } = useStore();
-  return (
-    <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
-      <DialogContent className="sm:max-w-[440px]">
-        <DialogHeader>
-          <DialogTitle>Keyboard shortcuts</DialogTitle>
-          <DialogDescription>They work whenever you are not typing in a field.</DialogDescription>
-        </DialogHeader>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-sm">
-          {SHORTCUTS.map(([keys, what]) => (
-            <Fragment key={keys}>
-              <dt className="font-mono text-xs leading-5 whitespace-nowrap text-muted-foreground">{keys}</dt>
-              <dd>{what}</dd>
-            </Fragment>
-          ))}
-        </dl>
       </DialogContent>
     </Dialog>
   );
