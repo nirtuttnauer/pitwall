@@ -58,10 +58,17 @@ function Dot({ state }: { state: "ok" | "bad" | "wait" }) {
 }
 const WORD = { ok: "connected", bad: "not reachable", wait: "connecting" };
 
-function AppSidebar({ s, m }: { s: State; m: Model | null }) {
+/** Data this old is no longer a fair picture of the cluster. */
+const STALE_MS = 2 * 60_000;
+const isStale = (checkedAt: number | undefined, now: number) => !!checkedAt && now - checkedAt > STALE_MS;
+
+function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
   const github = s.data?.github;
   const links = [
-    ...(m?.targets ?? []).map((T) => ({ name: T.name, state: T.ok ? "ok" as const : T.checkedAt ? "bad" as const : "wait" as const, title: T.ok ? `Reached over ${T.host}` : T.error ?? "Connecting…" })),
+    ...(m?.targets ?? []).map((T) => {
+      const stale = isStale(T.checkedAt, now);
+      return { name: T.name, state: stale ? "wait" as const : T.ok ? "ok" as const : T.checkedAt ? "bad" as const : "wait" as const, title: stale ? `No answer since ${ago(T.checkedAt!, now)}` : T.ok ? `Reached over ${T.host}` : T.error ?? "Connecting…" };
+    }),
     ...(github ? [{ name: "GitHub", state: github.ok ? "ok" as const : github.checkedAt ? "bad" as const : "wait" as const, title: github.ok ? `${github.rateRemaining ?? "?"} API calls left this hour` : github.error ?? "Connecting…" }] : []),
   ];
   return (
@@ -128,7 +135,8 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
       <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
       <h1 className="text-sm font-medium">{{ now: "Now", prs: "Pull requests", insights: "Insights", settings: "Settings" }[s.screen]}</h1>
       <div className="ml-auto flex items-center gap-3">
-        {checked > 0 && <span className="hidden text-xs text-muted-foreground sm:inline">updated {ago(checked, now)}</span>}
+        {/* How fresh the screen is: amber when a poll or two has been missed, red when it is plainly stale. */}
+        {checked > 0 && <span className={cn("hidden text-xs sm:inline", now - checked > STALE_MS ? "font-medium text-fail-ink" : now - checked > 45_000 ? "text-run-ink" : "text-muted-foreground")}>updated {ago(checked, now)}</span>}
         <Button variant="outline" size="sm" aria-expanded={s.queueOpen} title="Show or hide the queue (Q)" onClick={() => setQueueOpen(!s.queueOpen)}>
           <ListOrdered />Queue{m && m.queueCount > 0 && <Badge className="h-5 min-w-5 bg-run px-1.5 text-white tabular-nums">{m.queueCount}</Badge>}
         </Button>
@@ -193,14 +201,16 @@ export function App() {
   const github = s.data?.github;
   const alerts = [
     s.serverDown && <>The Pitwall server isn't running. Start it with <code className="font-mono">npm start</code>.</>,
+    s.configError,
     s.error,
+    ...(m?.targets ?? []).filter((T) => isStale(T.checkedAt, now)).map((T) => `${T.name} last answered ${ago(T.checkedAt!, now)}. What you see is from then.`),
     github && (!github.ok && github.checkedAt ? github.error : github.warning),
   ].filter(Boolean);
 
   return (
     <TooltipProvider delayDuration={80}>
       <SidebarProvider className="h-svh" style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
-        <AppSidebar s={s} m={m} />
+        <AppSidebar s={s} m={m} now={now} />
         <SidebarInset className="min-w-0 overflow-hidden">
           <Header s={s} m={m} now={now} />
           <div className="flex min-h-0 flex-1">

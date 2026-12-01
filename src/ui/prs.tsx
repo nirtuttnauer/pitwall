@@ -104,8 +104,8 @@ function ChangeRow({ c, now }: { c: Change; now: number }) {
           <StatusBadge kind={latest.kind} />
         </div>
         <span className="hidden text-right text-xs text-muted-foreground @2xl/main:block">{ago(latest.at, now)}</span>
-        {/* Cancel stays out of the way until the row is pointed at or focused. */}
-        <span className="hidden min-w-[5.5rem] justify-end opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-armed]]:opacity-100 @2xl/main:flex">{active && <ActionButton action="cancelRun" job={latest.jobs[0]} />}</span>
+        {/* The row's action stays out of the way until the row is pointed at or focused. */}
+        <span className="hidden min-w-[6.5rem] justify-end opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-armed]]:opacity-100 @2xl/main:flex">{active ? <ActionButton action="cancelRun" job={latest.jobs[0]} /> : latest.kind === "failure" ? <ActionButton action="rerunFailed" job={latest.jobs[0]} /> : null}</span>
       </div>
       {open && (
         <div className="border-t bg-muted/40 py-2">

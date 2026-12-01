@@ -15,10 +15,11 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::io::Read;
+use std::process::{Command, Output, Stdio};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -105,31 +106,70 @@ fn gh_path() -> &'static str {
         .unwrap_or("gh")
 }
 
+/// How long one SSH call may take before it is given up on.
+const SSH_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// Run a command on a host over SSH, with a hard time limit: a host that accepts the
+/// connection and then hangs must not stall polling.
+fn ssh(host: &str, command: &str) -> Result<Output, String> {
+    let mut child = Command::new("/usr/bin/ssh")
+        .args([
+            "-o", "BatchMode=yes",
+            "-o", "ConnectTimeout=4",
+            "-o", "ServerAliveInterval=5",
+            "-o", "ServerAliveCountMax=2",
+            "-o", "ControlMaster=auto",
+            "-o", "ControlPath=/tmp/pitwall-%C",
+            "-o", "ControlPersist=120",
+            host,
+            command,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    // Read both pipes on their own threads: a large snapshot would otherwise fill the pipe and block ssh.
+    let read = |mut pipe: Box<dyn Read + Send>| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    };
+    let stdout = read(Box::new(child.stdout.take().expect("piped")));
+    let stderr = read(Box::new(child.stderr.take().expect("piped")));
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait().map_err(|e| e.to_string())? {
+            Some(status) => break status,
+            None if started.elapsed() >= SSH_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("no answer within {}s", SSH_TIMEOUT.as_secs()));
+            }
+            None => std::thread::sleep(Duration::from_millis(40)),
+        }
+    };
+    Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
+}
+
 fn last_line(bytes: &[u8]) -> String {
     let text = String::from_utf8_lossy(bytes);
     text.trim().lines().last().unwrap_or("failed").to_string()
 }
 
 #[tauri::command]
-async fn pi_snapshot(hosts: Vec<String>) -> Result<Snapshot, String> {
+async fn pi_snapshot(hosts: Vec<String>, full: bool) -> Result<Snapshot, String> {
     if hosts.is_empty() || hosts.len() > 4 || !hosts.iter().all(|h| valid_host(h)) {
         return Err("Invalid SSH host.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        // FULL=0 lets the script skip what rarely changes; the page reuses its last full snapshot.
+        let command = format!("FULL={}\n{REMOTE}", if full { 1 } else { 0 });
         let mut errors = Vec::new();
         for host in hosts {
-            let out = Command::new("/usr/bin/ssh")
-                .args([
-                    "-o", "BatchMode=yes",
-                    "-o", "ConnectTimeout=4",
-                    "-o", "ControlMaster=auto",
-                    "-o", "ControlPath=/tmp/pitwall-%C",
-                    "-o", "ControlPersist=120",
-                    &host,
-                    REMOTE,
-                ])
-                .output();
-            match out {
+            match ssh(&host, &command) {
                 Ok(o) if o.status.success() => {
                     return Ok(Snapshot { host, stdout: String::from_utf8_lossy(&o.stdout).into_owned() });
                 }
@@ -181,10 +221,7 @@ async fn live_log(hosts: Vec<String>, namespace: String, pod: String) -> Result<
         let command = format!("NS={namespace} POD={pod}\n{LIVE_LOG}");
         let mut errors = Vec::new();
         for host in hosts {
-            let out = Command::new("/usr/bin/ssh")
-                .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/pitwall-%C", "-o", "ControlPersist=120", &host, &command])
-                .output();
-            match out {
+            match ssh(&host, &command) {
                 Ok(o) if o.status.success() => return Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
                 Ok(o) => errors.push(last_line(&o.stderr)),
                 Err(e) => errors.push(format!("{host}: {e}")),
@@ -378,7 +415,12 @@ fn show_window(app: &AppHandle) {
 fn load_config(app: tauri::AppHandle) -> Result<Config, String> {
     let path = config_path(&app)?;
     match std::fs::read_to_string(&path) {
-        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display())),
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            // Set the damaged file aside, so the next save can't overwrite the only copy of the targets.
+            let aside = path.with_extension(format!("json.damaged-{}", now_ms() / 1000));
+            let _ = std::fs::copy(&path, &aside);
+            format!("Couldn't read your targets ({e}). A copy of the file is at {}.", aside.display())
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e.to_string()),
     }

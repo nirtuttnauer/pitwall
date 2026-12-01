@@ -13,14 +13,26 @@ export KUBECONFIG
 command -v kubectl >/dev/null 2>&1 || fail "kubectl isn't installed on $(hostname)"
 [ -r "$KUBECONFIG" ] || fail "$(whoami) can't read $KUBECONFIG (see the README's Troubleshooting)"
 
-ars=$(kubectl get autoscalingrunnersets -A -o json 2>&1) ||
-  fail "No runner scale sets on $(hostname): is Actions Runner Controller installed? ($(echo "$ars" | tail -n 1))"
+# Every call gives up after a few seconds, so a struggling API server can't hang the snapshot.
+k() { kubectl --request-timeout=8s "$@"; }
+
+# FULL=0 skips what rarely changes (the scale sets and the node list): the caller reuses
+# its last full snapshot for those. Each skipped call is one less process on a busy host.
+if [ "${FULL:-1}" = 1 ]; then
+  ars=$(k get autoscalingrunnersets -A -o json 2>&1) ||
+    fail "No runner scale sets on $(hostname): is Actions Runner Controller installed? ($(echo "$ars" | tail -n 1))"
+  nodes=$(k get nodes -o json 2>&1) || fail "Couldn't list the nodes on $(hostname) ($(echo "$nodes" | tail -n 1))"
+else
+  ars=null nodes=null
+fi
+pods=$(k get pods -A -l actions-ephemeral-runner=True -o json 2>&1) ||
+  fail "The cluster on $(hostname) isn't answering ($(echo "$pods" | tail -n 1))"
 
 echo '{"ars":'; echo "$ars"
-echo ',"pods":'; kubectl get pods -A -l actions-ephemeral-runner=True -o json
-echo ',"nodes":'; kubectl get nodes -o json
-echo ',"nodeMetrics":'; kubectl get --raw /apis/metrics.k8s.io/v1beta1/nodes 2>/dev/null || echo null
-echo ',"podMetrics":'; kubectl get --raw '/apis/metrics.k8s.io/v1beta1/pods?labelSelector=actions-ephemeral-runner%3DTrue' 2>/dev/null || echo null
+echo ',"pods":'; echo "$pods"
+echo ',"nodes":'; echo "$nodes"
+echo ',"nodeMetrics":'; k get --raw /apis/metrics.k8s.io/v1beta1/nodes 2>/dev/null || echo null
+echo ',"podMetrics":'; k get --raw '/apis/metrics.k8s.io/v1beta1/pods?labelSelector=actions-ephemeral-runner%3DTrue' 2>/dev/null || echo null
 read -r load _ < /proc/loadavg
 temp=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo null)
 set -- $(free -b | awk '/^Mem:/ { print $2, $7 }')

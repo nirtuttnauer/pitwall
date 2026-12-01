@@ -280,3 +280,46 @@ test("a run's pull request comes from its own list, else from the branch's pull 
   const pr = Object.fromEntries(poller.state.jobs["acme/app"].map((j) => [j.id, j.pr]));
   assert.deepEqual(pr, { 11: 7, 21: 9, 31: null });
 });
+
+test("between full snapshots the scale sets and nodes are reused", async () => {
+  const asked = [];
+  let clock = T0;
+  const full = snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }] });
+  const light = JSON.stringify({ ...JSON.parse(snapshot({ pods: [] })), ars: null, nodes: null });
+  const poller = createPoller({
+    piSnapshot: async (hosts, { full: wantFull }) => { asked.push(wantFull); return { host: hosts[0], stdout: wantFull ? full : light }; },
+    ghToken: async () => "t",
+    getConfig: () => ({ targets: [{ id: "a", name: "A", hosts: ["h"], label: "pi-k3s", slotsPerNode: null, enabled: true }] }),
+    fetch: fakeGitHub({}).fetch,
+    now: () => clock,
+  });
+  await poller.pollOnce();
+  clock += 60_000;
+  await poller.pollOnce();
+  const t = poller.state.targets[0];
+  assert.deepEqual(asked, [true, false]);
+  assert.equal(t.ok, true);
+  assert.equal(t.nodes.length, 1, "nodes come from the last full snapshot");
+  assert.equal(t.repos.length, 1, "so do the repos");
+  assert.equal(t.pods.length, 0, "pods are fresh");
+  clock += 5 * 60_000;
+  await poller.pollOnce();
+  assert.equal(asked.at(-1), true, "a full snapshot again after five minutes");
+});
+
+test("a clean pass forgets runs GitHub no longer lists", async () => {
+  const routes = {
+    [runsPath("acme/app")]: { workflow_runs: [apiRun(1), apiRun(2)] },
+    [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
+    [jobsPath("acme/app", 2)]: { jobs: [apiJob(21)] },
+    [pullsPath("acme/app")]: [],
+  };
+  const { poller, gh } = setup({ routes });
+  await poller.pollOnce();
+  routes[runsPath("acme/app")] = { workflow_runs: [apiRun(2)] }; // run 1 has aged out of the list
+  await poller.pollOnce();
+  routes[runsPath("acme/app")] = { workflow_runs: [apiRun(1), apiRun(2)] }; // and comes back
+  const before = gh.calls.length;
+  await poller.pollOnce();
+  assert.ok(gh.calls.slice(before).some((c) => c.path === jobsPath("acme/app", 1)), "its jobs are fetched again, not served from a cache that kept growing");
+});

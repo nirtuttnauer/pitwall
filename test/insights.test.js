@@ -101,3 +101,17 @@ test("history file: round trip, damaged lines skipped, old and duplicate records
   const dup = { ...a, result: "failure" };
   assert.deepEqual(prune([a, b, old, dup], NOW), [dup, b]);
 });
+
+test("a re-run is recorded with a wait of zero, not a negative one", async () => {
+  const { historyRecord } = await import("../src/poller.js");
+  const r = historyRecord("acme/app", {
+    id: 1, name: "test", branch: "main", conclusion: "success", steps: [],
+    createdAt: "2026-01-10T12:10:00Z", startedAt: "2026-01-10T12:05:00Z", completedAt: "2026-01-10T12:08:00Z",
+  });
+  assert.equal(r.started - r.created, 0);
+  const normal = historyRecord("acme/app", {
+    id: 2, name: "test", branch: "main", conclusion: "success", steps: [],
+    createdAt: "2026-01-10T12:00:00Z", startedAt: "2026-01-10T12:05:00Z", completedAt: "2026-01-10T12:08:00Z",
+  });
+  assert.equal(normal.started - normal.created, 5 * 60_000);
+});

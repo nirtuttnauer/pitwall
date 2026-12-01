@@ -1,7 +1,8 @@
 // Shared data layer for Pitwall, used by both the Node server and the Tauri app.
 //
 // The caller supplies what differs between them:
-//   piSnapshot(hosts) -> { host, stdout }  a target's cluster snapshot (throws with a readable message)
+//   piSnapshot(hosts, { full }) -> { host, stdout }  a target's cluster snapshot (throws with a readable
+//                        message); full: false may leave out the scale sets and node list
 //   ghToken()         -> string            a GitHub token (from `gh auth token`)
 //   getConfig()       -> { targets }       the targets to watch (see config.js)
 
@@ -26,7 +27,7 @@ export function bytes(q) {
   return parseFloat(m[1]) * (unit ? (unit.endsWith("i") ? 1024 : 1000) ** pow[unit[0]] : 1);
 }
 
-export const DEFAULTS = { runsPerRepo: 30, piEveryMs: 15_000, ghEveryMs: 15_000, rateFloor: 50 };
+export const DEFAULTS = { runsPerRepo: 30, piEveryMs: 15_000, fullEveryMs: 5 * 60_000, ghEveryMs: 15_000, rateFloor: 50 };
 
 class RateLimited extends Error {
   constructor(until) {
@@ -44,7 +45,9 @@ export function historyRecord(repo, j, usage) {
   return {
     id: j.id, repo, name: j.name, branch: j.branch, sha: j.sha ?? null, target: j.targetId, attempt: j.attempt ?? 1,
     result: j.conclusion, failed: j.steps.find((s) => s.conclusion === "failure")?.name ?? null,
-    created: t(j.createdAt), started: t(j.startedAt), completed: t(j.completedAt),
+    // A re-run keeps the first attempt's creation time; its own wait starts when it was re-queued,
+    // which GitHub doesn't report, so it is counted from its start (a wait of zero, not a negative one).
+    created: t(j.startedAt) !== null && t(j.startedAt) < t(j.createdAt) ? t(j.startedAt) : t(j.createdAt), started: t(j.startedAt), completed: t(j.completedAt),
     steps: j.steps.filter((s) => s.ms > 0).map((s) => [s.name, s.ms]),
     ...(usage ? { cpuAvg: Math.round(usage.cpuSum / usage.n), cpuPeak: Math.round(usage.cpuPeak), memPeak: Math.round(usage.memPeak) } : {}),
   };
@@ -62,6 +65,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
   const cache = { ...repoCache }; // targetId -> repos, so GitHub can start before the first SSH returns
   const usageByRunner = new Map(); // runner pod name -> CPU/memory samples while it ran
   const inHistory = new Set(recorded); // job ids already written to history
+  const shapes = new Map(); // targetId -> { ars, nodes, at }: the slow-changing part of its last full snapshot
 
   // ---------- Targets ----------
 
@@ -78,11 +82,15 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     state.targets = enabled.map((t) => {
       const prev = state.targets.find((p) => p.id === t.id);
       const same = prev && prev.hosts.join() === t.hosts.join();
+      if (!same) shapes.delete(t.id);
       return same ? { ...prev, name: t.name, label: t.label, slotsPerNode: t.slotsPerNode } : blankTarget(t);
     });
   }
 
   function parse(t, host, data) {
+    // A light snapshot leaves out the scale sets and nodes: fill them in from the last full one.
+    if (data.ars && data.nodes) shapes.set(t.id, { ars: data.ars, nodes: data.nodes, at: now() });
+    else data = { ...data, ...shapes.get(t.id) };
     const repoOf = (s) => {
       const [owner, name] = new URL(s.spec.githubConfigUrl).pathname.split("/").filter(Boolean);
       return { owner, name, url: s.spec.githubConfigUrl };
@@ -146,7 +154,8 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     await Promise.all(
       state.targets.map(async (t) => {
         try {
-          const { host, stdout } = await piSnapshot(t.hosts);
+          const shape = shapes.get(t.id);
+          const { host, stdout } = await piSnapshot(t.hosts, { full: !shape || now() - shape.at >= cfg.fullEveryMs });
           parse(t, host, JSON.parse(stdout));
         } catch (e) {
           Object.assign(t, { ok: false, error: String(e?.message ?? e), checkedAt: now() });
@@ -172,10 +181,14 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
   let rateReset = 0; // when GitHub's hourly allowance refills
   const etags = new Map(); // url -> { etag, body }
   const jobCache = new Map(); // runId -> { done, jobs }
+  // What the current GitHub pass asked for, so the two caches can drop everything else afterwards.
+  let askedUrls = new Set();
+  let listedRuns = new Set();
 
   async function gh(path) {
     if (!token) token = (await ghToken()).trim();
     const url = `https://api.github.com${path}`;
+    askedUrls.add(url);
     const cached = etags.get(url);
     const res = await fetch(url, {
       headers: {
@@ -248,6 +261,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     } catch (e) {
       if (e instanceof RateLimited) throw e; // otherwise the page just lists these runs by branch
     }
+    for (const r of runs) listedRuns.add(r.id);
     const perRun = await limit(runs, 4, async (r) => {
       const hit = jobCache.get(r.id);
       // Finished runs never change, unless re-run: that bumps run_attempt.
@@ -318,6 +332,8 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     // Each repo stands alone: one that fails keeps its last good jobs and is named in a warning.
     const failed = [];
     let limited = null;
+    askedUrls = new Set();
+    listedRuns = new Set();
     const results = await limit(state.repos, 3, async (r) => {
       const key = `${r.owner}/${r.name}`;
       if (limited) return [key, state.jobs[key] ?? []];
@@ -337,6 +353,11 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
       }
     });
     state.jobs = Object.fromEntries(results);
+    // A clean pass saw everything still in use: forget runs GitHub no longer lists and URLs no longer asked for.
+    if (!limited && !failed.length) {
+      for (const id of jobCache.keys()) if (!listedRuns.has(id)) jobCache.delete(id);
+      for (const url of etags.keys()) if (!askedUrls.has(url)) etags.delete(url);
+    }
     const base = { ...state.github, checkedAt: now() };
     if (limited) state.github = { ...base, ok: false, error: pausedMessage(limited.until), warning: null };
     else if (failed.length === state.repos.length) state.github = { ...base, ok: false, error: failed[0].error, warning: null };
@@ -357,12 +378,19 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
   function every(key, ms, fn) {
     const tick = async () => {
       clearTimeout(timers[key]);
-      try { await fn(); } finally { if (!stopped) timers[key] = setTimeout(tick, ms); }
+      try { await fn(); } finally { if (!stopped) timers[key] = setTimeout(tick, ms()); }
     };
     return tick;
   }
-  const targetsTick = every("targets", cfg.piEveryMs, pollTargets);
-  const githubTick = every("github", cfg.ghEveryMs, pollGitHub);
+  // Ask a target half as often when nothing is running or waiting there, or when its host is
+  // overloaded: each snapshot is a handful of kubectl processes it could do without.
+  const piInterval = () => {
+    const active = state.targets.some((t) => t.pods.length) || Object.values(state.jobs).some((jobs) => jobs.some((j) => j.status !== "completed"));
+    const strained = state.targets.some((t) => t.vitals && t.vitals.load / t.vitals.cpus > 2);
+    return active && !strained ? cfg.piEveryMs : cfg.piEveryMs * 2;
+  };
+  const targetsTick = every("targets", piInterval, pollTargets);
+  const githubTick = every("github", () => cfg.ghEveryMs, pollGitHub);
 
   return {
     state,

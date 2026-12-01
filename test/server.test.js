@@ -42,6 +42,20 @@ test("serves the page and its files with the right types", async () => {
   }
 });
 
+test("the API answers only this machine's own page", async () => {
+  const { request } = await import("node:http");
+  // fetch can't set Host, so use http.request for that case.
+  const withHost = (host) => new Promise((resolve, reject) => {
+    const u = new URL(base);
+    request({ hostname: u.hostname, port: u.port, path: "/api/state", headers: { Host: host } }, (res) => { res.resume(); resolve(res.statusCode); }).on("error", reject).end();
+  });
+  const port = new URL(base).port;
+  assert.equal(await withHost(`localhost:${port}`), 200);
+  assert.equal(await withHost(`evil.example:${port}`), 403, "a domain pointed at 127.0.0.1");
+  assert.equal(await status("/api/state", { headers: { Origin: "https://evil.example" } }), 403, "a cross-site read");
+  assert.equal(await status("/api/history", { headers: { Origin: `http://localhost:${port}` } }), 200);
+});
+
 test("serves nothing outside dist/", async () => {
   for (const path of ["/../server.js", "/%2e%2e/server.js", "/..%2fserver.js", "/.repos.json", "/config.json", "/nope.js", "/sub/app.js", "/app.js.map", "/assets/%2e%2e/server.js", "/assets/sub/a.js", "/assets/.hidden.js"]) {
     assert.equal(await status(path), 404, path);

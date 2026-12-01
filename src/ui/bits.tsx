@@ -43,11 +43,11 @@ export function ExtLink({ href, className, children, ...rest }: ComponentProps<"
   );
 }
 
-const ACT_LABEL = { rerunJob: "Re-run", cancelRun: "Cancel run", log: "Log" };
+const ACT_LABEL = { rerunJob: "Re-run", rerunFailed: "Re-run failed", cancelRun: "Cancel run", log: "Log" };
 
 export function ActionButton({ action, job, className }: { action: keyof typeof ACT_LABEL; job: Job; className?: string }) {
   const { pending, armed } = useStore();
-  const id = action === "cancelRun" ? job.runId : job.id;
+  const id = action === "cancelRun" || action === "rerunFailed" ? job.runId : job.id; // these two act on the whole run
   const key = `${action}:${id}`;
   if (pending[key]) return <span className="text-xs whitespace-nowrap text-muted-foreground">{pending[key]}</span>;
   const isArmed = armed === key;

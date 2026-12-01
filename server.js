@@ -8,7 +8,7 @@
 
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { readFile, writeFile, rename, appendFile } from "node:fs/promises";
+import { readFile, writeFile, rename, appendFile, copyFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { join, dirname, extname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +32,8 @@ const HISTORY = join(DATA, "history.jsonl"); // finished jobs, one JSON object p
 const sshOpts = [
   "-o", "BatchMode=yes",
   "-o", "ConnectTimeout=4",
+  "-o", "ServerAliveInterval=5", // notice a dead connection within ~10s
+  "-o", "ServerAliveCountMax=2",
   "-o", "ControlMaster=auto",
   "-o", "ControlPath=/tmp/pitwall-%C", // macOS caps socket paths at ~104 chars, so not $TMPDIR
   "-o", "ControlPersist=120",
@@ -39,12 +41,12 @@ const sshOpts = [
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
 const liveLogScript = await readFile(join(HERE, "pi-livelog.sh"), "utf8");
 
-async function piSnapshot(hosts) {
+async function piSnapshot(hosts, { full = true } = {}) {
   const errs = [];
   for (const host of hosts) {
     if (!isValidHost(host)) { errs.push(`${host}: not a valid SSH host`); continue; }
     try {
-      const { stdout } = await run("ssh", [...sshOpts, host, remote], { timeout: 20_000, maxBuffer: 64 << 20 });
+      const { stdout } = await run("ssh", [...sshOpts, host, `FULL=${full ? 1 : 0}\n${remote}`], { timeout: 20_000, maxBuffer: 64 << 20 });
       return { host, stdout };
     } catch (e) {
       errs.push(`${host}: ${(e.stderr || e.message || String(e)).toString().trim().split("\n").pop()}`);
@@ -54,7 +56,16 @@ async function piSnapshot(hosts) {
 }
 
 let config = emptyConfig();
-try { config = validateConfig(JSON.parse(await readFile(CONFIG, "utf8"))).config; } catch {}
+try {
+  config = validateConfig(JSON.parse(await readFile(CONFIG, "utf8"))).config;
+} catch (e) {
+  // A damaged file is set aside, so the next save can't overwrite the only copy of your targets.
+  if (e.code !== "ENOENT") {
+    const aside = `${CONFIG}.damaged-${Date.now()}`;
+    await copyFile(CONFIG, aside).catch(() => {});
+    console.error(`Couldn't read ${CONFIG} (${e.message}). A copy is at ${aside}; starting with no targets.`);
+  }
+}
 let repoCache = {};
 try { repoCache = JSON.parse(await readFile(REPO_CACHE, "utf8")); } catch {}
 
@@ -120,6 +131,15 @@ async function readBody(req, limit = 64 * 1024) {
 
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
+
+  // The API answers this machine's own page only. Checking Host stops another site from
+  // reaching it through a domain it points at 127.0.0.1; checking Origin stops cross-site reads.
+  if (path.startsWith("/api/")) {
+    const port = server.address().port;
+    const own = [`localhost:${port}`, `127.0.0.1:${port}`];
+    const origin = req.headers.origin;
+    if (!own.includes(req.headers.host) || (origin && !own.some((h) => origin === `http://${h}`))) return json(res, 403, { error: "Forbidden" });
+  }
 
   if (DEMO) {
     if (path === "/api/state") return json(res, 200, demoState(Date.now()));

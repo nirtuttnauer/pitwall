@@ -25,6 +25,8 @@ export interface State {
   skew: number;
   config: Config;
   serverDown: boolean;
+  /** Why the saved targets could not be read, if they could not. */
+  configError: string | null;
   error: string | null;
   /** "action:id" -> label while GitHub catches up. */
   pending: Record<string, string>;
@@ -49,6 +51,7 @@ let state: State = {
   skew: 0,
   config: emptyConfig() as Config,
   serverDown: false,
+  configError: null,
   error: null,
   pending: {},
   armed: null,
@@ -77,7 +80,8 @@ export const now = () => Date.now() + state.skew;
 // In the Tauri app the poller runs in this page, with Rust doing SSH, `gh` and the config
 // file. In a browser, server.js runs the poller and the page talks to its /api endpoints.
 
-type ActionRequest = { action: "rerunJob" | "cancelRun"; repo: string; id: number };
+export type Action = "rerunJob" | "rerunFailed" | "cancelRun";
+type ActionRequest = { action: Action; repo: string; id: number };
 interface Source {
   readState: () => Promise<RawState>;
   readHistory: () => Promise<unknown[]>;
@@ -125,7 +129,7 @@ async function tauriSource(): Promise<Source> {
     if (history.length !== loaded.length) await invoke("history_save", { lines: toLines(history) });
   } catch { /* no history yet */ }
   const poller: any = createPoller({
-    piSnapshot: (hosts: string[]) => invoke("pi_snapshot", { hosts }),
+    piSnapshot: (hosts: string[], { full = true } = {}) => invoke("pi_snapshot", { hosts, full }),
     ghToken: () => invoke("gh_token"),
     getConfig: () => state.config,
     recorded: history.map((r) => r.id),
@@ -192,7 +196,11 @@ export async function start() {
   demo = tauri ? await tauri.core.invoke("demo_mode").catch(() => null) : null;
   source = demo ? await demoSource() : tauri ? await tauriSource() : serverSource();
   sourceChosen();
-  const config = await source.loadConfig().catch(() => emptyConfig() as Config);
+  // If the saved targets can't be read, say so: starting empty in silence would invite saving over them.
+  const config = await source.loadConfig().catch((e) => {
+    set({ configError: String(e?.message ?? e) });
+    return emptyConfig() as Config;
+  });
   // With nothing to watch yet, start on Settings with a blank target open.
   const first = !config.targets.length ? { screen: "settings" as Screen, targetDialog: "new" as const } : {};
   set({ config, demo: !!demo, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
@@ -249,7 +257,8 @@ export function setNotify(notify: Notify) {
 
 // ---------- Actions: re-run, cancel, log ----------
 
-const PENDING_LABEL = { rerunJob: "Re-queued", cancelRun: "Cancelling…" };
+const PENDING_LABEL: Record<Action, string> = { rerunJob: "Re-queued", rerunFailed: "Re-queued", cancelRun: "Cancelling…" };
+const FAILED_TO: Record<Action, string> = { rerunJob: "re-run that job", rerunFailed: "re-run the failed jobs", cancelRun: "cancel that run" };
 let armTimer: ReturnType<typeof setTimeout>;
 
 function dropPending(key: string) {
@@ -257,7 +266,7 @@ function dropPending(key: string) {
   set({ pending });
 }
 
-export async function act(action: "rerunJob" | "cancelRun", repo: string, id: number) {
+export async function act(action: Action, repo: string, id: number) {
   const key = `${action}:${id}`;
   // Cancelling takes two clicks; the first arms the button for a few seconds.
   if (action === "cancelRun" && state.armed !== key) {
@@ -271,7 +280,7 @@ export async function act(action: "rerunJob" | "cancelRun", repo: string, id: nu
     setTimeout(() => dropPending(key), 20_000); // by then the poll shows the real state
   } catch (e: any) {
     dropPending(key);
-    showError(`Couldn't ${action === "cancelRun" ? "cancel that run" : "re-run that job"}: ${String(e?.message ?? e)}`);
+    showError(`Couldn't ${FAILED_TO[action]}: ${String(e?.message ?? e)}`);
   }
 }
 
@@ -280,7 +289,8 @@ function showError(error: string) {
   setTimeout(() => { if (state.error === error) set({ error: null }); }, 10_000);
 }
 
-const LIVE_EVERY = 4000;
+const LIVE_EVERY = 6000;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const findJob = (id: number) => (state.data ? Object.values(state.data.jobs).flat().find((j) => j.id === id) : undefined);
 
 /** Open a job's log. A running job is read live from its runner and refreshed until it ends. */
@@ -305,12 +315,14 @@ export async function openLog(job: Job) {
     }
     while (showing()) {
       // The job's steps move on while we watch, so read them fresh each time.
+      // Nobody is looking: don't make the runner's host do the work.
+      if (document.hidden) { await sleep(1000); continue; }
       const fresh = findJob(job.id);
       if (fresh && fresh.status !== "in_progress") return openLog({ ...job, ...fresh, kind: kind(fresh) } as Job); // finished: show GitHub's full log
       const text = await source.fetchLiveLog(job.id);
       if (!showing()) return;
       set({ log: { ...view, sections: sections(text, fresh?.steps ?? job.steps ?? []) } });
-      await new Promise((r) => setTimeout(r, LIVE_EVERY));
+      await sleep(LIVE_EVERY);
     }
   } catch (e: any) {
     if (showing()) set({ log: { ...view, sections: state.log?.sections ?? null, error: String(e?.message ?? e) } });

@@ -11,6 +11,6 @@ fi
 export KUBECONFIG
 
 # The runner writes step output in pages under _diag; oldest first gives the log in order.
-kubectl exec -n "$NS" "$POD" -c runner -- sh -c \
+kubectl --request-timeout=8s exec -n "$NS" "$POD" -c runner -- sh -c \
   'ls -tr "${RUNNER_HOME:-/home/runner}"/_diag/pages/*.log 2>/dev/null | xargs -r cat | tail -c 300000' 2>/dev/null ||
   fail "Couldn't read the log from $POD: the runner may have just finished."
