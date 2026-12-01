@@ -2,7 +2,7 @@
 // branch, for pushes without a pull request) with its latest run; it opens to that run's
 // jobs and to the runs before it.
 
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronRight, GitBranch, GitPullRequest, Pin, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,7 +15,7 @@ import { ago } from "../format.js";
 import { ActionButton, ExtLink, KIND_FILL, StatusBadge, label } from "./bits";
 import { JobRow } from "./repos";
 import { groupChanges, type Change, type Run } from "./changes";
-import { setFollowed, useStore } from "./store";
+import { setFollowed, setPrs, togglePr, useStore } from "./store";
 import type { Job, Model } from "./types";
 
 type Filter = "all" | Run["kind"];
@@ -41,16 +41,17 @@ function RunJobs({ run, now }: { run: Run; now: number }) {
 }
 
 function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale: Set<number>; followed: boolean }) {
-  const [open, setOpen] = useState(false);
   const [older, setOlder] = useState<number | null>(null);
+  const open = useStore().prs.open.includes(c.key);
+  const setOpen = () => togglePr(c.key);
   const latest = c.runs[0];
   const active = latest.kind === "running" || latest.kind === "queued";
   const href = c.pr ? `https://github.com/${c.repoFull}/pull/${c.pr}` : `https://github.com/${c.repoFull}/tree/${encodeURIComponent(c.branch)}`;
   const Icon = c.pr ? GitPullRequest : GitBranch;
   return (
-    <li className="border-t first:border-t-0">
-      <div role="button" tabIndex={0} aria-expanded={open} onClick={() => setOpen(!open)}
-        onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setOpen(!open); } }}
+    <li className="border-t first:border-t-0" data-change={c.key}>
+      <div role="button" tabIndex={0} aria-expanded={open} onClick={setOpen}
+        onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setOpen(); } }}
         className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-3 hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto_auto]">
         <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
         <div className="min-w-0">
@@ -102,9 +103,19 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
 }
 
 export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
-  const [filter, setFilter] = useState<Filter>("all");
-  const [search, setSearch] = useState("");
+  const { prs } = useStore();
+  const filter = prs.filter as Filter, search = prs.search;
+  const setFilter = (f: Filter) => setPrs({ filter: f }), setSearch = (s: string) => setPrs({ search: s });
   const [limit, setLimit] = useState(PAGE);
+
+  // Arriving from a bay, the queue or the timeline: bring that row into view, then forget the request.
+  useEffect(() => {
+    if (!prs.focus) return;
+    const row = document.querySelector(`[data-change="${CSS.escape(prs.focus)}"]`);
+    if (!row && limit < all.length) return setLimit(all.length); // it is further down than the first page: show everything, then look again
+    row?.scrollIntoView({ block: "center" });
+    setPrs({ focus: null });
+  }, [prs.focus, limit]);
 
   const { followed } = useStore();
   const all = useMemo(() => groupChanges(m.activeRepos.flatMap((r) => r.jobs)), [m.activeRepos]);

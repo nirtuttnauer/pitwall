@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { KIND_LABEL } from "../model.js";
-import { act, openExternal, openLog, useStore } from "./store";
+import { act, openExternal, openLog, openPullRequest, useStore } from "./store";
 import type { Job, Kind } from "./types";
 
 export const label = (k: Kind): string => (KIND_LABEL as Record<Kind, string>)[k];
@@ -67,6 +67,16 @@ export function JobActions({ job }: { job: Job }) {
   if (job.kind === "running") return <>{job.runner && <ActionButton action="log" job={job} />}<ActionButton action="cancelRun" job={job} /></>;
   if (job.kind === "queued") return <ActionButton action="cancelRun" job={job} />;
   return null;
+}
+
+/** A job's pull request (or branch) as a small link that opens its row on the Pull requests screen. */
+export function ChangeChip({ job, className }: { job: Job; className?: string }) {
+  return (
+    <button type="button" title="Open on the Pull requests screen" onClick={(e) => { e.stopPropagation(); openPullRequest(job); }}
+      className={cn("max-w-full shrink truncate rounded-md px-1 py-px font-mono text-xs text-muted-foreground underline-offset-4 hover:bg-accent hover:text-foreground hover:underline", className)}>
+      {job.pr ? `#${job.pr}` : job.branch}
+    </button>
+  );
 }
 
 /** The Pitwall helmet as a one-colour silhouette; it takes the text colour. */

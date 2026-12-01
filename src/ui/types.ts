@@ -63,7 +63,7 @@ export interface NodeInfo {
 }
 
 /** A waiting job, the bay expected to take it, and when: typical, and the quick-to-slow range. */
-export interface QueueItem { job: Job; since: number; lane: number; startsAt: number; startsLow: number; startsHigh: number }
+export interface QueueItem { job: Job; since: number; lane: number; runMs: number; startsAt: number; startsLow: number; startsHigh: number }
 /** A run whose commit has been replaced by a newer run of the same workflow. */
 export interface StaleRun { runId: number; repo: string; repoFull: string; branch: string; pr: number | null; title: string; queued: Job[]; running: Job[] }
 export interface Span { job: Job; start: number; end: number }

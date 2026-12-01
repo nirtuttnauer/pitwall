@@ -12,7 +12,10 @@ import { ago, dur, pct } from "../format.js";
 import { buildInsights } from "../insights.js";
 import { Section } from "./bits";
 import { StatCard } from "./headline";
-import { now as storeNow, readHistory } from "./store";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { latestJob, now as storeNow, openLog, readHistory } from "./store";
 import type { Insights as Data, Summary } from "./types";
 
 const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
@@ -81,13 +84,22 @@ function DailyTable({ days }: { days: Day[] }) {
 }
 
 const Empty = ({ children }: { children: React.ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>;
-const Row = ({ children }: { children: React.ReactNode }) => <li className="flex justify-between gap-4 border-t py-2.5 text-[13px] first:border-t-0 first:pt-0 last:pb-0">{children}</li>;
+/** A list row; when GitHub still lists a matching job, the row opens that job's log. */
+function Row({ children, repo, job, failedOnly }: { children: React.ReactNode; repo?: string; job?: string; failedOnly?: boolean }) {
+  const target = repo && job ? latestJob(repo, job, failedOnly) : null;
+  const base = "flex w-full justify-between gap-4 py-2.5 text-left text-[13px]";
+  return (
+    <li className="border-t first:border-t-0 first:[&>*]:pt-0 last:[&>*]:pb-0">
+      {target ? <button type="button" title="Open the latest log" className={cn(base, "-mx-2 w-[calc(100%+1rem)] rounded-md px-2 hover:bg-accent")} onClick={() => openLog(target)}>{children}</button> : <div className={base}>{children}</div>}
+    </li>
+  );
+}
 
 function Flaky({ ins, now }: { ins: Data; now: number }) {
   if (!ins.flaky.length) return <Empty>No flaky jobs: nothing both failed and passed on the same commit.</Empty>;
   return (
     <ul>{ins.flaky.slice(0, 8).map((f) => (
-      <Row key={`${f.repo}/${f.name}`}>
+      <Row key={`${f.repo}/${f.name}`} repo={f.repo} job={f.name} failedOnly>
         <div className="min-w-0"><b>{repoName(f.repo)}</b> · {f.name}{f.step && <div className="text-xs text-muted-foreground">usually fails at {f.step}</div>}</div>
         <div className="grid justify-items-end gap-0.5 text-xs whitespace-nowrap"><span className="text-[13px] tabular-nums">{f.flakyCommits} of {f.commits}</span><span className="text-muted-foreground">commits · last {ago(f.lastAt, now)}</span></div>
       </Row>
@@ -102,7 +114,7 @@ function Steps({ ins }: { ins: Data }) {
     <ul>{ins.steps.map((s) => {
       const moved = Number.isFinite(s.before) && Math.abs(s.p50 - s.before) > s.before * 0.1;
       return (
-        <Row key={`${s.repo}/${s.job}/${s.step}`}>
+        <Row key={`${s.repo}/${s.job}/${s.step}`} repo={s.repo} job={s.job}>
           <div className="min-w-0 flex-1">{s.step}<div className="text-xs text-muted-foreground">{repoName(s.repo)} · {s.job}</div><Progress value={(s.p50 / top) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" /></div>
           <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
             <span className="text-[13px] tabular-nums">{dur(s.p50)}</span>
@@ -204,16 +216,33 @@ const View = memo(function View({ ins, now }: { ins: Data; now: number }) {
 });
 
 export function Insights() {
-  const [view, setView] = useState<{ ins: Data; now: number } | "failed" | null>(null);
+  const [view, setView] = useState<{ ins: Data; now: number } | { failed: string } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     const load = () => readHistory()
       .then((history) => { if (live) setView({ ins: buildInsights(history, storeNow()) as unknown as Data, now: storeNow() }); })
-      .catch(() => { if (live) setView("failed"); });
+      .catch((e) => { if (live) setView({ failed: String(e?.message ?? e) }); });
     load();
     const timer = setInterval(load, 60_000);
     return () => { live = false; clearInterval(timer); };
-  }, []);
-  if (view === "failed") return <Card><CardHeader><CardTitle>Couldn't load history</CardTitle></CardHeader></Card>;
-  return view ? <View ins={view.ins} now={view.now} /> : null;
+  }, [attempt]);
+  if (!view) {
+    // The same shape as the screen, so nothing jumps when the numbers arrive.
+    return (
+      <>
+        <div className="grid grid-cols-2 gap-4 @4xl/main:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <Card key={i} className="gap-2 py-5"><CardHeader><Skeleton className="h-4 w-28" /><Skeleton className="h-8 w-20" /></CardHeader></Card>)}</div>
+        <Card><CardContent><Skeleton className="h-40 w-full" /></CardContent></Card>
+      </>
+    );
+  }
+  if ("failed" in view) {
+    return (
+      <Card>
+        <CardHeader><CardTitle>Couldn't load history</CardTitle><CardDescription className="selectable">{view.failed}</CardDescription></CardHeader>
+        <CardContent><Button variant="outline" size="sm" onClick={() => { setView(null); setAttempt(attempt + 1); }}>Try again</Button></CardContent>
+      </Card>
+    );
+  }
+  return <View ins={view.ins} now={view.now} />;
 }

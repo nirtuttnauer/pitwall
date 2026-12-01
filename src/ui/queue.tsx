@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 import { approx } from "../format.js";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { ExtLink } from "./bits";
+import { ActionButton, ChangeChip, ExtLink } from "./bits";
 import { startsIn } from "./changes";
 import { sweep, useStore } from "./store";
 import type { Model, QueueItem } from "./types";
@@ -22,16 +22,19 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
         const j = items[0].job;
         const waited = now - items[0].since;
         return (
-          <li key={j.runId} className="grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 border-b px-5 py-3.5">
+          <li key={j.runId} className="group/push grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 border-b px-5 py-3.5">
             <span className={cn("grid size-[22px] place-items-center rounded-full border text-[11px] text-muted-foreground tabular-nums", i === 0 && "border-run/60 text-run-ink")}>{i + 1}</span>
             <div className="min-w-0">
               <div className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
                 <span className="text-sm font-semibold">{j.repo}</span>
-                <span className="truncate font-mono text-xs text-muted-foreground">{j.branch}</span>
+                <ChangeChip job={j} className="-mx-1" />
                 {/* Only the push at the head of the queue turns red; a column of red says nothing. */}
                 <span className={cn("ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums", i === 0 && waited > 3600e3 && "text-fail-ink")}>waiting {approx(waited)}</span>
               </div>
-              <div className="mt-0.5 truncate text-xs text-muted-foreground" title={j.event.replace("_", " ")}>{j.title}</div>
+              <div className="mt-0.5 flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate" title={j.event.replace("_", " ")}>{j.title}</span>
+                <span className="opacity-0 transition-opacity group-focus-within/push:opacity-100 group-hover/push:opacity-100 has-[[data-armed]]:opacity-100"><ActionButton action="cancelRun" job={j} /></span>
+              </div>
               <ul className="mt-2 grid gap-1 border-t border-dashed pt-2">
                 {items.map((item) => (
                   <li key={item.job.id} className="flex justify-between gap-3 text-xs whitespace-nowrap">

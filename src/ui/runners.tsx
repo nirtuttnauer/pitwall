@@ -8,7 +8,7 @@ import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { ago, approx, clock, pct } from "../format.js";
 import { stepInfo } from "../model.js";
-import { ActionButton, ExtLink } from "./bits";
+import { ActionButton, ChangeChip, ExtLink } from "./bits";
 import { openSettings } from "./store";
 import type { Bay, Model, NodeInfo, Target } from "./types";
 
@@ -74,7 +74,8 @@ function BayCard({ b, i, loading, now }: { b: Bay; i: number; loading: boolean; 
       <CardContent className="grid gap-3 px-5">
         <div className="flex min-w-0 gap-2 text-xs whitespace-nowrap text-muted-foreground">
           <span className="font-medium text-foreground">{b.repo}</span>
-          <span className="max-w-[55%] shrink-0 truncate font-mono">{j ? j.branch : b.pod?.name}</span>
+          {j ? <ChangeChip job={j} className="-mx-1 max-w-[55%] shrink-0" /> : <span className="max-w-[55%] shrink-0 truncate font-mono">{b.pod?.name}</span>}
+          {j?.pr && <span className="max-w-[40%] shrink-0 truncate font-mono">{j.branch}</span>}
           {j && <span className="truncate">{j.title}</span>}
         </div>
         {st?.current && (

@@ -43,6 +43,8 @@ export interface State {
   log: LogView | null;
   /** Finished-job records, for estimates; refreshed every few minutes. */
   history: unknown[];
+  /** The Pull requests screen: its filter, search and opened rows, kept while you are elsewhere. */
+  prs: { filter: string; search: string; open: string[]; focus: string | null };
   /** The pull request (or branch) being followed: a key from changeKey(), or null. */
   followed: string | null;
   /** Outdated runs are being cancelled. */
@@ -70,6 +72,7 @@ let state: State = {
   notify: ((n) => (n === "failures" || n === "off" ? n : "all"))(saved.get("pitwall:notify", "all")),
   log: null,
   history: [],
+  prs: { filter: "all", search: "", open: [], focus: null },
   followed: saved.get("pitwall:followed", "") || null,
   sweeping: false,
   update: null,
@@ -353,6 +356,23 @@ export async function sweep(runs: { repoFull: string; runId: number }[]) {
   }
   set({ sweeping: false });
   if (failed) showError(`Couldn't cancel ${failed} of ${runs.length} outdated runs: ${reason}`);
+}
+
+export const setPrs = (patch: Partial<State["prs"]>) => set({ prs: { ...state.prs, ...patch } });
+export function togglePr(key: string) {
+  const open = state.prs.open.includes(key) ? state.prs.open.filter((k) => k !== key) : [...state.prs.open, key];
+  setPrs({ open });
+}
+/** Jump to a pull request from anywhere: its row is shown, opened and scrolled to. */
+export function openPullRequest(job: { repoFull: string; pr?: number | null; branch: string }) {
+  const key = changeKey(job);
+  set({ screen: "prs", prs: { filter: "all", search: "", open: [...new Set([...state.prs.open, key])], focus: key } });
+}
+
+/** The newest job GitHub still lists for a repo and job name (optionally only failed ones), for opening its log. */
+export function latestJob(repoFull: string, name: string, failedOnly = false): Job | null {
+  const j = (state.data?.jobs[repoFull] ?? []).find((x) => x.name === name && x.startedAt && x.completedAt && (!failedOnly || kind(x) === "failure"));
+  return j ? ({ ...j, repoFull, repo: repoFull.split("/")[1], kind: kind(j) } as Job) : null;
 }
 
 export function setFollowed(followed: string | null) {

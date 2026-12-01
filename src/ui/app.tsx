@@ -19,6 +19,7 @@ import { ago } from "../format.js";
 import { buildModel } from "../model.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
 import { Helmet, Legend, Section } from "./bits";
+import { groupChanges } from "./changes";
 import { LogDialog } from "./dialogs";
 import { Headline } from "./headline";
 import { Insights } from "./insights";
@@ -64,6 +65,8 @@ const isStale = (checkedAt: number | undefined, now: number) => !!checkedAt && n
 
 function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
   const github = s.data?.github;
+  // Pull requests whose latest run failed: the ones that want attention.
+  const failedChanges = useMemo(() => (m ? groupChanges(m.activeRepos.flatMap((r) => r.jobs)).filter((c) => c.runs[0].kind === "failure").length : 0), [m?.activeRepos]);
   const links = [
     ...(m?.targets ?? []).map((T) => {
       const stale = isStale(T.checkedAt, now);
@@ -90,6 +93,7 @@ function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={s.screen === "prs"} onClick={() => setScreen("prs")}><GitPullRequest />Pull requests</SidebarMenuButton>
+                {failedChanges > 0 && <SidebarMenuBadge className="text-fail-ink">{failedChanges} failed</SidebarMenuBadge>}
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={s.screen === "insights"} onClick={() => setScreen("insights")}><ChartColumn />Insights</SidebarMenuButton>

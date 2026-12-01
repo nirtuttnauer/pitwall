@@ -146,12 +146,12 @@ export function buildModel(data, now, windowMs, history = []) {
         const lane = freeAt.indexOf(Math.min(...freeAt));
         const at = freeAt[lane];
         freeAt[lane] = at + run(j);
-        return { at, lane };
+        return { at, lane, run: run(j) };
       });
     };
     const typical = play(0.5), quick = play(0.25), slow = play(0.75);
     const queue = queued.map((j, k) => ({
-      job: j, since: t(j.createdAt), lane: typical[k].lane,
+      job: j, since: t(j.createdAt), lane: typical[k].lane, runMs: typical[k].run,
       startsAt: typical[k].at, startsLow: Math.min(quick[k].at, typical[k].at), startsHigh: Math.max(slow[k].at, typical[k].at),
     }));
 
