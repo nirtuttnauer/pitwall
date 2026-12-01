@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { KIND_LABEL } from "../model.js";
-import { REASON_LABEL } from "../reasons.js";
+import { REASON_LABEL, type Reason as Why } from "./logic";
 import { act, openExternal, openLog, openPullRequest, useStore } from "./store";
 import type { Job, Kind } from "./types";
 
@@ -74,12 +74,12 @@ export function JobActions({ job }: { job: Job }) {
 export function Reason({ job }: { job: Job }) {
   const why = useStore().reasons[job.id];
   if (!why) return null;
-  const TITLE: Record<string, string> = {
+  const TITLE: Record<Why, string> = {
     starved: "The host was overloaded or k3s restarted while this ran",
     flaky: "The same job passed on the same commit",
     broken: "It failed at the same step on the commit before, too",
   };
-  return <span title={TITLE[why]} className="shrink-0 rounded-md border px-1.5 text-[11px] leading-[18px] text-muted-foreground">{(REASON_LABEL as Record<string, string>)[why]}</span>;
+  return <span title={TITLE[why]} className="shrink-0 rounded-md border px-1.5 text-[11px] leading-[18px] text-muted-foreground">{REASON_LABEL[why]}</span>;
 }
 
 /** A job's pull request (or branch) as a small link that opens its row on the Pull requests screen. */

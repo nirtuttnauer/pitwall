@@ -109,6 +109,11 @@ npm start
 
 Then open http://localhost:4377 and add a target in Settings.
 
+**One history for both.** The browser version and the desktop app each keep their own
+history unless told otherwise. To share the app's files, start the server with
+`PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.
+Run only one of the two at a time against the same folder.
+
 ## Tests
 
 ```bash

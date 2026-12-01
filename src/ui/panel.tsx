@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { buildModel } from "../model.js";
+import { buildModel } from "./logic";
 import { Timeline, WINDOWS } from "./activity";
 import { useNow } from "./app";
 import { Legend } from "./bits";
@@ -40,7 +40,7 @@ function Panel() {
     win.getCurrentWindow().setSize(new dpi.LogicalSize(WIDTH, h)).catch(() => {});
   });
 
-  const m = feed ? (buildModel(feed.data, now, WINDOWS[feed.windowKey]) as unknown as Model) : null;
+  const m = feed ? buildModel(feed.data, now, WINDOWS[feed.windowKey]) : null;
   const follow = m && feed ? followedChange(m, feed.followed) : null;
   return (
     <div ref={root} className="grid gap-3 rounded-2xl border bg-background p-3.5" style={{ width: WIDTH }}>

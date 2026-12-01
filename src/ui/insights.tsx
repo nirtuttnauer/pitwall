@@ -9,16 +9,14 @@ import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ago, dur, pct } from "../format.js";
-import { buildInsights } from "../insights.js";
 import { Section } from "./bits";
 import { StatCard } from "./headline";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { failureReasons, fixFirst, REASON_LABEL } from "../reasons.js";
-import { replay } from "../whatif.js";
+import { buildInsights, failureReasons, fixFirst, REASON_LABEL, replay, type Fix } from "./logic";
 import { latestJob, now as storeNow, openLog, readHealth, readHistory } from "./store";
-import type { Insights as Data, Summary } from "./types";
+import type { HealthSample, HistoryRecord, Insights as Data, Summary } from "./types";
 
 const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
 const repoName = (full: string) => full.split("/")[1] ?? full;
@@ -182,7 +180,7 @@ function Usage({ ins }: { ins: Data }) {
   );
 }
 
-interface Sample { t: number; target: string; load?: number; temp?: number; under?: boolean; restarts?: number }
+type Sample = HealthSample;
 const HOUR = 3600e3;
 
 /** The last two days of the hosts' health, hour by hour: the worst load and temperature in each. */
@@ -216,7 +214,7 @@ function Health({ samples, now }: { samples: Sample[]; now: number }) {
 }
 
 /** What to fix first: failures ranked by the bay time they burned. */
-function FixFirst({ list }: { list: ReturnType<typeof fixFirst> }) {
+function FixFirst({ list }: { list: Fix[] }) {
   if (!list.length) return <Card><CardContent><Empty>No failures in the last 30 days.</Empty></CardContent></Card>;
   return (
     <Card><CardContent>
@@ -226,7 +224,7 @@ function FixFirst({ list }: { list: ReturnType<typeof fixFirst> }) {
             <b>{repoName(g.repo)}</b> · {g.name}
             <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
               <span>{g.step ? `fails at ${g.step}` : "fails before its first step"}</span>
-              {g.reason && <span className="rounded-md border px-1.5 text-[11px] leading-[18px]">{(REASON_LABEL as Record<string, string>)[g.reason]}</span>}
+              {g.reason && <span className="rounded-md border px-1.5 text-[11px] leading-[18px]">{REASON_LABEL[g.reason]}</span>}
             </div>
           </div>
           <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
@@ -240,9 +238,9 @@ function FixFirst({ list }: { list: ReturnType<typeof fixFirst> }) {
 }
 
 /** The same 30 days of jobs replayed through more bays. It reports; it changes nothing. */
-function MoreBays({ history, bays, nodeMem, now }: { history: unknown[]; bays: number; nodeMem: number; now: number }) {
+function MoreBays({ history, bays, nodeMem, now }: { history: HistoryRecord[]; bays: number; nodeMem: number; now: number }) {
   if (!bays) return <Card><CardContent><Empty>Waiting for the cluster to say how many bays it has.</Empty></CardContent></Card>;
-  const rows = [bays, bays + 1, bays + 2].map((n) => ({ n, ...replay(history as never[], n, now, { nodeMem: nodeMem || NaN }) }));
+  const rows = [bays, bays + 1, bays + 2].map((n) => ({ n, ...replay(history, n, now, { nodeMem: nodeMem || NaN }) }));
   if (rows[0].jobs < 10) return <Card><CardContent><Empty>This needs at least ten finished jobs in history.</Empty></CardContent></Card>;
   return (
     <Card className="gap-0 overflow-hidden py-0">
@@ -265,7 +263,7 @@ function MoreBays({ history, bays, nodeMem, now }: { history: unknown[]; bays: n
 }
 
 // Charts don't need the clock, so this redraws only when history is re-read.
-const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: { ins: Data; now: number; history: unknown[]; samples: Sample[]; bays: number; nodeMem: number }) {
+const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: { ins: Data; now: number; history: HistoryRecord[]; samples: Sample[]; bays: number; nodeMem: number }) {
   if (!ins.total.jobs) {
     return <Card><CardHeader><CardTitle>No history yet</CardTitle><CardDescription>Pitwall records each job as it finishes. Trends, flaky jobs and slow steps appear here as history builds up.</CardDescription></CardHeader></Card>;
   }
@@ -282,7 +280,7 @@ const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: {
         <Trend title="Typical run" pick={(s) => s.runP50} fmt={dur} higherIsBetter={false} ins={ins} />
       </div>
       <Section title="Fix first" note="failures in the last 30 days, by the bay time they burned">
-        <FixFirst list={fixFirst(history as never[], failureReasons(history as never[], samples as never[]), now)} />
+        <FixFirst list={fixFirst(history, failureReasons(history, samples), now)} />
       </Section>
       {ins.etaError.jobs >= 5 && (
         <p className="-mt-3 text-xs text-muted-foreground">Start estimates in the queue were off by a typical {dur(ins.etaError.typical)}, over {ins.etaError.jobs} jobs that waited.</p>
@@ -312,12 +310,12 @@ const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: {
 });
 
 export function Insights({ bays, nodeMem }: { bays: number; nodeMem: number }) {
-  const [view, setView] = useState<{ ins: Data; now: number; history: unknown[]; samples: Sample[] } | { failed: string } | null>(null);
+  const [view, setView] = useState<{ ins: Data; now: number; history: HistoryRecord[]; samples: Sample[] } | { failed: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     const load = () => Promise.all([readHistory(), readHealth()])
-      .then(([history, samples]) => { if (live) setView({ ins: buildInsights(history, storeNow()) as unknown as Data, now: storeNow(), history, samples: samples as Sample[] }); })
+      .then(([history, samples]) => { if (live) setView({ ins: buildInsights(history, storeNow()), now: storeNow(), history, samples }); })
       .catch((e) => { if (live) setView({ failed: String(e?.message ?? e) }); });
     load();
     const timer = setInterval(load, 60_000);

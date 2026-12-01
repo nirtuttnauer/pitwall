@@ -18,6 +18,8 @@ export interface Job {
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;
+  sha?: string | null;
+  targetId?: string;
   url: string;
   branch: string;
   workflow?: string;
@@ -177,6 +179,30 @@ export interface Insights {
   hours: { hour: number; jobs: number; waitP50: number }[];
   usage: { repo: string; name: string; cpuAvg: number; cpuPeak: number; memPeak: number; runs: number }[];
 }
+
+/** A finished job as kept in history (see historyRecord in poller.js). Times are ms. */
+export interface HistoryRecord {
+  id: number;
+  repo: string;
+  name: string;
+  branch: string;
+  sha: string | null;
+  target?: string;
+  result: string | null;
+  failed: string | null;
+  created: number | null;
+  started: number | null;
+  completed: number | null;
+  steps?: [string, number][];
+  eta?: number;
+  baysBusy?: number;
+  cpuAvg?: number;
+  cpuPeak?: number;
+  memPeak?: number;
+}
+
+/** One reading of a target host's vitals (see health.js). */
+export interface HealthSample { t: number; target: string; load?: number; mem?: number; temp?: number; under?: boolean; restarts?: number }
 
 declare global {
   interface Window {

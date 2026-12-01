@@ -5,14 +5,14 @@
 import { useSyncExternalStore } from "react";
 import { emptyConfig, validateConfig } from "../config.js";
 import { runAction } from "../actions.js";
-import { sections } from "../log.js";
 import { runnerPodFor } from "../livelog.js";
-import { failureReasons, REASON_LABEL } from "../reasons.js";
+import { failureReasons, healthLines, logSections, parseHealth, pruneHealth, REASON_LABEL } from "./logic";
 import { kind, stepInfo, runMs } from "../model.js";
 import { dur } from "../format.js";
 import { saveTheme, savedTheme } from "./theme";
+import type { Reason } from "./logic";
 import { changeKey, changeName, groupChanges, startsIn, type Change } from "./changes";
-import type { Config, Job, LogView, Model, Notify, RawState, Screen, Theme, WindowKey } from "./types";
+import type { Config, HealthSample, HistoryRecord, Job, LogView, Model, Notify, RawState, Screen, Theme, WindowKey } from "./types";
 
 export const tauri = window.__TAURI__;
 
@@ -43,11 +43,11 @@ export interface State {
   notify: Notify;
   log: LogView | null;
   /** Finished-job records, for estimates; refreshed every few minutes. */
-  history: unknown[];
+  history: HistoryRecord[];
   /** The hosts' health samples, refreshed with history. */
-  health: unknown[];
+  health: HealthSample[];
   /** Why failed jobs failed, where history and health can tell: job id -> "starved" | "flaky" | "broken". */
-  reasons: Record<number, string>;
+  reasons: Record<number, Reason>;
   /** The Pull requests screen: its filter, search and opened rows, kept while you are elsewhere. */
   prs: { filter: string; search: string; open: string[]; focus: string | null };
   /** The pull request (or branch) being followed: a key from changeKey(), or null. */
@@ -106,9 +106,9 @@ export type Action = "rerunJob" | "rerunFailed" | "cancelRun";
 type ActionRequest = { action: Action; repo: string; id: number };
 interface Source {
   readState: () => Promise<RawState>;
-  readHistory: () => Promise<unknown[]>;
+  readHistory: () => Promise<HistoryRecord[]>;
   /** The hosts' health samples (see health.js). */
-  readHealth: () => Promise<unknown[]>;
+  readHealth: () => Promise<HealthSample[]>;
   loadConfig: () => Promise<Config>;
   saveConfig: (next: Config) => Promise<void>;
   doAction: (req: ActionRequest) => Promise<void>;
@@ -132,7 +132,7 @@ async function demoSource(): Promise<Source> {
   const config = d.demoConfig() as Config;
   return {
     readState: async () => d.demoState(Date.now()) as unknown as RawState,
-    readHistory: async () => d.demoHistory(Date.now()),
+    readHistory: async () => d.demoHistory(Date.now()) as HistoryRecord[],
     readHealth: async () => [],
     loadConfig: async () => config,
     saveConfig: async () => { throw new Error("This is the demo: targets aren't saved."); },
@@ -147,15 +147,14 @@ async function tauriSource(): Promise<Source> {
   const { createPoller } = await import("../poller.js");
   const { parseLines, toLines, prune } = await import("../history.js");
   // History lives in a file next to the config: load, drop what's older than 90 days, append as jobs finish.
-  let history: any[] = [];
+  let history: HistoryRecord[] = [];
   try {
-    const loaded = parseLines(await invoke("log_load", { name: "history" }));
-    history = prune(loaded, Date.now());
+    const loaded = parseLines(await invoke("log_load", { name: "history" })) as HistoryRecord[];
+    history = prune(loaded, Date.now()) as HistoryRecord[];
     if (history.length !== loaded.length) await invoke("log_save", { name: "history", lines: toLines(history) });
   } catch { /* no history yet */ }
   // The hosts' health samples: the same pattern, kept 30 days.
-  const { parseHealth, healthLines, pruneHealth } = await import("../health.js");
-  let health: any[] = [];
+  let health: HealthSample[] = [];
   try {
     const loaded = parseHealth(await invoke("log_load", { name: "health" }));
     health = pruneHealth(loaded, Date.now());
@@ -167,11 +166,11 @@ async function tauriSource(): Promise<Source> {
     getConfig: () => state.config,
     getHistory: () => history,
     recorded: history.map((r) => r.id),
-    onHistory: (records: any[]) => {
+    onHistory: (records: HistoryRecord[]) => {
       history.push(...records);
       invoke("log_append", { name: "history", lines: toLines(records) }).catch(() => {});
     },
-    onHealth: (samples: any[]) => {
+    onHealth: (samples: HealthSample[]) => {
       health.push(...samples);
       invoke("log_append", { name: "health", lines: healthLines(samples) }).catch(() => {});
     },
@@ -246,7 +245,7 @@ export async function start() {
   set({ config, demo: !!demo, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
   source.begin?.();
   const loadHistory = () => Promise.all([source.readHistory(), source.readHealth()])
-    .then(([history, health]) => set({ history, health, reasons: Object.fromEntries(failureReasons(history as never[], health as never[])) }))
+    .then(([history, health]) => set({ history, health, reasons: Object.fromEntries(failureReasons(history, health)) }))
     .catch(() => {});
   loadHistory();
   setInterval(loadHistory, 5 * 60_000);
@@ -357,7 +356,7 @@ export async function openLog(job: Job) {
   try {
     if (!view.live) {
       const text = await source.fetchLog(job.repoFull, job.id);
-      if (showing()) set({ log: { ...view, sections: sections(text, job.steps ?? []) } });
+      if (showing()) set({ log: { ...view, sections: logSections(text, job.steps ?? []) } });
       return;
     }
     while (showing()) {
@@ -368,7 +367,7 @@ export async function openLog(job: Job) {
       if (fresh && fresh.status !== "in_progress") return openLog({ ...job, ...fresh, kind: kind(fresh) } as Job); // finished: show GitHub's full log
       const text = await source.fetchLiveLog(job.id);
       if (!showing()) return;
-      set({ log: { ...view, sections: sections(text, fresh?.steps ?? job.steps ?? []) } });
+      set({ log: { ...view, sections: logSections(text, fresh?.steps ?? job.steps ?? []) } });
       await sleep(LIVE_EVERY);
     }
   } catch (e: any) {
@@ -526,12 +525,12 @@ function notifyFinished(data: RawState) {
       if (k !== "failure" && !(k === "success" && state.notify === "all")) continue;
       const failedAt = stepInfo(j)?.failed;
       // The reason, if the history so far and the host's health can already tell.
-      const record = { id: j.id, repo: full, name: j.name, branch: j.branch, sha: (j as any).sha, target: (j as any).targetId, result: j.conclusion, failed: failedAt, started: Date.parse(j.startedAt ?? ""), completed: Date.parse(j.completedAt ?? "") };
-      const why = k === "failure" ? failureReasons([...(state.history as never[]), record as never], state.health as never[]).get(j.id) : undefined;
+      const record: HistoryRecord = { id: j.id, repo: full, name: j.name, branch: j.branch, sha: j.sha ?? null, target: j.targetId, result: j.conclusion, failed: failedAt ?? null, created: Date.parse(j.createdAt), started: Date.parse(j.startedAt ?? ""), completed: Date.parse(j.completedAt ?? "") };
+      const why = k === "failure" ? failureReasons([...state.history, record], state.health).get(j.id) : undefined;
       tauri.core.invoke("plugin:notification|notify", {
         options: {
           title: `${k === "success" ? "Passed" : "Failed"}: ${full.split("/")[1]} · ${j.name}`,
-          body: k === "failure" && failedAt ? `Failed at ${failedAt}${why ? ` (${(REASON_LABEL as Record<string, string>)[why]})` : ""} · ${j.branch}` : `${j.branch} · ran ${dur(runMs(j))}`,
+          body: k === "failure" && failedAt ? `Failed at ${failedAt}${why ? ` (${REASON_LABEL[why]})` : ""} · ${j.branch}` : `${j.branch} · ran ${dur(runMs(j))}`,
         },
       }).catch(() => {});
     }

@@ -10,7 +10,7 @@ controllerServiceAccount:           # The ARC controller installed by install-co
   name: arc-gha-rs-controller
 
 minRunners: 0                       # Nothing runs while idle
-maxRunners: 3                       # Per repo; the pod CPU request below caps the Pi-wide total at 3
+maxRunners: 2                       # Per repo; the pod CPU request below caps the Pi-wide total at 2
 
 # Docker-in-Docker is defined by hand below instead of `containerMode: dind`, because the
 # chart's built-in sidecar takes no extra dockerd flags and Docker needs an MTU to match the
@@ -22,14 +22,14 @@ template:
       # The runner's externals (node for JavaScript actions) are copied where the Docker
       # sidecar can mount them, as the chart's dind mode does.
       - name: init-dind-externals
-        image: ghcr.io/actions/actions-runner:latest
+        image: ghcr.io/actions/actions-runner:2.338.2
         command: ["cp", "-r", "/home/runner/externals/.", "/home/runner/tmpDir/"]
         volumeMounts:
           - name: dind-externals
             mountPath: /home/runner/tmpDir
       # A native sidecar (restartPolicy: Always): starts before the runner, stops after it.
       - name: dind
-        image: docker:dind
+        image: docker:29.10.0-dind
         args:
           - dockerd
           - --host=unix:///var/run/docker.sock
@@ -74,7 +74,7 @@ template:
             echo "LAN still reachable after 60s - refusing to run job" >&2; exit 1
     containers:
       - name: runner
-        image: ghcr.io/actions/actions-runner:latest
+        image: ghcr.io/actions/actions-runner:2.338.2
         command: ["/home/runner/run.sh"]
         env:
           - name: DOCKER_HOST
@@ -97,11 +97,12 @@ template:
           - name: tmp
             mountPath: /tmp
     # Pod-level resources cover the runner, the Docker sidecar and every container a job
-    # starts. The request caps concurrency: 4 cores fit at most 3 runner pods across ALL
-    # repos, later jobs queue. The limit lets one pod burst to 1.6 cores when others are idle.
+    # starts. The request caps concurrency: 4 cores fit at most 2 runner pods across ALL
+    # repos, later jobs queue. Three pods on a 4-core Pi overloaded it until k3s itself
+    # kept restarting, so leave the host some room.
     resources:
       requests:
-        cpu: 1200m
+        cpu: 1600m
         memory: 1Gi
       limits:
         cpu: 1600m
