@@ -54,6 +54,7 @@ export interface State {
   followed: string | null;
   /** Outdated runs are being cancelled. */
   sweeping: boolean;
+  shortcutsOpen: boolean;
   update: { version: string; busy: boolean; failed: boolean } | null;
   /** The last manual "check for updates". */
   updateCheck: "idle" | "checking" | "current" | "failed";
@@ -82,6 +83,7 @@ let state: State = {
   prs: { filter: "all", search: "", open: [], focus: null },
   followed: saved.get("pitwall:followed", "") || null,
   sweeping: false,
+  shortcutsOpen: false,
   update: null,
   updateCheck: "idle",
   demo: false,
@@ -287,6 +289,7 @@ export function setQueueOpen(queueOpen: boolean, remember = true) {
   if (remember) saved.set("pitwall:rail", queueOpen ? "open" : "closed");
   set({ queueOpen });
 }
+export const setShortcutsOpen = (shortcutsOpen: boolean) => set({ shortcutsOpen });
 export const setTargetDialog = (targetDialog: State["targetDialog"]) => set({ targetDialog });
 /** Go to Settings, optionally straight into adding a target. */
 export const openSettings = (addTarget = false) => set({ screen: "settings", ...(addTarget ? { targetDialog: "new" as const } : {}) });

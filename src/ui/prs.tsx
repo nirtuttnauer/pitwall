@@ -50,7 +50,7 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
   const Icon = c.pr ? GitPullRequest : GitBranch;
   return (
     <li className="border-t first:border-t-0" data-change={c.key}>
-      <div role="button" tabIndex={0} aria-expanded={open} onClick={setOpen}
+      <div role="button" tabIndex={0} data-row aria-expanded={open} onClick={setOpen}
         onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setOpen(); } }}
         className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-3 hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto_auto]">
         <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
@@ -135,7 +135,7 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} placeholder="Search titles, repos, branches" aria-label="Search pull requests" className="h-8 w-64 bg-card pl-8 text-[13px]" spellCheck={false} />
+          <Input value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} placeholder="Search titles, repos, branches ( / )" aria-label="Search pull requests" data-search className="h-8 w-64 bg-card pl-8 text-[13px]" spellCheck={false} />
         </div>
         <ToggleGroup type="single" variant="outline" size="sm" value={filter} aria-label="Status of the latest run" onValueChange={(v) => { if (v) { setFilter(v as Filter); setLimit(PAGE); } }}>
           {FILTERS.map(([k, text]) => (

@@ -59,7 +59,7 @@ function RepoRows({ r, now }: { r: Repo; now: number }) {
   const toggle = () => { setOpen(!open); setAll(false); };
   return (
     <Fragment>
-      <TableRow className="h-[50px] cursor-pointer" tabIndex={0} aria-expanded={open} onClick={toggle}
+      <TableRow className="h-[50px] cursor-pointer" tabIndex={0} data-row aria-expanded={open} onClick={toggle}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}>
         <TableCell className="pl-4 font-semibold">
           <span className="flex items-center gap-2">

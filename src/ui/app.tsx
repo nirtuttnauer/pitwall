@@ -20,7 +20,7 @@ import { buildModel } from "../model.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
 import { Helmet, Legend, Section } from "./bits";
 import { groupChanges } from "./changes";
-import { LogDialog } from "./dialogs";
+import { LogDialog, ShortcutsDialog } from "./dialogs";
 import { StatusLine } from "./headline";
 import { Insights } from "./insights";
 import { PullRequestsScreen } from "./prs";
@@ -28,7 +28,7 @@ import { Queue, queueSummary } from "./queue";
 import { Repos } from "./repos";
 import { Fleet, NodeVitals } from "./runners";
 import { SettingsScreen } from "./settings";
-import { installUpdate, openSettings, setQueueOpen, setScreen, setWindow, tauri, updateChrome, useStore, type State } from "./store";
+import { installUpdate, openSettings, setQueueOpen, setScreen, setShortcutsOpen, setWindow, tauri, updateChrome, useStore, type State } from "./store";
 import type { Model, WindowKey } from "./types";
 
 /** The data source's time, refreshed every second so clocks and estimates tick. */
@@ -88,14 +88,14 @@ function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton isActive={s.screen === "now"} onClick={() => setScreen("now")}><Gauge />Now</SidebarMenuButton>
+                <SidebarMenuButton isActive={s.screen === "now"} title="Now (1)" onClick={() => setScreen("now")}><Gauge />Now</SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton isActive={s.screen === "prs"} onClick={() => setScreen("prs")}><GitPullRequest />Pull requests</SidebarMenuButton>
+                <SidebarMenuButton isActive={s.screen === "prs"} title="Pull requests (2)" onClick={() => setScreen("prs")}><GitPullRequest />Pull requests</SidebarMenuButton>
                 {failedChanges > 0 && <SidebarMenuBadge className="text-fail-ink">{failedChanges} failed</SidebarMenuBadge>}
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton isActive={s.screen === "insights"} onClick={() => setScreen("insights")}><ChartColumn />Insights</SidebarMenuButton>
+                <SidebarMenuButton isActive={s.screen === "insights"} title="Insights (3)" onClick={() => setScreen("insights")}><ChartColumn />Insights</SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
           </SidebarGroupContent>
@@ -195,10 +195,42 @@ export function App() {
   useEffect(() => { if (!wide) setQueueOpen(false, false); }, [wide]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // Shortcuts never fire while typing or inside a dialog.
-      if ((e.target as HTMLElement).closest?.("input, textarea, select, [role=dialog]")) return;
-      if (e.key === "," && e.metaKey) { e.preventDefault(); openSettings(); }
-      if (e.key.toLowerCase() === "q" && !e.metaKey && !e.ctrlKey && !e.altKey) setQueueOpen(!s.queueOpen, wide);
+      // Shortcuts never fire while typing or inside a dialog (the log has its own).
+      const el = e.target as HTMLElement;
+      if (el.closest?.("input, textarea, select, [role=dialog]")) return;
+      if (e.key === "," && e.metaKey) { e.preventDefault(); return openSettings(); }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const rows = () => [...document.querySelectorAll<HTMLElement>("#content [data-row]")];
+      switch (e.key.toLowerCase()) {
+        case "1": return setScreen("now");
+        case "2": return setScreen("prs");
+        case "3": return setScreen("insights");
+        case "q": return setQueueOpen(!s.queueOpen, wide);
+        case "?": return setShortcutsOpen(true);
+        case "/": {
+          const box = document.querySelector<HTMLInputElement>("#content [data-search]");
+          if (box) { e.preventDefault(); box.focus(); }
+          return;
+        }
+        case "j": case "k": {
+          // Move through the rows of the screen: pull requests, or repos.
+          const all = rows();
+          const at = all.indexOf(document.activeElement as HTMLElement);
+          const next = all[e.key.toLowerCase() === "j" ? Math.min(all.length - 1, at + 1) : Math.max(0, at - 1)];
+          next?.focus();
+          next?.scrollIntoView({ block: "nearest" });
+          return;
+        }
+        case "l": {
+          // The first job with a log in the selected row (opening the row first if it is closed).
+          const row = rows().find((r) => r === document.activeElement);
+          if (!row) return;
+          const logButton = () => (row.closest("li") ?? row.nextElementSibling)?.querySelector<HTMLElement>("[data-log]");
+          if (logButton()) return logButton()!.click();
+          if (row.getAttribute("aria-expanded") === "false") { row.click(); requestAnimationFrame(() => logButton()?.click()); }
+          return;
+        }
+      }
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
@@ -238,6 +270,7 @@ export function App() {
           </Sheet>
         )}
         <LogDialog />
+        <ShortcutsDialog />
       </SidebarProvider>
     </TooltipProvider>
   );
