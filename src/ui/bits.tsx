@@ -60,10 +60,21 @@ export function ActionButton({ action, job, className }: { action: keyof typeof 
 }
 
 export function JobActions({ job }: { job: Job }) {
-  if (job.kind === "failure") return <><ActionButton action="log" job={job} /><ActionButton action="rerunJob" job={job} /></>;
-  if (job.kind === "cancelled") return <ActionButton action="rerunJob" job={job} />;
+  // A log exists for any job that got a runner and has finished.
+  const log = job.startedAt && job.completedAt ? <ActionButton action="log" job={job} /> : null;
+  if (job.kind === "failure" || job.kind === "cancelled") return <>{log}<ActionButton action="rerunJob" job={job} /></>;
+  if (job.kind === "success") return log;
   if (job.kind === "running" || job.kind === "queued") return <ActionButton action="cancelRun" job={job} />;
   return null;
+}
+
+/** The Pitwall helmet as a one-colour silhouette; it takes the text colour. */
+export function Helmet({ className }: { className?: string }) {
+  return (
+    <svg viewBox="226 246 624 528" className={className} fill="currentColor" fillRule="evenodd" aria-hidden="true">
+      <path d="M300 700C255 660 238 580 240 500C244 360 360 262 506 260C640 258 744 322 786 420C806 466 808 510 802 548C798 580 806 604 820 628C840 664 836 716 800 742C776 758 744 764 712 762C600 748 470 728 380 716C344 711 318 708 300 700ZM534 414C528 422 528 440 530 462L536 522C542 550 566 566 600 568L790 566C798 520 792 448 768 426C712 392 620 388 534 414Z" />
+    </svg>
+  );
 }
 
 /** A section: a heading above its content, the same on every screen. */

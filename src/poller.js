@@ -269,6 +269,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
           .filter((s) => !/^(Post |Complete job)/.test(s.name))
           .map((s) => ({
             name: stepName(s.name), status: s.status, conclusion: s.conclusion,
+            at: s.started_at || null, // lets the log viewer file each log line under its step
             ms: s.started_at && s.completed_at ? Date.parse(s.completed_at) - Date.parse(s.started_at) : null,
           })),
       }));

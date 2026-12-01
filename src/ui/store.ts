@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 import { emptyConfig, validateConfig } from "../config.js";
 import { runAction } from "../actions.js";
-import { excerpt } from "../log.js";
+import { sections } from "../log.js";
 import { kind, stepInfo, runMs } from "../model.js";
 import { dur } from "../format.js";
 import { saveTheme, savedTheme } from "./theme";
@@ -52,7 +52,7 @@ let state: State = {
   pending: {},
   armed: null,
   windowKey: saved.get("pitwall:window", "6h") === "24h" ? "24h" : "6h",
-  screen: saved.get("pitwall:screen", "now") === "insights" ? "insights" : "now",
+  screen: ((v) => (v === "insights" || v === "jobs" ? v : "now"))(saved.get("pitwall:screen", "now")),
   queueOpen: saved.get("pitwall:rail", "open") === "open",
   targetDialog: null,
   theme: savedTheme(),
@@ -276,13 +276,13 @@ export async function openLog(job: Job) {
     title: `${job.repo} · ${job.name}`,
     sub: [job.branch, failed && `failed at ${failed}`].filter(Boolean).join(" · "),
     url: job.url,
-    excerpt: null,
+    sections: null,
     error: null,
   };
   set({ log: view });
   try {
     const text = await source.fetchLog(job.repoFull, job.id);
-    if (state.log === view) set({ log: { ...view, excerpt: excerpt(text) } });
+    if (state.log === view) set({ log: { ...view, sections: sections(text, job.steps ?? []) } });
   } catch (e: any) {
     if (state.log === view) set({ log: { ...view, error: String(e?.message ?? e) } });
   }

@@ -2,12 +2,12 @@
 
 export type Kind = "running" | "queued" | "success" | "failure" | "cancelled" | "skipped";
 export type WindowKey = "6h" | "24h";
-export type Screen = "now" | "insights" | "settings";
+export type Screen = "now" | "jobs" | "insights" | "settings";
 export type Theme = "system" | "light" | "dark";
 /** Which finished jobs raise a notification (app only). */
 export type Notify = "all" | "failures" | "off";
 
-export interface Step { name: string; status: string; conclusion: string | null }
+export interface Step { name: string; status: string; conclusion: string | null; at?: string | null; ms?: number | null }
 
 export interface Job {
   id: number;
@@ -139,12 +139,13 @@ export interface TargetConfig {
 export interface Config { targets: TargetConfig[] }
 
 export interface LogLine { text: string; kind: string }
-export interface LogExcerpt { lines: LogLine[]; firstError: number; skipped: number; cut: number }
+/** One step's part of a job log. */
+export interface LogSection { name: string; conclusion: string | null; ms: number | null; lines: LogLine[]; errors: number; skipped: number }
 export interface LogView {
   title: string;
   sub: string;
   url: string;
-  excerpt: LogExcerpt | null;
+  sections: LogSection[] | null;
   error: string | null;
 }
 

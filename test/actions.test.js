@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkAction, runAction, ACTIONS } from "../src/actions.js";
-import { excerpt } from "../src/log.js";
+import { sections } from "../src/log.js";
 
 const state = { repos: [{ owner: "acme", name: "app" }] };
 
@@ -30,36 +30,46 @@ test("runAction posts once and surfaces GitHub's error", async () => {
   await assert.rejects(runAction(failing, { action: "rerunJob", repo: "acme/app", id: 9 }), /not accessible/);
 });
 
-test("log excerpt starts shortly before the first error and strips timestamps", () => {
+test("log lines are filed under the step that was running, with timestamps stripped", () => {
+  const steps = [
+    { name: "Set up job", conclusion: "success", at: "2026-01-10T12:00:00Z", ms: 2000 },
+    { name: "Run tests", conclusion: "failure", at: "2026-01-10T12:00:02Z", ms: 3000 },
+  ];
   const raw = [
-    ...Array.from({ length: 200 }, (_, i) => `2026-01-10T12:00:00.1234567Z line ${i}`),
-    "2026-01-10T12:00:01.0000000Z ##[group]Run npm test",
-    "2026-01-10T12:00:02.0000000Z [command]/usr/bin/npm test",
-    "2026-01-10T12:00:03.0000000Z ##[endgroup]",
+    "2026-01-10T12:00:00.1234567Z Preparing runner",
+    "no timestamp: stays with the step before",
+    "2026-01-10T12:00:02.5000000Z ##[group]Run npm test",
+    "2026-01-10T12:00:02.6000000Z [command]/usr/bin/npm test",
+    "2026-01-10T12:00:02.7000000Z ##[endgroup]",
     "2026-01-10T12:00:04.0000000Z ##[error]Process completed with exit code 1.",
-    "2026-01-10T12:00:05.0000000Z after",
+    "2026-01-10T12:00:09.0000000Z Cleaning up orphan processes",
     "",
   ].join("\r\n");
-  const ex = excerpt(raw);
-  assert.equal(ex.skipped, 123, "203 lines before the error, keep 80");
-  assert.equal(ex.lines[0].text, "line 123");
-  const err = ex.lines[ex.firstError];
-  assert.deepEqual(err, { kind: "error", text: "Process completed with exit code 1." });
-  assert.ok(ex.lines.some((l) => l.kind === "group" && l.text === "Run npm test"));
-  assert.ok(ex.lines.some((l) => l.kind === "command" && l.text === "$ /usr/bin/npm test"));
-  assert.ok(!ex.lines.some((l) => l.text.includes("endgroup")));
-  assert.equal(ex.lines.at(-1).text, "after");
+  const [setup, tests, cleanup] = sections(raw, steps);
+  assert.deepEqual(setup.lines.map((l) => l.text), ["Preparing runner", "no timestamp: stays with the step before"]);
+  assert.equal(tests.name, "Run tests");
+  assert.equal(tests.conclusion, "failure");
+  assert.equal(tests.errors, 1);
+  assert.deepEqual(tests.lines, [
+    { kind: "group", text: "Run npm test" },
+    { kind: "command", text: "$ /usr/bin/npm test" },
+    { kind: "error", text: "Process completed with exit code 1." },
+  ]);
+  assert.equal(cleanup.name, "Clean up");
+  assert.deepEqual(cleanup.lines.map((l) => l.text), ["Cleaning up orphan processes"]);
 });
 
-test("log excerpt with no error shows the end, capped", () => {
-  const ex = excerpt(Array.from({ length: 1000 }, (_, i) => `l${i}`).join("\n"));
-  assert.equal(ex.lines.length, 600);
-  assert.equal(ex.firstError, -1);
-  assert.equal(ex.lines.at(-1).text, "l999");
-  assert.deepEqual(excerpt("").lines, []);
+test("a log without step times is one section, capped to its last lines", () => {
+  const [only, ...rest] = sections(Array.from({ length: 2000 }, (_, i) => `l${i}`).join("\n"));
+  assert.equal(rest.length, 0);
+  assert.equal(only.name, "Log");
+  assert.equal(only.lines.length, 1500);
+  assert.equal(only.skipped, 500);
+  assert.equal(only.lines.at(-1).text, "l1999");
+  assert.deepEqual(sections("")[0].lines, []);
 });
 
-test("log excerpt drops color codes and control characters", () => {
-  const ex = excerpt("2026-01-10T12:00:00.0Z \x1b[31;1mFAIL\x1b[0m src/a.test.js\x07\r\n\x1b[2Kdone");
-  assert.deepEqual(ex.lines.map((l) => l.text), ["FAIL src/a.test.js", "done"]);
+test("log lines lose color codes and control characters", () => {
+  const [s] = sections("2026-01-10T12:00:00.0Z \x1b[31;1mFAIL\x1b[0m src/a.test.js\x07\r\n\x1b[2Kdone");
+  assert.deepEqual(s.lines.map((l) => l.text), ["FAIL src/a.test.js", "done"]);
 });
