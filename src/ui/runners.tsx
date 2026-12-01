@@ -46,7 +46,6 @@ function NodeHead({ n }: { n: NodeInfo }) {
         {u && <Meter name="mem" frac={u.mem / n.mem} title={`${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`} />}
         {v && <span title={`1-minute load average on ${v.cpus} cores`}><span className="text-muted-foreground">load </span><span className={cn("tabular-nums", TONE[level(v.load / v.cpus, 0.9, 1.5)])}>{v.load.toFixed(1)}</span></span>}
         {Number.isFinite(temp) && <span title="CPU temperature"><span className="text-muted-foreground">temp </span><span className={cn("tabular-nums", TONE[level(temp, 65, 75)])}>{Math.round(temp)}°</span></span>}
-        <span className="text-muted-foreground tabular-nums">{n.busy}/{n.slots} busy</span>
       </div>
     </div>
   );

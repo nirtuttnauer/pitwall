@@ -21,7 +21,7 @@ import { Stats, Timeline, WINDOWS } from "./activity";
 import { Helmet, Legend, Section } from "./bits";
 import { groupChanges } from "./changes";
 import { LogDialog } from "./dialogs";
-import { Headline } from "./headline";
+import { StatusLine } from "./headline";
 import { Insights } from "./insights";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
@@ -89,7 +89,6 @@ function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={s.screen === "now"} onClick={() => setScreen("now")}><Gauge />Now</SidebarMenuButton>
-                {m && m.runningCount > 0 && <SidebarMenuBadge>{m.runningCount} running</SidebarMenuBadge>}
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={s.screen === "prs"} onClick={() => setScreen("prs")}><GitPullRequest />Pull requests</SidebarMenuButton>
@@ -153,7 +152,7 @@ function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
   const nodeCount = m.targets.reduce((n, T) => n + T.nodes.length, 0);
   return (
     <>
-      <Headline m={m} now={now} />
+      <StatusLine m={m} now={now} />
       <Section title="Runners" note={nodeCount > 1 ? `${nodeCount} nodes` : undefined}><Fleet m={m} now={now} /></Section>
       <Section title="Activity" action={<>
         <Legend className="hidden @2xl/main:flex" />
