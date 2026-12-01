@@ -239,6 +239,15 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
   /** Every job of the repo's recent runs, with its labels; filtered by target label later. */
   async function repoJobs({ owner, name }) {
     const { workflow_runs: runs } = await gh(`/repos/${owner}/${name}/actions/runs?per_page=${cfg.runsPerRepo}`);
+    // Pull requests by head branch: GitHub often leaves a run's own pull_requests list empty.
+    // Most recently updated wins when a branch has had more than one.
+    const prByBranch = new Map();
+    try {
+      const pulls = await gh(`/repos/${owner}/${name}/pulls?state=all&sort=updated&direction=desc&per_page=50`);
+      for (const p of pulls.reverse()) if (p.head?.repo?.full_name === `${owner}/${name}`) prByBranch.set(p.head.ref, p.number);
+    } catch (e) {
+      if (e instanceof RateLimited) throw e; // otherwise the page just lists these runs by branch
+    }
     const perRun = await limit(runs, 4, async (r) => {
       const hit = jobCache.get(r.id);
       // Finished runs never change, unless re-run: that bumps run_attempt.
@@ -250,7 +259,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         name: j.name,
         workflow: r.name,
         title: r.display_title,
-        pr: r.pull_requests?.[0]?.number ?? null, // the pull request this run belongs to, when GitHub says
+        pr: r.pull_requests?.[0]?.number ?? prByBranch.get(r.head_branch) ?? null,
         branch: r.head_branch,
         sha: r.head_sha ?? null,
         attempt: r.run_attempt ?? 1,

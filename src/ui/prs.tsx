@@ -71,7 +71,7 @@ function JobDots({ jobs }: { jobs: Job[] }) {
 }
 
 function RunJobs({ run, now }: { run: Run; now: number }) {
-  return <>{run.jobs.map((j) => <JobRow key={j.id} j={j} now={now} />)}</>;
+  return <>{run.jobs.map((j) => <JobRow key={j.id} j={j} now={now} branch={false} />)}</>;
 }
 
 function ChangeRow({ c, now }: { c: Change; now: number }) {
@@ -85,7 +85,7 @@ function ChangeRow({ c, now }: { c: Change; now: number }) {
     <li className="border-t first:border-t-0">
       <div role="button" tabIndex={0} aria-expanded={open} onClick={() => setOpen(!open)}
         onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setOpen(!open); } }}
-        className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-3 hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto]">
+        className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-3 hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto]">
         <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
@@ -104,7 +104,8 @@ function ChangeRow({ c, now }: { c: Change; now: number }) {
           <StatusBadge kind={latest.kind} />
         </div>
         <span className="hidden text-right text-xs text-muted-foreground @2xl/main:block">{ago(latest.at, now)}</span>
-        <span className="hidden min-w-[5.5rem] justify-end @2xl/main:flex">{active && <ActionButton action="cancelRun" job={latest.jobs[0]} />}</span>
+        {/* Cancel stays out of the way until the row is pointed at or focused. */}
+        <span className="hidden min-w-[5.5rem] justify-end opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-armed]]:opacity-100 @2xl/main:flex">{active && <ActionButton action="cancelRun" job={latest.jobs[0]} />}</span>
       </div>
       {open && (
         <div className="border-t bg-muted/40 py-2">

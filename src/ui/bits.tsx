@@ -52,7 +52,7 @@ export function ActionButton({ action, job, className }: { action: keyof typeof 
   if (pending[key]) return <span className="text-xs whitespace-nowrap text-muted-foreground">{pending[key]}</span>;
   const isArmed = armed === key;
   return (
-    <Button size="xs" variant={isArmed ? "destructive" : "outline"} className={className}
+    <Button size="xs" variant={isArmed ? "destructive" : "outline"} className={className} data-armed={isArmed || undefined}
       onClick={(e) => { e.stopPropagation(); if (action === "log") openLog(job); else act(action, job.repoFull, id); }}>
       {isArmed ? "Really cancel?" : action === "log" && job.kind === "running" ? "Live log" : ACT_LABEL[action]}
     </Button>

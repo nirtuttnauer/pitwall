@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createPoller, cpuM, bytes } from "../src/poller.js";
-import { T0, snapshot, apiJob, apiRun, fakeGitHub, runsPath, jobsPath } from "./helpers.js";
+import { T0, snapshot, apiJob, apiRun, fakeGitHub, runsPath, jobsPath, pullsPath } from "./helpers.js";
 
 const target = (over = {}) => ({ id: "t1", name: "Pi", hosts: ["my-pi"], label: "pi-k3s", slotsPerNode: null, enabled: true, ...over });
 
@@ -80,13 +80,14 @@ test("second poll reuses ETags and never refetches a finished run's jobs", async
       [runsPath("acme/app")]: { workflow_runs: [apiRun(1, "completed"), apiRun(2, "in_progress")] },
       [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
       [jobsPath("acme/app", 2)]: { jobs: [apiJob(21, { status: "in_progress" })] },
+      [pullsPath("acme/app")]: [],
     },
   });
   await poller.pollOnce();
   const first = gh.calls.length;
   await poller.pollOnce();
   const second = gh.calls.slice(first);
-  assert.deepEqual(second.map((c) => c.path).sort(), [jobsPath("acme/app", 2), runsPath("acme/app")].sort());
+  assert.deepEqual(second.map((c) => c.path).sort(), [jobsPath("acme/app", 2), runsPath("acme/app"), pullsPath("acme/app")].sort());
   assert.ok(second.every((c) => c.headers["If-None-Match"]), "conditional requests");
   assert.equal(poller.state.jobs["acme/app"].length, 2, "served from cache on 304");
 });
@@ -258,4 +259,24 @@ test("a job cancelled while queued never started, whatever GitHub's started_at s
   const byId = Object.fromEntries(poller.state.jobs["acme/app"].map((j) => [j.id, j]));
   assert.equal(byId[31].startedAt, null);
   assert.ok(byId[32].startedAt, "a job cancelled mid-run did start");
+});
+
+test("a run's pull request comes from its own list, else from the branch's pull request", async () => {
+  const run = (id, extra) => ({ ...apiRun(id), ...extra });
+  const { poller } = setup({
+    routes: {
+      [runsPath("acme/app")]: { workflow_runs: [run(1, { head_branch: "fix/a", pull_requests: [{ number: 7 }] }), run(2, { head_branch: "fix/b" }), run(3, { head_branch: "main" })] },
+      [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
+      [jobsPath("acme/app", 2)]: { jobs: [apiJob(21)] },
+      [jobsPath("acme/app", 3)]: { jobs: [apiJob(31)] },
+      [pullsPath("acme/app")]: [
+        { number: 9, head: { ref: "fix/b", repo: { full_name: "acme/app" } } },
+        { number: 4, head: { ref: "fix/b", repo: { full_name: "acme/app" } } }, // older: the newest wins
+        { number: 5, head: { ref: "main", repo: { full_name: "someone/fork" } } }, // a fork's branch of the same name is not ours
+      ],
+    },
+  });
+  await poller.pollOnce();
+  const pr = Object.fromEntries(poller.state.jobs["acme/app"].map((j) => [j.id, j.pr]));
+  assert.deepEqual(pr, { 11: 7, 21: 9, 31: null });
 });

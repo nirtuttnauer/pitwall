@@ -72,5 +72,6 @@ export function fakeGitHub(routes) {
 }
 
 export const runsPath = (full, n = 30) => `/repos/${full}/actions/runs?per_page=${n}`;
+export const pullsPath = (full) => `/repos/${full}/pulls?state=all&sort=updated&direction=desc&per_page=50`;
 export const jobsPath = (full, runId) => `/repos/${full}/actions/runs/${runId}/jobs?per_page=100`;
 export const apiRun = (id, status = "completed") => ({ id, name: "CI", display_title: `Run ${id}`, head_branch: "main", event: "push", status, created_at: iso(0), actor: { login: "dev" } });
