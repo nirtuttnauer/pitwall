@@ -30,6 +30,9 @@ export function bytes(q) {
   return parseFloat(m[1]) * (unit ? (unit.endsWith("i") ? 1024 : 1000) ** pow[unit[0]] : 1);
 }
 
+/** CPU readings kept per runner pod for its graph. */
+const SERIES_MAX = 240;
+
 export const DEFAULTS = { runsPerRepo: 30, piEveryMs: 15_000, fullEveryMs: 5 * 60_000, ghEveryMs: 15_000, rateFloor: 50 };
 
 class RateLimited extends Error {
@@ -136,8 +139,11 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
       ]),
     );
     for (const [name, u] of Object.entries(podUse)) {
-      const s = usageByRunner.get(name) ?? { n: 0, cpuSum: 0, cpuPeak: 0, memPeak: 0, seen: 0 };
+      const s = usageByRunner.get(name) ?? { n: 0, cpuSum: 0, cpuPeak: 0, memPeak: 0, seen: 0, series: [] };
       s.n++; s.cpuSum += u.cpuM; s.cpuPeak = Math.max(s.cpuPeak, u.cpuM); s.memPeak = Math.max(s.memPeak, u.mem); s.seen = now();
+      // The recent CPU readings, for the small graph on the bay card (the last couple of hours at most).
+      s.series.push(Math.round(u.cpuM));
+      if (s.series.length > SERIES_MAX) s.series.shift();
       usageByRunner.set(name, s);
     }
     const pods = data.pods.items
@@ -149,7 +155,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         phase: p.status.phase,
         node: p.spec.nodeName || null,
         startedAt: p.status.startTime || p.metadata.creationTimestamp,
-        usage: podUse[p.metadata.name] ?? null,
+        usage: podUse[p.metadata.name] ? { ...podUse[p.metadata.name], cpuSeries: [...(usageByRunner.get(p.metadata.name)?.series ?? [])] } : null,
       }));
     Object.assign(t, { ok: true, error: null, checkedAt: now(), host, nodes, pods, vitals: data.vitals ?? null, runnerCpuM, repos });
     if (JSON.stringify(cache[t.id]) !== JSON.stringify(repos)) {

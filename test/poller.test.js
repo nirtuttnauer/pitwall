@@ -219,6 +219,7 @@ test("each finished job reaches history once, with its runner's sampled usage", 
   });
   await poller.pollOnce();
   assert.equal(poller.state.targets[0].pods[0].usage.cpuM, 1000, "runner + sidecar");
+  assert.deepEqual(poller.state.targets[0].pods[0].usage.cpuSeries, [1000], "one reading per poll, for the bay card's graph");
   assert.deepEqual(batches.flat().map((r) => r.id), [21], "old finished job recorded; skipped and running ones not");
 
   snap = snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }], podMetrics: [{ name: "r-1", cpu: "1490m", memory: "700Mi" }] });

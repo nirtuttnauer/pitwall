@@ -50,12 +50,31 @@ function stepMs(s: Step, now: number): number | null {
 }
 
 /**
+ * A reading over time as a soft filled area, drawn behind a fact's text. It keeps to the lower
+ * part of the cell so the label above stays clear; `top` is the value at the graph's upper
+ * edge, and the newest reading is on the right.
+ */
+function Spark({ series, top }: { series: number[]; top: number }) {
+  if (series.length < 2 || !(top > 0)) return null;
+  const x = (i: number) => (i / (series.length - 1)) * 100;
+  const y = (v: number) => 100 - Math.min(1, v / top) * 100;
+  const line = series.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(2)} ${y(v).toFixed(2)}`).join(" ");
+  return (
+    <svg aria-hidden="true" viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[58%] w-full text-idle">
+      <path d={`${line} L100 100 L0 100 Z`} fill="currentColor" opacity="0.16" />
+      <path d={line} fill="none" stroke="currentColor" strokeWidth="1.5" opacity="0.55" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/**
  * One of the three facts along the bottom of a bay card. fill (0 to 1) draws a hairline
  * meter along the cell's lower edge: how much of something has been used.
  */
-function Fact({ label, value, note, tone, fill, fillTone = "bg-run" }: { label: string; value: React.ReactNode; note?: React.ReactNode; tone?: string; fill?: number; fillTone?: string }) {
+function Fact({ label, value, note, tone, fill, fillTone = "bg-run", behind }: { label: string; value: React.ReactNode; note?: React.ReactNode; tone?: string; fill?: number; fillTone?: string; behind?: React.ReactNode }) {
   return (
-    <div className="relative min-w-0 px-5 py-3">
+    <div className="relative isolate min-w-0 overflow-hidden px-5 py-3">
+      {behind}
       {Number.isFinite(fill) && <i aria-hidden="true" className={cn("absolute bottom-0 left-0 h-0.5 transition-[width] duration-1000 ease-linear", fillTone)} style={{ width: `${Math.round(Math.min(1, Math.max(0, fill!)) * 100)}%` }} />}
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className={cn("mt-0.5 truncate text-[15px] leading-tight font-semibold tabular-nums", tone)}>{value}</div>
@@ -152,7 +171,9 @@ function BayCard({ b, i, loading, now, reservedM }: { b: Bay; i: number; loading
           note={known ? `typically ${approx(b.expected)}` : "no history yet"} />
         <Fact label="Using now" value={u ? `${(u.cpuM / 1000).toFixed(2)} cores` : "—"}
           note={u ? `${(u.mem / 2 ** 30).toFixed(1)} GB${reservedM > 0 ? ` · ${(reservedM / 1000).toFixed(1)} cores reserved` : ""}` : undefined}
-          fill={u && reservedM > 0 ? u.cpuM / reservedM : undefined} fillTone="bg-idle" />
+          // Behind it: the pod's CPU since Pitwall first saw it, against what it reserves (or its own peak).
+          behind={u?.cpuSeries && <Spark series={u.cpuSeries} top={Math.max(reservedM > 0 ? reservedM : 0, ...u.cpuSeries) * 1.08} />}
+          fill={u && reservedM > 0 && (u.cpuSeries?.length ?? 0) < 2 ? u.cpuM / reservedM : undefined} fillTone="bg-idle" />
       </div>
     </Card>
   );

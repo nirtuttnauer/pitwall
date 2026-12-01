@@ -34,7 +34,8 @@ export interface Job {
   kind: Kind;
 }
 
-export interface Usage { cpuM: number; mem: number }
+/** cpuSeries: a runner pod's CPU readings (millicores) since Pitwall first saw it, oldest first. */
+export interface Usage { cpuM: number; mem: number; cpuSeries?: number[] }
 export interface Pod { name: string; repo?: string; usage?: Usage }
 
 export interface Bay {
