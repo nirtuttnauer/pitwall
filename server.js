@@ -16,6 +16,7 @@ import { createPoller } from "./src/poller.js";
 import { validateConfig, isValidHost, emptyConfig } from "./src/config.js";
 import { runAction } from "./src/actions.js";
 import { parseLines, toLines, prune } from "./src/history.js";
+import { runnerPodFor, liveLogCommand } from "./src/livelog.js";
 import { demoState, demoHistory, demoConfig, demoLog } from "./src/demo.js";
 
 const run = promisify(execFile);
@@ -36,6 +37,7 @@ const sshOpts = [
   "-o", "ControlPersist=120",
 ];
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
+const liveLogScript = await readFile(join(HERE, "pi-livelog.sh"), "utf8");
 
 async function piSnapshot(hosts) {
   const errs = [];
@@ -143,6 +145,20 @@ const server = createServer(async (req, res) => {
       return res.end(stdout.slice(-LOG_TAIL));
     } catch (e) {
       return json(res, 502, { error: logError(e.stderr || e.message) });
+    }
+  }
+
+  // Live log of a running job: read from its runner pod over SSH.
+  if (path === "/api/live-log" && req.method === "GET") {
+    try {
+      const { hosts, namespace, pod } = runnerPodFor(poller.state, Number(new URL(req.url, "http://localhost").searchParams.get("job")));
+      const host = hosts.find(isValidHost);
+      if (!host) throw new Error("No valid SSH host for that target.");
+      const { stdout } = await run("ssh", [...sshOpts, host, liveLogCommand(liveLogScript, namespace, pod)], { timeout: 20_000, maxBuffer: 8 << 20 });
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      return res.end(stdout);
+    } catch (e) {
+      return json(res, 502, { error: String(e.stderr || e.message || e).trim().split("\n").pop() });
     }
   }
 

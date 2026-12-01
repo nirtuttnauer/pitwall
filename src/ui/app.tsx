@@ -1,7 +1,7 @@
 // The app shell: sidebar, header, the current screen, and the queue beside it.
 
 import { useEffect, useMemo, useState } from "react";
-import { ChartColumn, Download, Gauge, ListChecks, ListOrdered, Settings, X } from "lucide-react";
+import { ChartColumn, Download, Gauge, GitPullRequest, ListOrdered, Settings, X } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,7 @@ import { Helmet, Legend, Section } from "./bits";
 import { LogDialog } from "./dialogs";
 import { Headline } from "./headline";
 import { Insights } from "./insights";
-import { JobsScreen } from "./jobs";
+import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
 import { Repos } from "./repos";
 import { Fleet } from "./runners";
@@ -82,7 +82,7 @@ function AppSidebar({ s, m }: { s: State; m: Model | null }) {
                 {m && m.runningCount > 0 && <SidebarMenuBadge>{m.runningCount} running</SidebarMenuBadge>}
               </SidebarMenuItem>
               <SidebarMenuItem>
-                <SidebarMenuButton isActive={s.screen === "jobs"} onClick={() => setScreen("jobs")}><ListChecks />Jobs</SidebarMenuButton>
+                <SidebarMenuButton isActive={s.screen === "prs"} onClick={() => setScreen("prs")}><GitPullRequest />Pull requests</SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={s.screen === "insights"} onClick={() => setScreen("insights")}><ChartColumn />Insights</SidebarMenuButton>
@@ -126,7 +126,7 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
     <header data-tauri-drag-region className={cn("flex h-12 shrink-0 items-center gap-2 border-b px-4", tauri && (state === "collapsed" || isMobile) && "pl-20")}>
       <SidebarTrigger className="-ml-1" />
       <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
-      <h1 className="text-sm font-medium">{{ now: "Now", jobs: "Jobs", insights: "Insights", settings: "Settings" }[s.screen]}</h1>
+      <h1 className="text-sm font-medium">{{ now: "Now", prs: "Pull requests", insights: "Insights", settings: "Settings" }[s.screen]}</h1>
       <div className="ml-auto flex items-center gap-3">
         {checked > 0 && <span className="hidden text-xs text-muted-foreground sm:inline">updated {ago(checked, now)}</span>}
         <Button variant="outline" size="sm" aria-expanded={s.queueOpen} title="Show or hide the queue (Q)" onClick={() => setQueueOpen(!s.queueOpen)}>
@@ -207,7 +207,7 @@ export function App() {
             <div id="content" className="@container/main min-w-0 flex-1 overflow-y-auto">
               <div className="mx-auto grid w-full max-w-[1160px] grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6">
                 {alerts.map((text, i) => <Alert key={i} variant="destructive"><AlertDescription>{text}</AlertDescription></Alert>)}
-                {s.screen === "settings" ? <SettingsScreen m={m} /> : s.screen === "insights" ? <Insights /> : s.screen === "jobs" ? m && <JobsScreen m={m} now={now} /> : m && <NowScreen s={s} m={m} now={now} />}
+                {s.screen === "settings" ? <SettingsScreen m={m} /> : s.screen === "insights" ? <Insights /> : s.screen === "prs" ? m && <PullRequestsScreen m={m} now={now} /> : m && <NowScreen s={s} m={m} now={now} />}
               </div>
             </div>
             {wide && s.queueOpen && <aside aria-label="Queue" className="flex w-[330px] shrink-0 flex-col overflow-y-auto border-l"><QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} /></aside>}

@@ -127,6 +127,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
       .filter((p) => nsToRepo[p.metadata.namespace])
       .map((p) => ({
         name: p.metadata.name,
+        namespace: p.metadata.namespace,
         repo: nsToRepo[p.metadata.namespace],
         phase: p.status.phase,
         node: p.spec.nodeName || null,
@@ -249,6 +250,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         name: j.name,
         workflow: r.name,
         title: r.display_title,
+        pr: r.pull_requests?.[0]?.number ?? null, // the pull request this run belongs to, when GitHub says
         branch: r.head_branch,
         sha: r.head_sha ?? null,
         attempt: r.run_attempt ?? 1,

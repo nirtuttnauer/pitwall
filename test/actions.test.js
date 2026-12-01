@@ -73,3 +73,17 @@ test("log lines lose color codes and control characters", () => {
   const [s] = sections("2026-01-10T12:00:00.0Z \x1b[31;1mFAIL\x1b[0m src/a.test.js\x07\r\n\x1b[2Kdone");
   assert.deepEqual(s.lines.map((l) => l.text), ["FAIL src/a.test.js", "done"]);
 });
+
+test("live logs find the runner pod of a running job and refuse anything else", async () => {
+  const { runnerPodFor, isKubeName, liveLogCommand } = await import("../src/livelog.js");
+  const state = {
+    jobs: { "acme/app": [{ id: 1, status: "in_progress", runner: "r-abc12" }, { id: 2, status: "completed", runner: "r-old" }, { id: 3, status: "in_progress", runner: "r-gone" }] },
+    targets: [{ host: "my-pi", hosts: ["my-pi", "backup"], pods: [{ name: "r-abc12", namespace: "arc-app" }, { name: "r-bad", namespace: "x; rm -rf ~" }] }],
+  };
+  assert.deepEqual(runnerPodFor(state, 1), { hosts: ["my-pi"], namespace: "arc-app", pod: "r-abc12" });
+  assert.throws(() => runnerPodFor(state, 2), /isn't running/);
+  assert.throws(() => runnerPodFor(state, 3), /gone/);
+  assert.throws(() => runnerPodFor(state, 99), /Unknown job/);
+  for (const bad of ["", "-x", "Arc", "a b", "a;id", "$(id)", "a\nb"]) assert.equal(isKubeName(bad), false, bad);
+  assert.ok(liveLogCommand("echo hi", "arc-app", "r-abc12").startsWith("NS=arc-app POD=r-abc12\n"));
+});

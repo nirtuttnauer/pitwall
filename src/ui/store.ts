@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 import { emptyConfig, validateConfig } from "../config.js";
 import { runAction } from "../actions.js";
 import { sections } from "../log.js";
+import { runnerPodFor } from "../livelog.js";
 import { kind, stepInfo, runMs } from "../model.js";
 import { dur } from "../format.js";
 import { saveTheme, savedTheme } from "./theme";
@@ -52,7 +53,7 @@ let state: State = {
   pending: {},
   armed: null,
   windowKey: saved.get("pitwall:window", "6h") === "24h" ? "24h" : "6h",
-  screen: ((v) => (v === "insights" || v === "jobs" ? v : "now"))(saved.get("pitwall:screen", "now")),
+  screen: ((v) => (v === "insights" || v === "prs" ? v : "now"))(saved.get("pitwall:screen", "now")),
   queueOpen: saved.get("pitwall:rail", "open") === "open",
   targetDialog: null,
   theme: savedTheme(),
@@ -84,6 +85,8 @@ interface Source {
   saveConfig: (next: Config) => Promise<void>;
   doAction: (req: ActionRequest) => Promise<void>;
   fetchLog: (repo: string, jobId: number) => Promise<string>;
+  /** What a running job has printed so far, read from its runner pod. */
+  fetchLiveLog: (jobId: number) => Promise<string>;
   /** Called once the targets are loaded. */
   begin?: () => void;
 }
@@ -106,6 +109,7 @@ async function demoSource(): Promise<Source> {
     saveConfig: async () => { throw new Error("This is the demo: targets aren't saved."); },
     doAction: async () => { throw new Error("this is the demo, so nothing was changed"); },
     fetchLog: async () => d.demoLog(),
+    fetchLiveLog: async () => d.demoLog(),
   };
 }
 
@@ -145,6 +149,7 @@ async function tauriSource(): Promise<Source> {
       const [owner, name] = repo.split("/");
       return invoke("job_log", { owner, repo: name, jobId });
     },
+    fetchLiveLog: async (jobId) => invoke("live_log", runnerPodFor(poller.state, jobId)),
   };
 }
 
@@ -171,6 +176,11 @@ function serverSource(): Source {
     },
     fetchLog: async (repo, jobId) => {
       const res = await fetch(`/api/log?repo=${encodeURIComponent(repo)}&job=${jobId}`, { cache: "no-store" });
+      if (!res.ok) throw await fail(res);
+      return res.text();
+    },
+    fetchLiveLog: async (jobId) => {
+      const res = await fetch(`/api/live-log?job=${jobId}`, { cache: "no-store" });
       if (!res.ok) throw await fail(res);
       return res.text();
     },
@@ -270,9 +280,15 @@ function showError(error: string) {
   setTimeout(() => { if (state.error === error) set({ error: null }); }, 10_000);
 }
 
+const LIVE_EVERY = 4000;
+const findJob = (id: number) => (state.data ? Object.values(state.data.jobs).flat().find((j) => j.id === id) : undefined);
+
+/** Open a job's log. A running job is read live from its runner and refreshed until it ends. */
 export async function openLog(job: Job) {
   const failed = job.steps?.find((s) => s.conclusion === "failure")?.name;
   const view: LogView = {
+    jobId: job.id,
+    live: job.kind === "running",
     title: `${job.repo} · ${job.name}`,
     sub: [job.branch, failed && `failed at ${failed}`].filter(Boolean).join(" · "),
     url: job.url,
@@ -280,11 +296,24 @@ export async function openLog(job: Job) {
     error: null,
   };
   set({ log: view });
+  const showing = () => state.log?.jobId === view.jobId && state.log.live === view.live;
   try {
-    const text = await source.fetchLog(job.repoFull, job.id);
-    if (state.log === view) set({ log: { ...view, sections: sections(text, job.steps ?? []) } });
+    if (!view.live) {
+      const text = await source.fetchLog(job.repoFull, job.id);
+      if (showing()) set({ log: { ...view, sections: sections(text, job.steps ?? []) } });
+      return;
+    }
+    while (showing()) {
+      // The job's steps move on while we watch, so read them fresh each time.
+      const fresh = findJob(job.id);
+      if (fresh && fresh.status !== "in_progress") return openLog({ ...job, ...fresh, kind: kind(fresh) } as Job); // finished: show GitHub's full log
+      const text = await source.fetchLiveLog(job.id);
+      if (!showing()) return;
+      set({ log: { ...view, sections: sections(text, fresh?.steps ?? job.steps ?? []) } });
+      await new Promise((r) => setTimeout(r, LIVE_EVERY));
+    }
   } catch (e: any) {
-    if (state.log === view) set({ log: { ...view, error: String(e?.message ?? e) } });
+    if (showing()) set({ log: { ...view, sections: state.log?.sections ?? null, error: String(e?.message ?? e) } });
   }
 }
 export const closeLog = () => set({ log: null });

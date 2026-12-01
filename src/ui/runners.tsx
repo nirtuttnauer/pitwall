@@ -103,7 +103,7 @@ function BayCard({ b, i, loading, now }: { b: Bay; i: number; loading: boolean; 
           <span className={cn("tabular-nums", over && "text-fail-ink")}>
             {!known ? "no history yet" : over ? `${approx(elapsed - b.expected)} over typical` : `${b.expected - elapsed < 60e3 ? "" : "~"}${approx(b.expected - elapsed)} left`}
           </span>
-          {j && <ActionButton action="cancelRun" job={j} />}
+          {j && <span className="flex gap-1.5">{j.runner && <ActionButton action="log" job={j} />}<ActionButton action="cancelRun" job={j} /></span>}
         </span>
       </CardFooter>
     </Card>

@@ -30,9 +30,9 @@ function Strip({ jobs }: { jobs: Job[] }) {
   );
 }
 
-function JobRow({ j, now }: { j: Job; now: number }) {
+export function JobRow({ j, now }: { j: Job; now: number }) {
   const failed = stepInfo(j)?.failed;
-  const never = !j.startedAt; // cancelled before it got a runner: kept, quietly
+  const never = !j.startedAt && j.kind !== "queued"; // cancelled before it got a runner: kept, quietly
   const dim = never ? "opacity-55" : "";
   return (
     <div className="grid grid-cols-[5.5rem_minmax(0,1.2fr)_minmax(0,1fr)_auto] items-center gap-3 px-4 py-1.5 pl-10 text-[13px] @4xl/main:grid-cols-[5.5rem_minmax(0,1.2fr)_minmax(0,1fr)_7rem_4.5rem_4rem_8.5rem]">
@@ -42,7 +42,7 @@ function JobRow({ j, now }: { j: Job; now: number }) {
         {failed && <span className="truncate text-fail-ink">at {failed}</span>}
       </div>
       <span className={cn("truncate font-mono text-xs text-muted-foreground", dim)} title={j.title}>{j.branch}</span>
-      <span className={cn("hidden text-right text-xs text-muted-foreground tabular-nums @4xl/main:block", dim)}>{never ? "never started" : `waited ${dur(waitMs(j))}`}</span>
+      <span className={cn("hidden text-right text-xs text-muted-foreground tabular-nums @4xl/main:block", dim)}>{never ? "never started" : j.kind === "queued" ? `waiting ${dur(now - Date.parse(j.createdAt))}` : `waited ${dur(waitMs(j))}`}</span>
       <span className={cn("hidden text-right text-xs tabular-nums @4xl/main:block", dim)}>{j.completedAt ? dur(runMs(j)) : j.startedAt ? `${dur(now - Date.parse(j.startedAt))}…` : ""}</span>
       <span className={cn("hidden text-right text-xs text-muted-foreground @4xl/main:block", dim)}>{ago(Date.parse(j.createdAt), now)}</span>
       <span className="flex justify-end gap-1.5"><JobActions job={j} /></span>

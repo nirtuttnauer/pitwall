@@ -1,4 +1,5 @@
 // The job log viewer: one collapsible section per step, with search across all of them.
+// A running job's log is live: it refreshes and follows the newest output.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronRight, Minus, Search, X } from "lucide-react";
@@ -61,6 +62,10 @@ export function LogDialog() {
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState("");
   const query = search.trim().toLowerCase();
+  const body = useRef<HTMLDivElement>(null);
+  const live = !!log?.live;
+  const loaded = !!sections;
+  const lastWithLines = sections?.findLastIndex((s) => s.lines.length) ?? -1;
 
   // A fresh log opens at what went wrong: the steps with errors, or else the last one that printed.
   const firstBad = useMemo(() => sections?.findIndex((s) => s.errors > 0 || s.conclusion === "failure") ?? -1, [sections]);
@@ -68,8 +73,15 @@ export function LogDialog() {
     setSearch("");
     if (!sections) return setOpen(new Set());
     const bad = sections.flatMap((s, i) => (s.errors > 0 || s.conclusion === "failure" ? [i] : []));
-    setOpen(new Set(bad.length ? bad : [sections.findLastIndex((s) => s.lines.length)]));
-  }, [sections]);
+    setOpen(new Set(bad.length ? bad : [lastWithLines]));
+  }, [log?.jobId, live, loaded]);
+
+  // A live log follows the newest output, unless you have scrolled up to read something.
+  const pinned = useRef(true);
+  useEffect(() => { pinned.current = true; }, [log?.jobId]);
+  useEffect(() => {
+    if (live && pinned.current && body.current) body.current.scrollTop = body.current.scrollHeight;
+  }, [sections, live]);
 
   const toggle = (i: number) => setOpen((prev) => { const next = new Set(prev); if (!next.delete(i)) next.add(i); return next; });
   // While searching, every step with a match is open and the rest step aside.
@@ -81,7 +93,10 @@ export function LogDialog() {
       <DialogContent className="flex h-[min(780px,calc(100vh-3rem))] flex-col gap-0 overflow-hidden p-0 sm:max-w-[1000px]">
         <DialogHeader className="flex-row items-center gap-3 border-b py-3 pr-14 pl-5">
           <div className="min-w-0 flex-1">
-            <DialogTitle className="truncate text-[15px]">{log?.title ?? "Job log"}</DialogTitle>
+            <DialogTitle className="flex items-center gap-2 text-[15px]">
+              <span className="truncate">{log?.title ?? "Job log"}</span>
+              {live && <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-run/15 px-1.5 py-0.5 text-[11px] font-semibold text-run-ink"><i className="size-1.5 animate-pulse rounded-full bg-run" />Live</span>}
+            </DialogTitle>
             <DialogDescription className="truncate text-xs">{log?.sub}</DialogDescription>
           </div>
           <div className="relative hidden sm:block">
@@ -90,12 +105,13 @@ export function LogDialog() {
           </div>
           {log && <Button asChild variant="outline" size="sm"><ExtLink href={log.url} className="hover:no-underline">Open on GitHub</ExtLink></Button>}
         </DialogHeader>
-        <div className="flex-1 overflow-y-auto">
-          {log?.error ? <p className={note}>{log.error}</p>
+        <div ref={body} className="flex-1 overflow-y-auto" onScroll={(e) => { const el = e.currentTarget; pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
+          {log?.error && <p className={cn(note, sections && "border-b py-3 text-fail-ink")}>{log.error}</p>}
+          {log?.error && !sections ? null
             : !sections ? <p className={note}>Loading the log…</p>
-            : !sections.some((s) => s.lines.length) ? <p className={note}>The log is empty.</p>
+            : !sections.some((s) => s.lines.length) ? <p className={note}>{live ? "Nothing printed yet." : "The log is empty."}</p>
             : !shown.length ? <p className={note}>No line contains "{search.trim()}".</p>
-            : shown.map(({ s, i }) => <Step key={i} s={s} query={query} open={!!query || open.has(i)} onToggle={() => toggle(i)} markError={!query && i === firstBad} />)}
+            : shown.map(({ s, i }) => <Step key={i} s={s} query={query} open={!!query || open.has(i) || (live && i === lastWithLines)} onToggle={() => toggle(i)} markError={!live && !query && i === firstBad} />)}
         </div>
       </DialogContent>
     </Dialog>

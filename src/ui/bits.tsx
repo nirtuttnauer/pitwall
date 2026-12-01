@@ -54,7 +54,7 @@ export function ActionButton({ action, job, className }: { action: keyof typeof 
   return (
     <Button size="xs" variant={isArmed ? "destructive" : "outline"} className={className}
       onClick={(e) => { e.stopPropagation(); if (action === "log") openLog(job); else act(action, job.repoFull, id); }}>
-      {isArmed ? "Really cancel?" : ACT_LABEL[action]}
+      {isArmed ? "Really cancel?" : action === "log" && job.kind === "running" ? "Live log" : ACT_LABEL[action]}
     </Button>
   );
 }
@@ -64,7 +64,8 @@ export function JobActions({ job }: { job: Job }) {
   const log = job.startedAt && job.completedAt ? <ActionButton action="log" job={job} /> : null;
   if (job.kind === "failure" || job.kind === "cancelled") return <>{log}<ActionButton action="rerunJob" job={job} /></>;
   if (job.kind === "success") return log;
-  if (job.kind === "running" || job.kind === "queued") return <ActionButton action="cancelRun" job={job} />;
+  if (job.kind === "running") return <>{job.runner && <ActionButton action="log" job={job} />}<ActionButton action="cancelRun" job={job} /></>;
+  if (job.kind === "queued") return <ActionButton action="cancelRun" job={job} />;
   return null;
 }
 

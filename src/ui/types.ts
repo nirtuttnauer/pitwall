@@ -2,7 +2,7 @@
 
 export type Kind = "running" | "queued" | "success" | "failure" | "cancelled" | "skipped";
 export type WindowKey = "6h" | "24h";
-export type Screen = "now" | "jobs" | "insights" | "settings";
+export type Screen = "now" | "prs" | "insights" | "settings";
 export type Theme = "system" | "light" | "dark";
 /** Which finished jobs raise a notification (app only). */
 export type Notify = "all" | "failures" | "off";
@@ -21,6 +21,8 @@ export interface Job {
   url: string;
   branch: string;
   title: string;
+  /** The pull request the run belongs to, when GitHub reports one. */
+  pr?: number | null;
   event: string;
   runner?: string;
   steps?: Step[];
@@ -142,6 +144,10 @@ export interface LogLine { text: string; kind: string }
 /** One step's part of a job log. */
 export interface LogSection { name: string; conclusion: string | null; ms: number | null; lines: LogLine[]; errors: number; skipped: number }
 export interface LogView {
+  /** The job shown. */
+  jobId: number;
+  /** Read from the runner while the job runs, and refreshed every few seconds. */
+  live: boolean;
   title: string;
   sub: string;
   url: string;

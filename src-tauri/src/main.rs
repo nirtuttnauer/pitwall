@@ -4,6 +4,7 @@
 //   gh_token      — the token from `gh auth token`, for GitHub API calls
 //   load_config / save_config — the targets, stored as JSON in the app's config folder
 //   job_log       — the end of one job's log, via `gh api`
+//   live_log      — the log a runner pod is writing for its running job, over SSH
 //   update_tray   — the menu bar item's title and right-click menu lines
 //   open_main     — bring the main window forward from the menu bar panel
 //   history_load / history_append / history_save — finished jobs, one JSON object per line
@@ -26,6 +27,7 @@ const LOG_TAIL: usize = 400_000;
 
 /// Runs on the target; the same script the browser server uses.
 const REMOTE: &str = include_str!("../../pi-snapshot.sh");
+const LIVE_LOG: &str = include_str!("../../pi-livelog.sh");
 
 #[derive(Serialize)]
 struct Snapshot {
@@ -158,6 +160,42 @@ async fn gh_token() -> Result<String, String> {
 }
 
 /// A GitHub owner or repo name: letters, digits, '.', '_' and '-', not starting with '-' or '.'.
+/// A Kubernetes name: lowercase letters, digits and dashes, so it is safe inside a shell command.
+fn valid_kube_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 63
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+#[tauri::command]
+async fn live_log(hosts: Vec<String>, namespace: String, pod: String) -> Result<String, String> {
+    if hosts.is_empty() || hosts.len() > 4 || !hosts.iter().all(|h| valid_host(h)) {
+        return Err("Invalid SSH host.".into());
+    }
+    if !valid_kube_name(&namespace) || !valid_kube_name(&pod) {
+        return Err("Invalid pod name.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let command = format!("NS={namespace} POD={pod}\n{LIVE_LOG}");
+        let mut errors = Vec::new();
+        for host in hosts {
+            let out = Command::new("/usr/bin/ssh")
+                .args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=4", "-o", "ControlMaster=auto", "-o", "ControlPath=/tmp/pitwall-%C", "-o", "ControlPersist=120", &host, &command])
+                .output();
+            match out {
+                Ok(o) if o.status.success() => return Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+                Ok(o) => errors.push(last_line(&o.stderr)),
+                Err(e) => errors.push(format!("{host}: {e}")),
+            }
+        }
+        Err(errors.join(" · "))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn valid_slug(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
@@ -362,7 +400,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            pi_snapshot, gh_token, load_config, save_config, job_log, update_tray, history_load, history_append, history_save,
+            pi_snapshot, gh_token, load_config, save_config, job_log, live_log, update_tray, history_load, history_append, history_save,
             check_update, install_update, demo_mode, open_main
         ])
         .setup(|app| {
@@ -424,6 +462,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kube_names() {
+        for ok in ["arc-aftur", "pi-k3s-runner-f2l62", "a", "n1"] {
+            assert!(valid_kube_name(ok), "{ok}");
+        }
+        for bad in ["", "-x", "x-", "Arc", "a b", "a;rm", "a$(id)", "a\nb", "a.b", "a/b"] {
+            assert!(!valid_kube_name(bad), "{bad:?}");
+        }
+    }
 
     #[test]
     fn hosts() {

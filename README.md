@@ -123,11 +123,12 @@ CI runs the same on every push.
 - `src/` — the logic, in plain JavaScript with tests: `poller.js` (shared by both versions),
   `model.js` (bays, ETAs, timeline, metrics), `insights.js`, `history.js` (stored history),
   `actions.js`, `log.js`, `config.js` (target format and validation), `format.js`
-- `src/ui/` — the interface (Now, Jobs, Insights and Settings screens), in React and TypeScript with shadcn/ui components
+- `src/ui/` — the interface (Now, Pull requests, Insights and Settings screens), in React and TypeScript with shadcn/ui components
   (`src/components/ui/`) and Tailwind: `store.ts` (state, data sources, actions), `app.tsx`
   (the shell), one file per screen part, and `panel.tsx` (the menu bar panel). Vite builds
   it into `dist/`
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
+- `pi-livelog.sh` — reads a running job's log from its runner pod, for live logs
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
 - `.github/workflows/` — `ci.yml` (tests and a build on every push) and `release.yml`
