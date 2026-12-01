@@ -12,13 +12,37 @@ import { dur } from "../format.js";
 import { saveTheme, savedTheme } from "./theme";
 import type { Reason } from "./logic";
 import { changeKey, changeName, groupChanges, startsIn, type Change } from "./changes";
-import type { Config, HealthSample, HistoryRecord, Job, LogView, Model, Notify, RawState, Screen, Theme, WindowKey } from "./types";
+import type {
+  Config,
+  HealthSample,
+  HistoryRecord,
+  Job,
+  LogView,
+  Model,
+  Notify,
+  RawState,
+  Screen,
+  Theme,
+  WindowKey,
+} from "./types";
 
 export const tauri = window.__TAURI__;
 
 const saved = {
-  get: (k: string, d: string) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
-  set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } },
+  get: (k: string, d: string) => {
+    try {
+      return localStorage.getItem(k) ?? d;
+    } catch {
+      return d;
+    }
+  },
+  set: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* private mode */
+    }
+  },
 };
 
 export interface State {
@@ -97,7 +121,12 @@ function set(patch: Partial<State>) {
   state = { ...state, ...patch };
   for (const f of listeners) f();
 }
-const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
+const subscribe = (f: () => void) => {
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
+  };
+};
 export const useStore = () => useSyncExternalStore(subscribe, () => state);
 export const now = () => Date.now() + state.skew;
 
@@ -127,7 +156,9 @@ let source: Source;
 // Screens can ask for data before the source is chosen (the app opens on the screen it was
 // left on), so everything that uses it waits for this.
 let sourceChosen!: () => void;
-const ready = new Promise<void>((resolve) => { sourceChosen = resolve; });
+const ready = new Promise<void>((resolve) => {
+  sourceChosen = resolve;
+});
 
 async function demoSource(): Promise<Source> {
   // Fictional data (PITWALL_DEMO): no ssh, no GitHub, nothing saved.
@@ -138,8 +169,12 @@ async function demoSource(): Promise<Source> {
     readHistory: async () => d.demoHistory(Date.now()) as HistoryRecord[],
     readHealth: async () => [],
     loadConfig: async () => config,
-    saveConfig: async () => { throw new Error("This is the demo: targets aren't saved."); },
-    doAction: async () => { throw new Error("this is the demo, so nothing was changed"); },
+    saveConfig: async () => {
+      throw new Error("This is the demo: targets aren't saved.");
+    },
+    doAction: async () => {
+      throw new Error("this is the demo, so nothing was changed");
+    },
     fetchLog: async () => d.demoLog(),
     fetchLiveLog: async () => d.demoLog(),
   };
@@ -155,14 +190,18 @@ async function tauriSource(): Promise<Source> {
     const loaded = parseLines(await invoke("log_load", { name: "history" })) as HistoryRecord[];
     history = prune(loaded, Date.now()) as HistoryRecord[];
     if (history.length !== loaded.length) await invoke("log_save", { name: "history", lines: toLines(history) });
-  } catch { /* no history yet */ }
+  } catch {
+    /* no history yet */
+  }
   // The hosts' health samples: the same pattern, kept 30 days.
   let health: HealthSample[] = [];
   try {
     const loaded = parseHealth(await invoke("log_load", { name: "health" }));
     health = pruneHealth(loaded, Date.now());
     if (health.length !== loaded.length) await invoke("log_save", { name: "health", lines: healthLines(health) });
-  } catch { /* no samples yet */ }
+  } catch {
+    /* no samples yet */
+  }
   const poller: any = createPoller({
     piSnapshot: (hosts: string[], { full = true } = {}) => invoke("pi_snapshot", { hosts, full }),
     ghToken: () => invoke("gh_token"),
@@ -254,15 +293,22 @@ export async function start() {
   const first = !config.targets.length ? { screen: "settings" as Screen, targetDialog: "new" as const } : {};
   set({ config, demo: !!demo, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
   source.begin?.();
-  const loadHistory = () => Promise.all([source.readHistory(), source.readHealth()])
-    .then(([history, health]) => set({ history, health, reasons: Object.fromEntries(failureReasons(history, health)) }))
-    .catch(() => {});
+  const loadHistory = () =>
+    Promise.all([source.readHistory(), source.readHealth()])
+      .then(([history, health]) =>
+        set({ history, health, reasons: Object.fromEntries(failureReasons(history, health)) }),
+      )
+      .catch(() => {});
   loadHistory();
   setInterval(loadHistory, 5 * 60_000);
   setupNotifications();
   checkForUpdate();
   setInterval(checkForUpdate, 6 * 3600_000);
-  if (tauri) tauri.event.listen("pitwall:panel-ready", () => { lastPanel = ""; sendPanel(); });
+  if (tauri)
+    tauri.event.listen("pitwall:panel-ready", () => {
+      lastPanel = "";
+      sendPanel();
+    });
   poll();
 }
 
@@ -301,7 +347,8 @@ export function setQueueOpen(queueOpen: boolean, remember = true) {
 export const setShortcutsOpen = (shortcutsOpen: boolean) => set({ shortcutsOpen });
 export const setTargetDialog = (targetDialog: State["targetDialog"]) => set({ targetDialog });
 /** Go to Settings, optionally straight into adding a target. */
-export const openSettings = (addTarget = false) => set({ screen: "settings", ...(addTarget ? { targetDialog: "new" as const } : {}) });
+export const openSettings = (addTarget = false) =>
+  set({ screen: "settings", ...(addTarget ? { targetDialog: "new" as const } : {}) });
 export function setTheme(theme: Theme) {
   saveTheme(theme);
   set({ theme });
@@ -313,8 +360,16 @@ export function setNotify(notify: Notify) {
 
 // ---------- Actions: re-run, cancel, log ----------
 
-const PENDING_LABEL: Record<Action, string> = { rerunJob: "Re-queued", rerunFailed: "Re-queued", cancelRun: "Cancelling…" };
-const FAILED_TO: Record<Action, string> = { rerunJob: "re-run that job", rerunFailed: "re-run the failed jobs", cancelRun: "cancel that run" };
+const PENDING_LABEL: Record<Action, string> = {
+  rerunJob: "Re-queued",
+  rerunFailed: "Re-queued",
+  cancelRun: "Cancelling…",
+};
+const FAILED_TO: Record<Action, string> = {
+  rerunJob: "re-run that job",
+  rerunFailed: "re-run the failed jobs",
+  cancelRun: "cancel that run",
+};
 let armTimer: ReturnType<typeof setTimeout>;
 
 function dropPending(key: string) {
@@ -342,12 +397,19 @@ export async function act(action: Action, repo: string, id: number) {
 
 function showError(error: string) {
   set({ error });
-  setTimeout(() => { if (state.error === error) set({ error: null }); }, 10_000);
+  setTimeout(() => {
+    if (state.error === error) set({ error: null });
+  }, 10_000);
 }
 
 const LIVE_EVERY = 6000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const findJob = (id: number) => (state.data ? Object.values(state.data.jobs).flat().find((j) => j.id === id) : undefined);
+const findJob = (id: number) =>
+  state.data
+    ? Object.values(state.data.jobs)
+        .flat()
+        .find((j) => j.id === id)
+    : undefined;
 
 /** Open a job's log. A running job is read live from its runner and refreshed until it ends. */
 export async function openLog(job: Job) {
@@ -372,7 +434,10 @@ export async function openLog(job: Job) {
     while (showing()) {
       // The job's steps move on while we watch, so read them fresh each time.
       // Nobody is looking: don't make the runner's host do the work.
-      if (document.hidden) { await sleep(1000); continue; }
+      if (document.hidden) {
+        await sleep(1000);
+        continue;
+      }
       const fresh = findJob(job.id);
       if (fresh && fresh.status !== "in_progress") return openLog({ ...job, ...fresh, kind: kind(fresh) } as Job); // finished: show GitHub's full log
       const text = await source.fetchLiveLog(job.id);
@@ -389,15 +454,22 @@ export const closeLog = () => set({ log: null });
 /** Cancel every outdated run, one at a time, then let the next poll show the shorter queue. */
 export async function sweep(runs: { repoFull: string; runId: number }[]) {
   set({ sweeping: true, error: null });
-  let failed = 0, reason = "";
+  let failed = 0,
+    reason = "";
   for (const r of runs) {
-    try { await source.doAction({ action: "cancelRun", repo: r.repoFull, id: r.runId }); } catch (e: any) { failed++; reason = String(e?.message ?? e); }
+    try {
+      await source.doAction({ action: "cancelRun", repo: r.repoFull, id: r.runId });
+    } catch (e: any) {
+      failed++;
+      reason = String(e?.message ?? e);
+    }
   }
   set({ sweeping: false });
   if (failed) showError(`Couldn't cancel ${failed} of ${runs.length} outdated runs: ${reason}`);
 }
 
-export const setQueuePush = (runId: number, open: boolean) => set({ queuePushes: { ...state.queuePushes, [runId]: open } });
+export const setQueuePush = (runId: number, open: boolean) =>
+  set({ queuePushes: { ...state.queuePushes, [runId]: open } });
 export const setPrs = (patch: Partial<State["prs"]>) => set({ prs: { ...state.prs, ...patch } });
 export function togglePr(key: string) {
   const open = state.prs.open.includes(key) ? state.prs.open.filter((k) => k !== key) : [...state.prs.open, key];
@@ -411,7 +483,9 @@ export function openPullRequest(job: { repoFull: string; pr?: number | null; bra
 
 /** The newest job GitHub still lists for a repo and job name (optionally only failed ones), for opening its log. */
 export function latestJob(repoFull: string, name: string, failedOnly = false): Job | null {
-  const j = (state.data?.jobs[repoFull] ?? []).find((x) => x.name === name && x.startedAt && x.completedAt && (!failedOnly || kind(x) === "failure"));
+  const j = (state.data?.jobs[repoFull] ?? []).find(
+    (x) => x.name === name && x.startedAt && x.completedAt && (!failedOnly || kind(x) === "failure"),
+  );
   return j ? ({ ...j, repoFull, repo: repoFull.split("/")[1], kind: kind(j) } as Job) : null;
 }
 
@@ -460,21 +534,37 @@ let lastChrome = "";
 /** The window title, Dock badge and menu bar item follow the queue. */
 export function updateChrome(m: Model) {
   if (!tauri) return;
-  const runningJobs = m.targets.flatMap((T) => T.nodes.flatMap((n) => n.bays)).flatMap((b) => (b.job ? [`▶ ${b.job.repo} · ${b.job.name}`] : []));
+  const runningJobs = m.targets
+    .flatMap((T) => T.nodes.flatMap((n) => n.bays))
+    .flatMap((b) => (b.job ? [`▶ ${b.job.repo} · ${b.job.name}`] : []));
   const queuedJobs = m.targets.flatMap((T) => T.queue).map((q) => `◦ ${q.job.repo} · ${q.job.name}`);
-  const lines = [...runningJobs, ...queuedJobs.slice(0, 6), ...(queuedJobs.length > 6 ? [`+ ${queuedJobs.length - 6} more queued`] : [])];
+  const lines = [
+    ...runningJobs,
+    ...queuedJobs.slice(0, 6),
+    ...(queuedJobs.length > 6 ? [`+ ${queuedJobs.length - 6} more queued`] : []),
+  ];
   const follow = followedTitle(m);
   const key = `${m.runningCount}/${m.queueCount}/${follow}/${lines.join("|")}`;
   if (key === lastChrome) return;
   lastChrome = key;
   const active = m.runningCount || m.queueCount;
-  tauri.core.invoke("update_tray", { title: follow ?? (active ? `${m.runningCount} · ${m.queueCount}` : ""), lines: lines.length ? lines : ["Nothing running"] }).catch(() => {});
+  tauri.core
+    .invoke("update_tray", {
+      title: follow ?? (active ? `${m.runningCount} · ${m.queueCount}` : ""),
+      lines: lines.length ? lines : ["Nothing running"],
+    })
+    .catch(() => {});
   const win = tauri.window.getCurrentWindow();
   win.setTitle(active ? `Pitwall · ${m.runningCount} running · ${m.queueCount} queued` : "Pitwall").catch(() => {});
   win.setBadgeCount(m.queueCount || undefined).catch(() => {});
 }
 
-export interface PanelPayload { data: RawState; windowKey: WindowKey; skew: number; followed: string | null }
+export interface PanelPayload {
+  data: RawState;
+  windowKey: WindowKey;
+  skew: number;
+  followed: string | null;
+}
 
 let lastPanel = "";
 /** Feed the menu bar panel whenever a target or GitHub has fresh data. */
@@ -510,40 +600,70 @@ let followedWas: string | null = null; // "<run id>:<state>" of the followed pul
 function notifyFinished(data: RawState) {
   if (!tauri || !data.github.checkedAt) return;
   const first = lastKind.size === 0;
-  const notify = (title: string, body: string) => tauri.core.invoke("plugin:notification|notify", { options: { title, body } }).catch(() => {});
+  const notify = (title: string, body: string) =>
+    tauri.core.invoke("plugin:notification|notify", { options: { title, body } }).catch(() => {});
 
   // The followed pull request gets one notification for its whole run, not one per job.
-  const all = Object.entries(data.jobs).flatMap(([full, jobs]) => jobs.map((j) => ({ ...j, repoFull: full, repo: full.split("/")[1], kind: kind(j) }) as Job));
+  const all = Object.entries(data.jobs).flatMap(([full, jobs]) =>
+    jobs.map((j) => ({ ...j, repoFull: full, repo: full.split("/")[1], kind: kind(j) }) as Job),
+  );
   const followed = state.followed ? groupChanges(all).find((c) => c.key === state.followed) : undefined;
   const run = followed?.runs[0];
   const quiet = new Set(run?.jobs.map((j) => j.id));
   if (followed && run) {
-    const was = followedWas, is = `${run.id}:${run.kind}`;
+    const was = followedWas,
+      is = `${run.id}:${run.kind}`;
     followedWas = is;
     const wasActive = was === `${run.id}:running` || was === `${run.id}:queued`;
-    if (!first && notifyReady && wasActive && (run.kind === "success" || run.kind === "failure" || run.kind === "cancelled")) {
+    if (
+      !first &&
+      notifyReady &&
+      wasActive &&
+      (run.kind === "success" || run.kind === "failure" || run.kind === "cancelled")
+    ) {
       const failed = run.jobs.filter((j) => j.kind === "failure").map((j) => j.name);
-      notify(`${{ success: "Passed", failure: "Failed", cancelled: "Cancelled" }[run.kind]}: ${followed.repo} ${changeName(followed)}`, failed.length ? `Failed: ${failed.join(", ")}` : run.title);
+      notify(
+        `${{ success: "Passed", failure: "Failed", cancelled: "Cancelled" }[run.kind]}: ${followed.repo} ${changeName(followed)}`,
+        failed.length ? `Failed: ${failed.join(", ")}` : run.title,
+      );
     }
   }
 
   for (const [full, jobs] of Object.entries(data.jobs)) {
     for (const j of jobs) {
-      const k = kind(j), prev = lastKind.get(j.id);
+      const k = kind(j),
+        prev = lastKind.get(j.id);
       lastKind.set(j.id, k);
       if (quiet.has(j.id)) continue;
       if (first || !notifyReady || state.notify === "off" || !(prev === "running" || prev === "queued")) continue;
       if (k !== "failure" && !(k === "success" && state.notify === "all")) continue;
       const failedAt = stepInfo(j)?.failed;
       // The reason, if the history so far and the host's health can already tell.
-      const record: HistoryRecord = { id: j.id, repo: full, name: j.name, branch: j.branch, sha: j.sha ?? null, target: j.targetId, result: j.conclusion, failed: failedAt ?? null, created: Date.parse(j.createdAt), started: Date.parse(j.startedAt ?? ""), completed: Date.parse(j.completedAt ?? "") };
+      const record: HistoryRecord = {
+        id: j.id,
+        repo: full,
+        name: j.name,
+        branch: j.branch,
+        sha: j.sha ?? null,
+        target: j.targetId,
+        result: j.conclusion,
+        failed: failedAt ?? null,
+        created: Date.parse(j.createdAt),
+        started: Date.parse(j.startedAt ?? ""),
+        completed: Date.parse(j.completedAt ?? ""),
+      };
       const why = k === "failure" ? failureReasons([...state.history, record], state.health).get(j.id) : undefined;
-      tauri.core.invoke("plugin:notification|notify", {
-        options: {
-          title: `${k === "success" ? "Passed" : "Failed"}: ${full.split("/")[1]} · ${j.name}`,
-          body: k === "failure" && failedAt ? `Failed at ${failedAt}${why ? ` (${REASON_LABEL[why]})` : ""} · ${j.branch}` : `${j.branch} · ran ${dur(runMs(j))}`,
-        },
-      }).catch(() => {});
+      tauri.core
+        .invoke("plugin:notification|notify", {
+          options: {
+            title: `${k === "success" ? "Passed" : "Failed"}: ${full.split("/")[1]} · ${j.name}`,
+            body:
+              k === "failure" && failedAt
+                ? `Failed at ${failedAt}${why ? ` (${REASON_LABEL[why]})` : ""} · ${j.branch}`
+                : `${j.branch} · ran ${dur(runMs(j))}`,
+          },
+        })
+        .catch(() => {});
     }
   }
 }

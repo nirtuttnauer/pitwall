@@ -15,14 +15,16 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, Manager, PhysicalPosition, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 
 /// Bytes of a job log handed to the page (the end is where failures are).
 const LOG_TAIL: usize = 400_000;
@@ -62,8 +64,11 @@ fn valid_host(h: &str) -> bool {
     let part_ok = |s: &str, extra: &[char], max: usize| {
         !s.is_empty()
             && s.len() <= max
-            && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric() || (extra.contains(&'_') && c == '_'))
-            && s.chars().all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
+            && s.chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || (extra.contains(&'_') && c == '_'))
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
     };
     user.map_or(true, |u| part_ok(u, &['.', '_', '-'], 63)) && part_ok(host, &['.', '-'], 253)
 }
@@ -72,7 +77,8 @@ fn valid_label(l: &str) -> bool {
     !l.is_empty()
         && l.len() <= 64
         && l.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
-        && l.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        && l.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 fn validate(config: &Config) -> Result<(), String> {
@@ -81,7 +87,10 @@ fn validate(config: &Config) -> Result<(), String> {
             return Err("Each target needs a name of up to 40 characters.".into());
         }
         if t.hosts.is_empty() || t.hosts.len() > 4 || !t.hosts.iter().all(|h| valid_host(h)) {
-            return Err(format!("{}: hosts must be 1–4 SSH aliases or host names.", t.name));
+            return Err(format!(
+                "{}: hosts must be 1–4 SSH aliases or host names.",
+                t.name
+            ));
         }
         if !valid_label(&t.label) {
             return Err(format!("{}: the runner label isn't valid.", t.name));
@@ -115,13 +124,20 @@ const SSH_TIMEOUT: Duration = Duration::from_secs(20);
 fn ssh(host: &str, command: &str) -> Result<Output, String> {
     let mut child = Command::new("/usr/bin/ssh")
         .args([
-            "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=4",
-            "-o", "ServerAliveInterval=5",
-            "-o", "ServerAliveCountMax=2",
-            "-o", "ControlMaster=auto",
-            "-o", "ControlPath=/tmp/pitwall-%C",
-            "-o", "ControlPersist=120",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=4",
+            "-o",
+            "ServerAliveInterval=5",
+            "-o",
+            "ServerAliveCountMax=2",
+            "-o",
+            "ControlMaster=auto",
+            "-o",
+            "ControlPath=/tmp/pitwall-%C",
+            "-o",
+            "ControlPersist=120",
             host,
             command,
         ])
@@ -152,7 +168,11 @@ fn ssh(host: &str, command: &str) -> Result<Output, String> {
             None => std::thread::sleep(Duration::from_millis(40)),
         }
     };
-    Ok(Output { status, stdout: stdout.join().unwrap_or_default(), stderr: stderr.join().unwrap_or_default() })
+    Ok(Output {
+        status,
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: stderr.join().unwrap_or_default(),
+    })
 }
 
 fn last_line(bytes: &[u8]) -> String {
@@ -172,7 +192,10 @@ async fn pi_snapshot(hosts: Vec<String>, full: bool) -> Result<Snapshot, String>
         for host in hosts {
             match ssh(&host, &command) {
                 Ok(o) if o.status.success() => {
-                    return Ok(Snapshot { host, stdout: String::from_utf8_lossy(&o.stdout).into_owned() });
+                    return Ok(Snapshot {
+                        host,
+                        stdout: String::from_utf8_lossy(&o.stdout).into_owned(),
+                    });
                 }
                 Ok(o) => errors.push(format!("{host}: {}", last_line(&o.stderr))),
                 Err(e) => errors.push(format!("{host}: {e}")),
@@ -207,7 +230,8 @@ fn valid_kube_name(s: &str) -> bool {
         && s.len() <= 63
         && !s.starts_with('-')
         && !s.ends_with('-')
-        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && s.chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
 #[tauri::command]
@@ -223,7 +247,9 @@ async fn live_log(hosts: Vec<String>, namespace: String, pod: String) -> Result<
         let mut errors = Vec::new();
         for host in hosts {
             match ssh(&host, &command) {
-                Ok(o) if o.status.success() => return Ok(String::from_utf8_lossy(&o.stdout).into_owned()),
+                Ok(o) if o.status.success() => {
+                    return Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+                }
                 Ok(o) => errors.push(last_line(&o.stderr)),
                 Err(e) => errors.push(format!("{host}: {e}")),
             }
@@ -238,7 +264,8 @@ fn valid_slug(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
         && !s.starts_with(['-', '.'])
-        && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 #[tauri::command]
@@ -274,7 +301,12 @@ async fn job_log(owner: String, repo: String, job_id: u64) -> Result<String, Str
 #[tauri::command]
 async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_updater::UpdaterExt;
-    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(update.map(|u| u.version))
 }
 
@@ -282,16 +314,28 @@ async fn check_update(app: AppHandle) -> Result<Option<String>, String> {
 #[tauri::command]
 async fn install_update(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
-    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
-    let Some(update) = update else { return Err("Pitwall is already up to date.".into()) };
-    update.download_and_install(|_, _| {}, || {}).await.map_err(|e| e.to_string())?;
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?;
+    let Some(update) = update else {
+        return Err("Pitwall is already up to date.".into());
+    };
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())?;
     app.restart()
 }
 
 /// PITWALL_DEMO=1 shows fictional data; PITWALL_DEMO=insights also opens on Insights.
 #[tauri::command]
 fn demo_mode() -> Option<String> {
-    std::env::var("PITWALL_DEMO").ok().filter(|v| !v.is_empty() && v != "0")
+    std::env::var("PITWALL_DEMO")
+        .ok()
+        .filter(|v| !v.is_empty() && v != "0")
 }
 
 /// The file behind one of the two record logs. The name is checked, so the page can't reach other files.
@@ -308,7 +352,9 @@ fn check_lines(lines: &[String]) -> Result<(), String> {
         return Err("Too many lines.".into());
     }
     for l in lines {
-        let ok = l.len() <= 20_000 && !l.contains('\n') && serde_json::from_str::<serde_json::Value>(l).is_ok_and(|v| v.is_object());
+        let ok = l.len() <= 20_000
+            && !l.contains('\n')
+            && serde_json::from_str::<serde_json::Value>(l).is_ok_and(|v| v.is_object());
         if !ok {
             return Err("Lines must be single-line JSON objects.".into());
         }
@@ -329,7 +375,11 @@ fn log_load(app: AppHandle, name: String) -> Result<String, String> {
 fn log_append(app: AppHandle, name: String, lines: Vec<String>) -> Result<(), String> {
     use std::io::Write;
     check_lines(&lines)?;
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log_path(&app, &name)?).map_err(|e| e.to_string())?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log_path(&app, &name)?)
+        .map_err(|e| e.to_string())?;
     for l in &lines {
         writeln!(f, "{l}").map_err(|e| e.to_string())?;
     }
@@ -354,19 +404,39 @@ fn tray_menu(app: &AppHandle, lines: &[String]) -> tauri::Result<Menu<tauri::Wry
     let menu = Menu::new(app)?;
     for (i, line) in lines.iter().take(12).enumerate() {
         let text: String = line.chars().take(80).collect();
-        menu.append(&MenuItem::with_id(app, format!("info-{i}"), text, false, None::<&str>)?)?;
+        menu.append(&MenuItem::with_id(
+            app,
+            format!("info-{i}"),
+            text,
+            false,
+            None::<&str>,
+        )?)?;
     }
     if !lines.is_empty() {
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
-    menu.append(&MenuItem::with_id(app, "open", "Open Pitwall", true, None::<&str>)?)?;
-    menu.append(&MenuItem::with_id(app, "quit", "Quit Pitwall", true, Some("CmdOrCtrl+Q"))?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "open",
+        "Open Pitwall",
+        true,
+        None::<&str>,
+    )?)?;
+    menu.append(&MenuItem::with_id(
+        app,
+        "quit",
+        "Quit Pitwall",
+        true,
+        Some("CmdOrCtrl+Q"),
+    )?)?;
     Ok(menu)
 }
 
 #[tauri::command]
 fn update_tray(app: AppHandle, title: String, lines: Vec<String>) -> Result<(), String> {
-    let Some(tray) = app.tray_by_id("main") else { return Ok(()) };
+    let Some(tray) = app.tray_by_id("main") else {
+        return Ok(());
+    };
     let title: String = title.chars().take(24).collect();
     tray.set_title(Some(title)).map_err(|e| e.to_string())?;
     let menu = tray_menu(&app, &lines).map_err(|e| e.to_string())?;
@@ -377,12 +447,16 @@ fn update_tray(app: AppHandle, title: String, lines: Vec<String>) -> Result<(), 
 static PANEL_HIDDEN_AT: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
 }
 
 /// Show the panel centred under the menu bar item, or hide it if it is open.
 fn toggle_panel(app: &AppHandle, rect: tauri::Rect) {
-    let Some(panel) = app.get_webview_window("panel") else { return };
+    let Some(panel) = app.get_webview_window("panel") else {
+        return;
+    };
     if panel.is_visible().unwrap_or(false) {
         let _ = panel.hide();
         return;
@@ -424,7 +498,10 @@ fn load_config(app: tauri::AppHandle) -> Result<Config, String> {
             // Set the damaged file aside, so the next save can't overwrite the only copy of the targets.
             let aside = path.with_extension(format!("json.damaged-{}", now_ms() / 1000));
             let _ = std::fs::copy(&path, &aside);
-            format!("Couldn't read your targets ({e}). A copy of the file is at {}.", aside.display())
+            format!(
+                "Couldn't read your targets ({e}). A copy of the file is at {}.",
+                aside.display()
+            )
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e.to_string()),
@@ -447,18 +524,38 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
-            pi_snapshot, gh_token, load_config, save_config, job_log, live_log, update_tray, log_load, log_append, log_save,
-            check_update, install_update, demo_mode, open_main
+            pi_snapshot,
+            gh_token,
+            load_config,
+            save_config,
+            job_log,
+            live_log,
+            update_tray,
+            log_load,
+            log_append,
+            log_save,
+            check_update,
+            install_update,
+            demo_mode,
+            open_main
         ])
         .setup(|app| {
             let menu = tray_menu(app.handle(), &[])?;
             TrayIconBuilder::with_id("main")
-                .icon_templated(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
+                .icon_templated(tauri::image::Image::from_bytes(include_bytes!(
+                    "../icons/tray.png"
+                ))?)
                 .tooltip("Pitwall")
                 .menu(&menu)
                 .show_menu_on_left_click(false) // left click opens the panel, right click the menu
                 .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, rect, .. } = event {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        rect,
+                        ..
+                    } = event
+                    {
                         toggle_panel(tray.app_handle(), rect);
                     }
                 })
@@ -515,17 +612,34 @@ mod tests {
         for ok in ["arc-aftur", "pi-k3s-runner-f2l62", "a", "n1"] {
             assert!(valid_kube_name(ok), "{ok}");
         }
-        for bad in ["", "-x", "x-", "Arc", "a b", "a;rm", "a$(id)", "a\nb", "a.b", "a/b"] {
+        for bad in [
+            "", "-x", "x-", "Arc", "a b", "a;rm", "a$(id)", "a\nb", "a.b", "a/b",
+        ] {
             assert!(!valid_kube_name(bad), "{bad:?}");
         }
     }
 
     #[test]
     fn hosts() {
-        for ok in ["my-pi", "my-pi-local", "pi.local", "me@pi.local", "build_bot@192.0.2.10"] {
+        for ok in [
+            "my-pi",
+            "my-pi-local",
+            "pi.local",
+            "me@pi.local",
+            "build_bot@192.0.2.10",
+        ] {
             assert!(valid_host(ok), "{ok}");
         }
-        for bad in ["", "-oProxyCommand=sh", "a b", "pi;rm", "@pi", "me@-x", "pi\nhost", "me@@pi"] {
+        for bad in [
+            "",
+            "-oProxyCommand=sh",
+            "a b",
+            "pi;rm",
+            "@pi",
+            "me@-x",
+            "pi\nhost",
+            "me@@pi",
+        ] {
             assert!(!valid_host(bad), "{bad:?}");
         }
     }

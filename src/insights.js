@@ -67,13 +67,18 @@ export function buildInsights(history, now, days = 30) {
     if (rs.some(passed) && rs.some(failed)) {
       f.flakyCommits++;
       f.lastAt = Math.max(f.lastAt, ...rs.map((r) => r.completed));
-      for (const r of rs.filter(failed)) if (r.failed) f.failedSteps.set(r.failed, (f.failedSteps.get(r.failed) ?? 0) + 1);
+      for (const r of rs.filter(failed))
+        if (r.failed) f.failedSteps.set(r.failed, (f.failedSteps.get(r.failed) ?? 0) + 1);
     }
     flakyBy.set(k, f);
   }
   const flaky = [...flakyBy.values()]
     .filter((f) => f.flakyCommits > 0)
-    .map((f) => ({ ...f, failedSteps: undefined, step: [...f.failedSteps].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null }))
+    .map((f) => ({
+      ...f,
+      failedSteps: undefined,
+      step: [...f.failedSteps].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
+    }))
     .sort((a, b) => b.flakyCommits - a.flakyCommits || b.lastAt - a.lastAt);
 
   // ---- Slowest steps: typical duration now, and in the half before
@@ -89,7 +94,14 @@ export function buildInsights(history, now, days = 30) {
   }
   const steps = [...stepBy.values()]
     .filter((s) => s.recent.length + s.before.length >= 2)
-    .map((s) => ({ repo: s.repo, job: s.job, step: s.step, runs: s.recent.length + s.before.length, p50: median(s.recent.length ? s.recent : s.before), before: s.recent.length ? median(s.before) : NaN }))
+    .map((s) => ({
+      repo: s.repo,
+      job: s.job,
+      step: s.step,
+      runs: s.recent.length + s.before.length,
+      p50: median(s.recent.length ? s.recent : s.before),
+      before: s.recent.length ? median(s.before) : NaN,
+    }))
     .sort((a, b) => b.p50 - a.p50)
     .slice(0, 8);
 
@@ -109,11 +121,20 @@ export function buildInsights(history, now, days = 30) {
     if (!Number.isFinite(r.cpuAvg)) continue;
     const key = `${r.repo}\n${r.name}`;
     const u = useBy.get(key) ?? { repo: r.repo, name: r.name, cpuAvg: [], cpuPeak: [], memPeak: [] };
-    u.cpuAvg.push(r.cpuAvg); u.cpuPeak.push(r.cpuPeak); u.memPeak.push(r.memPeak);
+    u.cpuAvg.push(r.cpuAvg);
+    u.cpuPeak.push(r.cpuPeak);
+    u.memPeak.push(r.memPeak);
     useBy.set(key, u);
   }
   const usage = [...useBy.values()]
-    .map((u) => ({ repo: u.repo, name: u.name, runs: u.cpuAvg.length, cpuAvg: median(u.cpuAvg), cpuPeak: Math.max(...u.cpuPeak), memPeak: Math.max(...u.memPeak) }))
+    .map((u) => ({
+      repo: u.repo,
+      name: u.name,
+      runs: u.cpuAvg.length,
+      cpuAvg: median(u.cpuAvg),
+      cpuPeak: Math.max(...u.cpuPeak),
+      memPeak: Math.max(...u.memPeak),
+    }))
     .sort((a, b) => b.cpuAvg - a.cpuAvg);
 
   const first = history.reduce((m, r) => Math.min(m, r.completed ?? Infinity), Infinity);
@@ -122,8 +143,20 @@ export function buildInsights(history, now, days = 30) {
   const etaError = { typical: median(misses), jobs: misses.length };
 
   return {
-    days, from, total: summary(inRange), recent, before, half, etaError,
-    daily, flaky, steps, hours, usage,
-    daysOfData: Number.isFinite(first) ? Math.max(1, Math.round((today - startOfDay(Math.max(first, from))) / DAY) + 1) : 0,
+    days,
+    from,
+    total: summary(inRange),
+    recent,
+    before,
+    half,
+    etaError,
+    daily,
+    flaky,
+    steps,
+    hours,
+    usage,
+    daysOfData: Number.isFinite(first)
+      ? Math.max(1, Math.round((today - startOfDay(Math.max(first, from))) / DAY) + 1)
+      : 0,
   };
 }

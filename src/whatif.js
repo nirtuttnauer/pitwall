@@ -21,7 +21,8 @@ export function replay(history, bays, now, { days = 30, nodeMem = NaN } = {}) {
   const free = Array(Math.max(1, bays)).fill(-Infinity); // when each bay is next free
   const running = []; // { end, mem } of jobs in progress, for the memory check
   const waits = [];
-  let withMem = 0, over = 0;
+  let withMem = 0,
+    over = 0;
   for (const r of jobs) {
     const bay = free.indexOf(Math.min(...free));
     const start = Math.max(r.created, free[bay]);
@@ -35,5 +36,10 @@ export function replay(history, bays, now, { days = 30, nodeMem = NaN } = {}) {
       if (running.reduce((sum, x) => sum + (Number.isFinite(x.mem) ? x.mem : 0), 0) > nodeMem) over++;
     }
   }
-  return { jobs: jobs.length, waitP50: quantile(waits, 0.5), waitP90: quantile(waits, 0.9), memOver: withMem && Number.isFinite(nodeMem) ? over / withMem : NaN };
+  return {
+    jobs: jobs.length,
+    waitP50: quantile(waits, 0.5),
+    waitP90: quantile(waits, 0.9),
+    memOver: withMem && Number.isFinite(nodeMem) ? over / withMem : NaN,
+  };
 }

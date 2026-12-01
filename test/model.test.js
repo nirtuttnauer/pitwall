@@ -6,23 +6,58 @@ import { T0, iso, MIN } from "./helpers.js";
 const NOW = T0 + 60 * MIN;
 const HOUR6 = 6 * 60 * MIN;
 
-const node = (name, over = {}) => ({ name, cpuM: 4000, mem: 8e9, ready: true, control: false, arch: "arm64", schedulable: true, usage: null, ...over });
+const node = (name, over = {}) => ({
+  name,
+  cpuM: 4000,
+  mem: 8e9,
+  ready: true,
+  control: false,
+  arch: "arm64",
+  schedulable: true,
+  usage: null,
+  ...over,
+});
 const target = (over = {}) => ({
-  id: "t1", name: "Pi", label: "pi-k3s", hosts: ["my-pi"], slotsPerNode: null,
-  ok: true, error: null, checkedAt: NOW, host: "my-pi",
-  nodes: [node("n1", { control: true })], pods: [], vitals: null, runnerCpuM: 1200, repos: [],
+  id: "t1",
+  name: "Pi",
+  label: "pi-k3s",
+  hosts: ["my-pi"],
+  slotsPerNode: null,
+  ok: true,
+  error: null,
+  checkedAt: NOW,
+  host: "my-pi",
+  nodes: [node("n1", { control: true })],
+  pods: [],
+  vitals: null,
+  runnerCpuM: 1200,
+  repos: [],
   ...over,
 });
 let nextId = 1;
 const job = (over = {}) => ({
-  id: nextId++, name: "build", branch: "main", event: "push", title: "t", targetId: "t1", runner: null, url: "u", steps: [],
-  status: "completed", conclusion: "success", createdAt: iso(0), startedAt: iso(MIN), completedAt: iso(11 * MIN),
+  id: nextId++,
+  name: "build",
+  branch: "main",
+  event: "push",
+  title: "t",
+  targetId: "t1",
+  runner: null,
+  url: "u",
+  steps: [],
+  status: "completed",
+  conclusion: "success",
+  createdAt: iso(0),
+  startedAt: iso(MIN),
+  completedAt: iso(11 * MIN),
   ...over,
 });
 const running = (over = {}) => job({ status: "in_progress", conclusion: null, completedAt: null, ...over });
 const queued = (over = {}) => job({ status: "queued", conclusion: null, startedAt: null, completedAt: null, ...over });
 const state = (targets, jobs = []) => ({
-  targets, github: { checkedAt: NOW }, repos: [{ owner: "acme", name: "app", url: "https://github.com/acme/app", targetIds: ["t1"] }],
+  targets,
+  github: { checkedAt: NOW },
+  repos: [{ owner: "acme", name: "app", url: "https://github.com/acme/app", targetIds: ["t1"] }],
   jobs: { "acme/app": jobs },
 });
 
@@ -36,7 +71,13 @@ test("job kinds", () => {
 });
 
 test("step progress and the failed step", () => {
-  const s = stepInfo({ steps: [{ name: "a", status: "completed", conclusion: "success" }, { name: "b", status: "completed", conclusion: "failure" }, { name: "c", status: "in_progress" }] });
+  const s = stepInfo({
+    steps: [
+      { name: "a", status: "completed", conclusion: "success" },
+      { name: "b", status: "completed", conclusion: "failure" },
+      { name: "c", status: "in_progress" },
+    ],
+  });
   assert.deepEqual([s.total, s.done, s.currentIndex, s.current, s.failed], [3, 2, 2, "c", "b"]);
   assert.equal(stepInfo({ steps: [] }), null);
 });
@@ -47,7 +88,19 @@ test("bays per node come from its CPU and the runner's request", () => {
   assert.deepEqual(bays(target({ runnerCpuM: 1600 })), [2]);
   assert.deepEqual(bays(target({ slotsPerNode: 5 })), [5], "override wins");
   assert.deepEqual(bays(target({ runnerCpuM: NaN })), [1], "unknown request");
-  assert.deepEqual(bays(target({ nodes: [node("n1"), node("n2", { cpuM: 8000 }), node("n3", { ready: false }), node("n4", { schedulable: false })] })), [3, 6, 0, 0]);
+  assert.deepEqual(
+    bays(
+      target({
+        nodes: [
+          node("n1"),
+          node("n2", { cpuM: 8000 }),
+          node("n3", { ready: false }),
+          node("n4", { schedulable: false }),
+        ],
+      }),
+    ),
+    [3, 6, 0, 0],
+  );
 });
 
 test("pods fill bays on their own node; unplaced pods wait", () => {
@@ -80,10 +133,16 @@ test("queue is oldest first and each job takes the next bay to free up", () => {
   const active = running({ runner: "r-1", startedAt: new Date(NOW - 4 * MIN).toISOString() });
   const q1 = queued({ createdAt: new Date(NOW - 3 * MIN).toISOString() });
   const q2 = queued({ createdAt: new Date(NOW - 1 * MIN).toISOString() });
-  const t = target({ slotsPerNode: 1, pods: [{ name: "r-1", repo: "app", phase: "Running", node: "n1", startedAt: iso(0) }] });
+  const t = target({
+    slotsPerNode: 1,
+    pods: [{ name: "r-1", repo: "app", phase: "Running", node: "n1", startedAt: iso(0) }],
+  });
   const m = buildModel(state([t], [q2, active, q1, ...history]), NOW, HOUR6);
   const q = m.targets[0].queue;
-  assert.deepEqual(q.map((x) => x.job.id), [q1.id, q2.id]);
+  assert.deepEqual(
+    q.map((x) => x.job.id),
+    [q1.id, q2.id],
+  );
   assert.equal(q[0].startsAt, NOW + 6 * MIN, "when the running build should finish");
   assert.equal(q[1].startsAt, NOW + 16 * MIN, "after the first queued build");
   assert.equal(m.queueCount, 2);
@@ -95,7 +154,9 @@ test("a free bay means the next job starts now", () => {
 });
 
 test("timeline never uses more lanes than bays, and skips jobs outside the window", () => {
-  const overlapping = [0, 1, 2, 3].map((i) => job({ startedAt: iso((20 + i) * MIN), completedAt: iso((40 + i) * MIN) }));
+  const overlapping = [0, 1, 2, 3].map((i) =>
+    job({ startedAt: iso((20 + i) * MIN), completedAt: iso((40 + i) * MIN) }),
+  );
   const old = job({ createdAt: iso(-20 * 60 * MIN), startedAt: iso(-20 * 60 * MIN), completedAt: iso(-19 * 60 * MIN) });
   const m = buildModel(state([target({ slotsPerNode: 2 })], [...overlapping, old]), NOW, HOUR6);
   const lanes = m.targets[0].lanes;
@@ -131,21 +192,38 @@ test("repos with activity come first; ones without jobs fold away", () => {
   data.repos.push({ owner: "acme", name: "quiet", url: "u", targetIds: ["t1"] });
   data.jobs["acme/quiet"] = [];
   const m = buildModel(data, NOW, HOUR6);
-  assert.deepEqual(m.activeRepos.map((r) => r.name), ["app"]);
-  assert.deepEqual(m.quietRepos.map((r) => r.name), ["quiet"]);
+  assert.deepEqual(
+    m.activeRepos.map((r) => r.name),
+    ["app"],
+  );
+  assert.deepEqual(
+    m.quietRepos.map((r) => r.name),
+    ["quiet"],
+  );
   assert.equal(m.activeRepos[0].passRate, 1);
 });
 
 test("a run is outdated once a newer run of the same workflow exists for the same pull request", () => {
   const line = { pr: 7, branch: "fix/a", workflow: "CI", event: "pull_request" };
-  const old1 = queued({ runId: 10, ...line }), old2 = running({ runId: 10, ...line });
+  const old1 = queued({ runId: 10, ...line }),
+    old2 = running({ runId: 10, ...line });
   const done = job({ runId: 11, ...line }); // finished: nothing left to cancel
   const newest = queued({ runId: 12, ...line });
   const otherWorkflow = queued({ runId: 9, ...line, workflow: "Deploy" }); // the only run of its workflow
   const pushRun = queued({ runId: 8, ...line, event: "push" }); // a different trigger is a different line of work
   const otherPr = queued({ runId: 5, pr: 8, branch: "fix/b", workflow: "CI", event: "pull_request" });
-  const m = buildModel(state([target()], [old1, old2, done, newest, otherWorkflow, pushRun, otherPr, job({ runId: 1 }), job({ runId: 2 })]), NOW, HOUR6);
-  assert.deepEqual(m.stale.runs.map((r) => r.runId), [10]);
+  const m = buildModel(
+    state(
+      [target()],
+      [old1, old2, done, newest, otherWorkflow, pushRun, otherPr, job({ runId: 1 }), job({ runId: 2 })],
+    ),
+    NOW,
+    HOUR6,
+  );
+  assert.deepEqual(
+    m.stale.runs.map((r) => r.runId),
+    [10],
+  );
   assert.equal(m.stale.jobs, 2);
   assert.equal(m.stale.runs[0].queued.length, 1);
   assert.equal(m.stale.freesMs, 10 * MIN, "one queued job of a typical 10 minutes");
@@ -153,11 +231,22 @@ test("a run is outdated once a newer run of the same workflow exists for the sam
 
 test("start estimates carry a range from how quick and slow the jobs have been", () => {
   // History: this job has taken 8, 10 and 20 minutes. One bay, busy with a job started now.
-  const record = (id, minutes) => ({ id, repo: "acme/app", name: "build", result: "success", created: T0, started: T0, completed: T0 + minutes * MIN });
+  const record = (id, minutes) => ({
+    id,
+    repo: "acme/app",
+    name: "build",
+    result: "success",
+    created: T0,
+    started: T0,
+    completed: T0 + minutes * MIN,
+  });
   const active = running({ runner: "r-1", startedAt: new Date(NOW).toISOString() });
   const q1 = queued({ createdAt: new Date(NOW - 2 * MIN).toISOString() });
   const q2 = queued({ createdAt: new Date(NOW - 1 * MIN).toISOString() });
-  const t = target({ slotsPerNode: 1, pods: [{ name: "r-1", repo: "app", phase: "Running", node: "n1", startedAt: iso(0) }] });
+  const t = target({
+    slotsPerNode: 1,
+    pods: [{ name: "r-1", repo: "app", phase: "Running", node: "n1", startedAt: iso(0) }],
+  });
   const m = buildModel(state([t], [active, q1, q2]), NOW, HOUR6, [record(901, 8), record(902, 10), record(903, 20)]);
   const [a, b] = m.targets[0].queue;
   assert.equal(a.startsAt, NOW + 10 * MIN, "the typical run, from stored history");

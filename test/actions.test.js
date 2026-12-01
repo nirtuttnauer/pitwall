@@ -7,9 +7,18 @@ const state = { repos: [{ owner: "acme", name: "app" }] };
 
 test("actions map to the right GitHub endpoints", () => {
   assert.deepEqual(ACTIONS.sort(), ["cancelRun", "rerunFailed", "rerunJob"]);
-  assert.equal(checkAction(state, { action: "rerunJob", repo: "acme/app", id: 7 }), "/repos/acme/app/actions/jobs/7/rerun");
-  assert.equal(checkAction(state, { action: "rerunFailed", repo: "acme/app", id: 7 }), "/repos/acme/app/actions/runs/7/rerun-failed-jobs");
-  assert.equal(checkAction(state, { action: "cancelRun", repo: "acme/app", id: 7 }), "/repos/acme/app/actions/runs/7/cancel");
+  assert.equal(
+    checkAction(state, { action: "rerunJob", repo: "acme/app", id: 7 }),
+    "/repos/acme/app/actions/jobs/7/rerun",
+  );
+  assert.equal(
+    checkAction(state, { action: "rerunFailed", repo: "acme/app", id: 7 }),
+    "/repos/acme/app/actions/runs/7/rerun-failed-jobs",
+  );
+  assert.equal(
+    checkAction(state, { action: "cancelRun", repo: "acme/app", id: 7 }),
+    "/repos/acme/app/actions/runs/7/cancel",
+  );
 });
 
 test("refuses unknown actions, repos no target serves, and odd ids", () => {
@@ -18,7 +27,8 @@ test("refuses unknown actions, repos no target serves, and odd ids", () => {
   bad({ action: "constructor", repo: "acme/app", id: 1 }, /Unknown action/);
   bad({ action: "rerunJob", repo: "someone/else", id: 1 }, /isn't served/);
   bad({ action: "rerunJob", repo: "acme/app/../../x", id: 1 }, /isn't served/);
-  for (const id of ["7", 7.5, -1, 0, NaN, null, "1/../../x"]) bad({ action: "rerunJob", repo: "acme/app", id }, /Bad job or run id/);
+  for (const id of ["7", 7.5, -1, 0, NaN, null, "1/../../x"])
+    bad({ action: "rerunJob", repo: "acme/app", id }, /Bad job or run id/);
 });
 
 test("runAction posts once and surfaces GitHub's error", async () => {
@@ -26,7 +36,13 @@ test("runAction posts once and surfaces GitHub's error", async () => {
   const poller = { state, request: async (m, p) => sent.push([m, p]), refresh() {} };
   await runAction(poller, { action: "cancelRun", repo: "acme/app", id: 9 });
   assert.deepEqual(sent, [["POST", "/repos/acme/app/actions/runs/9/cancel"]]);
-  const failing = { state, request: async () => { throw new Error("Resource not accessible by integration"); }, refresh() {} };
+  const failing = {
+    state,
+    request: async () => {
+      throw new Error("Resource not accessible by integration");
+    },
+    refresh() {},
+  };
   await assert.rejects(runAction(failing, { action: "rerunJob", repo: "acme/app", id: 9 }), /not accessible/);
 });
 
@@ -46,7 +62,10 @@ test("log lines are filed under the step that was running, with timestamps strip
     "",
   ].join("\r\n");
   const [setup, tests, cleanup] = sections(raw, steps);
-  assert.deepEqual(setup.lines.map((l) => l.text), ["Preparing runner", "no timestamp: stays with the step before"]);
+  assert.deepEqual(
+    setup.lines.map((l) => l.text),
+    ["Preparing runner", "no timestamp: stays with the step before"],
+  );
   assert.equal(tests.name, "Run tests");
   assert.equal(tests.conclusion, "failure");
   assert.equal(tests.errors, 1);
@@ -56,7 +75,10 @@ test("log lines are filed under the step that was running, with timestamps strip
     { kind: "error", text: "Process completed with exit code 1." },
   ]);
   assert.equal(cleanup.name, "Clean up");
-  assert.deepEqual(cleanup.lines.map((l) => l.text), ["Cleaning up orphan processes"]);
+  assert.deepEqual(
+    cleanup.lines.map((l) => l.text),
+    ["Cleaning up orphan processes"],
+  );
 });
 
 test("a log without step times is one section, capped to its last lines", () => {
@@ -71,14 +93,32 @@ test("a log without step times is one section, capped to its last lines", () => 
 
 test("log lines lose color codes and control characters", () => {
   const [s] = sections("2026-01-10T12:00:00.0Z \x1b[31;1mFAIL\x1b[0m src/a.test.js\x07\r\n\x1b[2Kdone");
-  assert.deepEqual(s.lines.map((l) => l.text), ["FAIL src/a.test.js", "done"]);
+  assert.deepEqual(
+    s.lines.map((l) => l.text),
+    ["FAIL src/a.test.js", "done"],
+  );
 });
 
 test("live logs find the runner pod of a running job and refuse anything else", async () => {
   const { runnerPodFor, isKubeName, liveLogCommand } = await import("../src/livelog.js");
   const state = {
-    jobs: { "acme/app": [{ id: 1, status: "in_progress", runner: "r-abc12" }, { id: 2, status: "completed", runner: "r-old" }, { id: 3, status: "in_progress", runner: "r-gone" }] },
-    targets: [{ host: "my-pi", hosts: ["my-pi", "backup"], pods: [{ name: "r-abc12", namespace: "arc-app" }, { name: "r-bad", namespace: "x; rm -rf ~" }] }],
+    jobs: {
+      "acme/app": [
+        { id: 1, status: "in_progress", runner: "r-abc12" },
+        { id: 2, status: "completed", runner: "r-old" },
+        { id: 3, status: "in_progress", runner: "r-gone" },
+      ],
+    },
+    targets: [
+      {
+        host: "my-pi",
+        hosts: ["my-pi", "backup"],
+        pods: [
+          { name: "r-abc12", namespace: "arc-app" },
+          { name: "r-bad", namespace: "x; rm -rf ~" },
+        ],
+      },
+    ],
   };
   assert.deepEqual(runnerPodFor(state, 1), { hosts: ["my-pi"], namespace: "arc-app", pod: "r-abc12" });
   assert.throws(() => runnerPodFor(state, 2), /isn't running/);

@@ -18,12 +18,18 @@ export function applyTheme(theme: Theme = savedTheme()) {
 }
 
 export function saveTheme(theme: Theme) {
-  try { localStorage.setItem(KEY, theme); } catch { /* private mode */ }
+  try {
+    localStorage.setItem(KEY, theme);
+  } catch {
+    /* private mode */
+  }
   applyTheme(theme);
 }
 
 applyTheme();
 system.addEventListener("change", () => applyTheme());
 // The menu bar panel is another window: it follows a change made in the main one.
-window.addEventListener("storage", (e) => { if (e.key === KEY) applyTheme(); });
+window.addEventListener("storage", (e) => {
+  if (e.key === KEY) applyTheme();
+});
 if (window.__TAURI__) document.documentElement.classList.add("tauri");

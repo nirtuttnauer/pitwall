@@ -6,8 +6,21 @@ import type { Job, Kind, QueueItem } from "./types";
 
 export type RunKind = "running" | "queued" | "failure" | "success" | "cancelled";
 /** One workflow run: the jobs a single push started. */
-export interface Run { id: number; title: string; at: number; jobs: Job[]; kind: RunKind }
-export interface Change { key: string; repo: string; repoFull: string; branch: string; pr: number | null; runs: Run[] }
+export interface Run {
+  id: number;
+  title: string;
+  at: number;
+  jobs: Job[];
+  kind: RunKind;
+}
+export interface Change {
+  key: string;
+  repo: string;
+  repoFull: string;
+  branch: string;
+  pr: number | null;
+  runs: Run[];
+}
 
 /** A run's overall state: anything still moving wins, then failure, then success. */
 export function rollup(jobs: Job[]): RunKind {
@@ -18,7 +31,8 @@ export function rollup(jobs: Job[]): RunKind {
   return has("success") ? "success" : "cancelled";
 }
 
-export const changeKey = (j: { repoFull: string; pr?: number | null; branch: string }) => `${j.repoFull}#${j.pr ?? `branch:${j.branch}`}`;
+export const changeKey = (j: { repoFull: string; pr?: number | null; branch: string }) =>
+  `${j.repoFull}#${j.pr ?? `branch:${j.branch}`}`;
 
 /** Newest change first; within a change, newest run first. */
 export function groupChanges(jobs: Job[]): Change[] {
@@ -26,7 +40,19 @@ export function groupChanges(jobs: Job[]): Change[] {
   for (const j of jobs) {
     const key = changeKey(j);
     let c = changes.get(key);
-    if (!c) changes.set(key, (c = { key, repo: j.repo, repoFull: j.repoFull, branch: j.branch, pr: j.pr ?? null, runs: [], byRun: new Map() }));
+    if (!c)
+      changes.set(
+        key,
+        (c = {
+          key,
+          repo: j.repo,
+          repoFull: j.repoFull,
+          branch: j.branch,
+          pr: j.pr ?? null,
+          runs: [],
+          byRun: new Map(),
+        }),
+      );
     let run = c.byRun.get(j.runId);
     if (!run) {
       run = { id: j.runId, title: j.title, at: Date.parse(j.createdAt), jobs: [], kind: "cancelled" };
@@ -50,11 +76,18 @@ export const changeName = (c: Change) => (c.pr ? `#${c.pr}` : c.branch);
  * the jobs ahead of it have been; a narrow one is given as a single figure.
  */
 /** short: just the time ("~8m", "40m–1h 17m"), for a column that is all start times. */
-export function startsIn(q: Pick<QueueItem, "startsAt" | "startsLow" | "startsHigh">, now: number, allBusy: boolean, short = false) {
+export function startsIn(
+  q: Pick<QueueItem, "startsAt" | "startsLow" | "startsHigh">,
+  now: number,
+  allBusy: boolean,
+  short = false,
+) {
   const d = q.startsAt - now;
   // With every bay busy, a start "now" really means "whenever one finishes".
   if (d < 45e3) return allBusy ? "when a bay frees up" : "next up";
-  const low = Math.max(60e3, q.startsLow - now), high = q.startsHigh - now;
-  const time = high - low < 5 * 60e3 || approx(low) === approx(high) ? `~${approx(d)}` : `${approx(low)}–${approx(high)}`;
+  const low = Math.max(60e3, q.startsLow - now),
+    high = q.startsHigh - now;
+  const time =
+    high - low < 5 * 60e3 || approx(low) === approx(high) ? `~${approx(d)}` : `${approx(low)}–${approx(high)}`;
   return short ? time : `in ${time}`;
 }

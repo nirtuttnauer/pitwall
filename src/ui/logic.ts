@@ -13,16 +13,47 @@ import type { HealthSample, HistoryRecord, Insights, LogSection, Model, RawState
 export type Reason = "starved" | "flaky" | "broken";
 export const REASON_LABEL = reasons.REASON_LABEL as Record<Reason, string>;
 
-export const buildModel = model.buildModel as unknown as (data: RawState, now: number, windowMs: number, history?: HistoryRecord[]) => Model;
+export const buildModel = model.buildModel as unknown as (
+  data: RawState,
+  now: number,
+  windowMs: number,
+  history?: HistoryRecord[],
+) => Model;
 export const buildInsights = insights.buildInsights as unknown as (history: HistoryRecord[], now: number) => Insights;
 export const logSections = log.sections as unknown as (raw: string, steps?: Step[]) => LogSection[];
-export const failureReasons = reasons.failureReasons as unknown as (history: HistoryRecord[], samples?: HealthSample[]) => Map<number, Reason>;
+export const failureReasons = reasons.failureReasons as unknown as (
+  history: HistoryRecord[],
+  samples?: HealthSample[],
+) => Map<number, Reason>;
 
-export interface Fix { repo: string; name: string; step: string | null; count: number; lostMs: number; lastAt: number; reason: Reason | null }
-export const fixFirst = reasons.fixFirst as unknown as (history: HistoryRecord[], why: Map<number, Reason>, now: number, days?: number) => Fix[];
+export interface Fix {
+  repo: string;
+  name: string;
+  step: string | null;
+  count: number;
+  lostMs: number;
+  lastAt: number;
+  reason: Reason | null;
+}
+export const fixFirst = reasons.fixFirst as unknown as (
+  history: HistoryRecord[],
+  why: Map<number, Reason>,
+  now: number,
+  days?: number,
+) => Fix[];
 
-export interface Replay { jobs: number; waitP50: number; waitP90: number; memOver: number }
-export const replay = whatif.replay as unknown as (history: HistoryRecord[], bays: number, now: number, opts?: { days?: number; nodeMem?: number }) => Replay;
+export interface Replay {
+  jobs: number;
+  waitP50: number;
+  waitP90: number;
+  memOver: number;
+}
+export const replay = whatif.replay as unknown as (
+  history: HistoryRecord[],
+  bays: number,
+  now: number,
+  opts?: { days?: number; nodeMem?: number },
+) => Replay;
 
 export const parseHealth = health.parseHealth as unknown as (text: string) => HealthSample[];
 export const healthLines = health.healthLines as unknown as (samples: HealthSample[]) => string[];

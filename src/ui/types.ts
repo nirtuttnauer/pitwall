@@ -7,7 +7,13 @@ export type Theme = "system" | "light" | "dark";
 /** Which finished jobs raise a notification (app only). */
 export type Notify = "all" | "failures" | "off";
 
-export interface Step { name: string; status: string; conclusion: string | null; at?: string | null; ms?: number | null }
+export interface Step {
+  name: string;
+  status: string;
+  conclusion: string | null;
+  at?: string | null;
+  ms?: number | null;
+}
 
 export interface Job {
   id: number;
@@ -35,8 +41,16 @@ export interface Job {
 }
 
 /** cpuSeries: a runner pod's CPU readings (millicores) since Pitwall first saw it, oldest first. */
-export interface Usage { cpuM: number; mem: number; cpuSeries?: number[] }
-export interface Pod { name: string; repo?: string; usage?: Usage }
+export interface Usage {
+  cpuM: number;
+  mem: number;
+  cpuSeries?: number[];
+}
+export interface Pod {
+  name: string;
+  repo?: string;
+  usage?: Usage;
+}
 
 export interface Bay {
   idle: boolean;
@@ -48,7 +62,11 @@ export interface Bay {
   expected: number;
 }
 
-export interface Vitals { load: number; cpus: number; tempMilliC?: number }
+export interface Vitals {
+  load: number;
+  cpus: number;
+  tempMilliC?: number;
+}
 
 export interface NodeInfo {
   name: string;
@@ -66,10 +84,31 @@ export interface NodeInfo {
 }
 
 /** A waiting job, the bay expected to take it, and when: typical, and the quick-to-slow range. */
-export interface QueueItem { job: Job; since: number; lane: number; runMs: number; startsAt: number; startsLow: number; startsHigh: number }
+export interface QueueItem {
+  job: Job;
+  since: number;
+  lane: number;
+  runMs: number;
+  startsAt: number;
+  startsLow: number;
+  startsHigh: number;
+}
 /** A run whose commit has been replaced by a newer run of the same workflow. */
-export interface StaleRun { runId: number; repo: string; repoFull: string; branch: string; pr: number | null; title: string; queued: Job[]; running: Job[] }
-export interface Span { job: Job; start: number; end: number }
+export interface StaleRun {
+  runId: number;
+  repo: string;
+  repoFull: string;
+  branch: string;
+  pr: number | null;
+  title: string;
+  queued: Job[];
+  running: Job[];
+}
+export interface Span {
+  job: Job;
+  start: number;
+  end: number;
+}
 
 export interface Target {
   id: string;
@@ -130,7 +169,13 @@ export interface Model {
   stale: { runs: StaleRun[]; jobs: number; freesMs: number };
 }
 
-export interface GitHubState { ok: boolean; checkedAt?: number; error?: string; warning?: string; rateRemaining?: number }
+export interface GitHubState {
+  ok: boolean;
+  checkedAt?: number;
+  error?: string;
+  warning?: string;
+  rateRemaining?: number;
+}
 
 /** The poller's state as it arrives; buildModel() turns it into a Model. */
 export interface RawState {
@@ -149,11 +194,23 @@ export interface TargetConfig {
   slotsPerNode: number | null;
   enabled: boolean;
 }
-export interface Config { targets: TargetConfig[] }
+export interface Config {
+  targets: TargetConfig[];
+}
 
-export interface LogLine { text: string; kind: string }
+export interface LogLine {
+  text: string;
+  kind: string;
+}
 /** One step's part of a job log. */
-export interface LogSection { name: string; conclusion: string | null; ms: number | null; lines: LogLine[]; errors: number; skipped: number }
+export interface LogSection {
+  name: string;
+  conclusion: string | null;
+  ms: number | null;
+  lines: LogLine[];
+  errors: number;
+  skipped: number;
+}
 export interface LogView {
   /** The job shown. */
   jobId: number;
@@ -166,7 +223,13 @@ export interface LogView {
   error: string | null;
 }
 
-export interface Summary { jobs: number; failed: number; passRate: number; waitP50: number; runP50: number }
+export interface Summary {
+  jobs: number;
+  failed: number;
+  passRate: number;
+  waitP50: number;
+  runP50: number;
+}
 export interface Insights {
   days: number;
   half: number;
@@ -205,7 +268,15 @@ export interface HistoryRecord {
 }
 
 /** One reading of a target host's vitals (see health.js). */
-export interface HealthSample { t: number; target: string; load?: number; mem?: number; temp?: number; under?: boolean; restarts?: number }
+export interface HealthSample {
+  t: number;
+  target: string;
+  load?: number;
+  mem?: number;
+  temp?: number;
+  under?: boolean;
+  restarts?: number;
+}
 
 declare global {
   interface Window {

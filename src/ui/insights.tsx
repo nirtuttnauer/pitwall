@@ -25,42 +25,75 @@ const series: ChartConfig = { v: { label: "Value", color: "var(--chart-1)" } };
 type Day = Data["daily"][number];
 
 /** Headline card: the recent half of the window against the half before it. */
-function Trend({ title, pick, fmt, higherIsBetter, ins }: { title: string; pick: (s: Summary) => number; fmt: (x: number) => string; higherIsBetter: boolean; ins: Data }) {
-  const cur = pick(ins.recent), before = pick(ins.before);
+function Trend({
+  title,
+  pick,
+  fmt,
+  higherIsBetter,
+  ins,
+}: {
+  title: string;
+  pick: (s: Summary) => number;
+  fmt: (x: number) => string;
+  higherIsBetter: boolean;
+  ins: Data;
+}) {
+  const cur = pick(ins.recent),
+    before = pick(ins.before);
   let note: React.ReactNode = "no earlier period yet";
   if (Number.isFinite(cur) && Number.isFinite(before)) {
     const diff = cur - before;
     const better = diff > 0 === higherIsBetter;
-    note = Math.abs(diff) < Math.max(Math.abs(before) * 0.05, 1e-9)
-      ? "about the same as before"
-      : <><b className={better ? "text-pass-ink" : "text-fail-ink"}>{diff > 0 ? "▲" : "▼"} {better ? "better" : "worse"}</b> · was {fmt(before)} before</>;
+    note =
+      Math.abs(diff) < Math.max(Math.abs(before) * 0.05, 1e-9) ? (
+        "about the same as before"
+      ) : (
+        <>
+          <b className={better ? "text-pass-ink" : "text-fail-ink"}>
+            {diff > 0 ? "▲" : "▼"} {better ? "better" : "worse"}
+          </b>{" "}
+          · was {fmt(before)} before
+        </>
+      );
   }
-  return <StatCard title={`${title} · last ${ins.half} days`} value={Number.isFinite(cur) ? fmt(cur) : "—"} note={note} />;
+  return (
+    <StatCard title={`${title} · last ${ins.half} days`} value={Number.isFinite(cur) ? fmt(cur) : "—"} note={note} />
+  );
 }
 
-interface BarRow { label: string; v: number | null; note: string }
+interface BarRow {
+  label: string;
+  v: number | null;
+  note: string;
+}
 
 /** One measure over time as thin bars on its own scale. */
 function Bars({ title, rows, fmt, none }: { title: string; rows: BarRow[]; fmt: (x: number) => string; none: string }) {
   const top = Math.max(0, ...rows.map((r) => r.v ?? 0));
   return (
     <figure className="min-w-0">
-      <figcaption className="mb-2 flex justify-between text-xs text-muted-foreground"><span>{title}</span><span className="font-mono tabular-nums">{top > 0 ? fmt(top) : ""}</span></figcaption>
+      <figcaption className="mb-2 flex justify-between text-xs text-muted-foreground">
+        <span>{title}</span>
+        <span className="font-mono tabular-nums">{top > 0 ? fmt(top) : ""}</span>
+      </figcaption>
       <ChartContainer config={series} className="aspect-auto h-32 w-full">
         <BarChart data={rows} margin={{ left: 0, right: 0, top: 4, bottom: 0 }} accessibilityLayer>
           <CartesianGrid vertical={false} />
           <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={6} minTickGap={28} />
-          <ChartTooltip cursor={{ fill: "var(--muted)" }} content={({ active, payload }) => {
-            const row = active ? (payload?.[0]?.payload as BarRow | undefined) : undefined;
-            if (!row) return null;
-            return (
-              <div className="grid gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md">
-                <span className="text-muted-foreground">{row.label}</span>
-                <b className="text-sm tabular-nums">{row.v === null ? none : fmt(row.v)}</b>
-                {row.note && <span className="text-muted-foreground">{row.note}</span>}
-              </div>
-            );
-          }} />
+          <ChartTooltip
+            cursor={{ fill: "var(--muted)" }}
+            content={({ active, payload }) => {
+              const row = active ? (payload?.[0]?.payload as BarRow | undefined) : undefined;
+              if (!row) return null;
+              return (
+                <div className="grid gap-0.5 rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-md">
+                  <span className="text-muted-foreground">{row.label}</span>
+                  <b className="text-sm tabular-nums">{row.v === null ? none : fmt(row.v)}</b>
+                  {row.note && <span className="text-muted-foreground">{row.note}</span>}
+                </div>
+              );
+            }}
+          />
           <Bar dataKey="v" fill="var(--color-v)" radius={[3, 3, 0, 0]} maxBarSize={8} isAnimationActive={false} />
         </BarChart>
       </ChartContainer>
@@ -69,8 +102,22 @@ function Bars({ title, rows, fmt, none }: { title: string; rows: BarRow[]; fmt: 
 }
 
 /** One measure per day. */
-function Daily({ title, days, pick, fmt }: { title: string; days: Day[]; pick: (d: Day) => number; fmt: (x: number) => string }) {
-  const rows = days.map((d) => ({ label: dayLabel(d.day), v: Number.isFinite(pick(d)) ? pick(d) : null, note: `${d.jobs} job${d.jobs === 1 ? "" : "s"}${d.failed ? `, ${d.failed} failed` : ""}` }));
+function Daily({
+  title,
+  days,
+  pick,
+  fmt,
+}: {
+  title: string;
+  days: Day[];
+  pick: (d: Day) => number;
+  fmt: (x: number) => string;
+}) {
+  const rows = days.map((d) => ({
+    label: dayLabel(d.day),
+    v: Number.isFinite(pick(d)) ? pick(d) : null,
+    note: `${d.jobs} job${d.jobs === 1 ? "" : "s"}${d.failed ? `, ${d.failed} failed` : ""}`,
+  }));
   return <Bars title={title} rows={rows} fmt={fmt} none="no jobs" />;
 }
 
@@ -79,11 +126,30 @@ function DailyTable({ days }: { days: Day[] }) {
     <details className="mt-4 text-xs">
       <summary className="w-max cursor-pointer text-muted-foreground">Daily numbers</summary>
       <Table className="mt-2">
-        <TableHeader><TableRow><TableHead>Day</TableHead><TableHead className="text-right">Jobs</TableHead><TableHead className="text-right">Failed</TableHead><TableHead className="text-right">Passed</TableHead><TableHead className="text-right">Typical wait</TableHead><TableHead className="text-right">Typical run</TableHead></TableRow></TableHeader>
+        <TableHeader>
+          <TableRow>
+            <TableHead>Day</TableHead>
+            <TableHead className="text-right">Jobs</TableHead>
+            <TableHead className="text-right">Failed</TableHead>
+            <TableHead className="text-right">Passed</TableHead>
+            <TableHead className="text-right">Typical wait</TableHead>
+            <TableHead className="text-right">Typical run</TableHead>
+          </TableRow>
+        </TableHeader>
         <TableBody>
-          {days.filter((d) => d.jobs).reverse().map((d) => (
-            <TableRow key={d.day} className="tabular-nums"><TableCell>{dayLabel(d.day)}</TableCell><TableCell className="text-right">{d.jobs}</TableCell><TableCell className="text-right">{d.failed}</TableCell><TableCell className="text-right">{pct(d.passRate)}</TableCell><TableCell className="text-right">{dur(d.waitP50)}</TableCell><TableCell className="text-right">{dur(d.runP50)}</TableCell></TableRow>
-          ))}
+          {days
+            .filter((d) => d.jobs)
+            .reverse()
+            .map((d) => (
+              <TableRow key={d.day} className="tabular-nums">
+                <TableCell>{dayLabel(d.day)}</TableCell>
+                <TableCell className="text-right">{d.jobs}</TableCell>
+                <TableCell className="text-right">{d.failed}</TableCell>
+                <TableCell className="text-right">{pct(d.passRate)}</TableCell>
+                <TableCell className="text-right">{dur(d.waitP50)}</TableCell>
+                <TableCell className="text-right">{dur(d.runP50)}</TableCell>
+              </TableRow>
+            ))}
         </TableBody>
       </Table>
     </details>
@@ -91,14 +157,37 @@ function DailyTable({ days }: { days: Day[] }) {
 }
 
 /** A section with nothing to show yet says so in one quiet line, without a box around it. */
-const Empty = ({ children }: { children: React.ReactNode }) => <p className="text-[13px] text-muted-foreground">{children}</p>;
+const Empty = ({ children }: { children: React.ReactNode }) => (
+  <p className="text-[13px] text-muted-foreground">{children}</p>
+);
 /** A list row; when GitHub still lists a matching job, the row opens that job's log. */
-function Row({ children, repo, job, failedOnly }: { children: React.ReactNode; repo?: string; job?: string; failedOnly?: boolean }) {
+function Row({
+  children,
+  repo,
+  job,
+  failedOnly,
+}: {
+  children: React.ReactNode;
+  repo?: string;
+  job?: string;
+  failedOnly?: boolean;
+}) {
   const target = repo && job ? latestJob(repo, job, failedOnly) : null;
   const base = "flex w-full justify-between gap-4 py-2.5 text-left text-[13px]";
   return (
     <li className="border-t first:border-t-0 first:[&>*]:pt-0 last:[&>*]:pb-0">
-      {target ? <button type="button" title="Open the latest log" className={cn(base, "-mx-2 w-[calc(100%+1rem)] rounded-md px-2 hover:bg-accent")} onClick={() => openLog(target)}>{children}</button> : <div className={base}>{children}</div>}
+      {target ? (
+        <button
+          type="button"
+          title="Open the latest log"
+          className={cn(base, "-mx-2 w-[calc(100%+1rem)] rounded-md px-2 hover:bg-accent")}
+          onClick={() => openLog(target)}
+        >
+          {children}
+        </button>
+      ) : (
+        <div className={base}>{children}</div>
+      )}
     </li>
   );
 }
@@ -106,12 +195,22 @@ function Row({ children, repo, job, failedOnly }: { children: React.ReactNode; r
 function Flaky({ ins, now }: { ins: Data; now: number }) {
   if (!ins.flaky.length) return <Empty>No flaky jobs: nothing both failed and passed on the same commit.</Empty>;
   return (
-    <ul>{ins.flaky.slice(0, 8).map((f) => (
-      <Row key={`${f.repo}/${f.name}`} repo={f.repo} job={f.name} failedOnly>
-        <div className="min-w-0"><b>{repoName(f.repo)}</b> · {f.name}{f.step && <div className="text-xs text-muted-foreground">usually fails at {f.step}</div>}</div>
-        <div className="grid justify-items-end gap-0.5 text-xs whitespace-nowrap"><span className="text-[13px] tabular-nums">{f.flakyCommits} of {f.commits}</span><span className="text-muted-foreground">commits · last {ago(f.lastAt, now)}</span></div>
-      </Row>
-    ))}</ul>
+    <ul>
+      {ins.flaky.slice(0, 8).map((f) => (
+        <Row key={`${f.repo}/${f.name}`} repo={f.repo} job={f.name} failedOnly>
+          <div className="min-w-0">
+            <b>{repoName(f.repo)}</b> · {f.name}
+            {f.step && <div className="text-xs text-muted-foreground">usually fails at {f.step}</div>}
+          </div>
+          <div className="grid justify-items-end gap-0.5 text-xs whitespace-nowrap">
+            <span className="text-[13px] tabular-nums">
+              {f.flakyCommits} of {f.commits}
+            </span>
+            <span className="text-muted-foreground">commits · last {ago(f.lastAt, now)}</span>
+          </div>
+        </Row>
+      ))}
+    </ul>
   );
 }
 
@@ -119,19 +218,35 @@ function Steps({ ins }: { ins: Data }) {
   if (!ins.steps.length) return <Empty>Step timings appear once the same job has passed twice.</Empty>;
   const top = Math.max(...ins.steps.map((s) => s.p50));
   return (
-    <ul>{ins.steps.slice(0, 6).map((s) => {
-      const moved = Number.isFinite(s.before) && Math.abs(s.p50 - s.before) > s.before * 0.1;
-      return (
-        <Row key={`${s.repo}/${s.job}/${s.step}`} repo={s.repo} job={s.job}>
-          <div className="min-w-0 flex-1">{s.step}<div className="text-xs text-muted-foreground">{repoName(s.repo)} · {s.job}</div><Progress value={(s.p50 / top) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" /></div>
-          <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
-            <span className="text-[13px] tabular-nums">{dur(s.p50)}</span>
-            {moved ? <span><b className={s.p50 > s.before ? "text-fail-ink" : "text-pass-ink"}>{s.p50 > s.before ? "▲ slower" : "▼ faster"}</b><span className="text-muted-foreground"> was {dur(s.before)}</span></span>
-              : <span className="text-muted-foreground">{s.runs} runs</span>}
-          </div>
-        </Row>
-      );
-    })}</ul>
+    <ul>
+      {ins.steps.slice(0, 6).map((s) => {
+        const moved = Number.isFinite(s.before) && Math.abs(s.p50 - s.before) > s.before * 0.1;
+        return (
+          <Row key={`${s.repo}/${s.job}/${s.step}`} repo={s.repo} job={s.job}>
+            <div className="min-w-0 flex-1">
+              {s.step}
+              <div className="text-xs text-muted-foreground">
+                {repoName(s.repo)} · {s.job}
+              </div>
+              <Progress value={(s.p50 / top) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" />
+            </div>
+            <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
+              <span className="text-[13px] tabular-nums">{dur(s.p50)}</span>
+              {moved ? (
+                <span>
+                  <b className={s.p50 > s.before ? "text-fail-ink" : "text-pass-ink"}>
+                    {s.p50 > s.before ? "▲ slower" : "▼ faster"}
+                  </b>
+                  <span className="text-muted-foreground"> was {dur(s.before)}</span>
+                </span>
+              ) : (
+                <span className="text-muted-foreground">{s.runs} runs</span>
+              )}
+            </div>
+          </Row>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -147,18 +262,39 @@ function Hours({ ins }: { ins: Data }) {
           return (
             <Tooltip key={h.hour}>
               <TooltipTrigger asChild>
-                <i tabIndex={0} aria-label={`${text}, ${h.jobs ? `typical wait ${dur(h.waitP50)}` : "no jobs"}`} className="h-7 rounded-[3px] ring-inset data-[empty=true]:ring-1 data-[empty=true]:ring-border"
-                  data-empty={!h.jobs} style={h.jobs ? { background: `color-mix(in srgb, var(--chart-1) ${lvl}%, var(--muted))` } : undefined} />
+                <i
+                  tabIndex={0}
+                  aria-label={`${text}, ${h.jobs ? `typical wait ${dur(h.waitP50)}` : "no jobs"}`}
+                  className="h-7 rounded-[3px] ring-inset data-[empty=true]:ring-1 data-[empty=true]:ring-border"
+                  data-empty={!h.jobs}
+                  style={
+                    h.jobs ? { background: `color-mix(in srgb, var(--chart-1) ${lvl}%, var(--muted))` } : undefined
+                  }
+                />
               </TooltipTrigger>
-              <TooltipContent><b>{text}</b> · {h.jobs ? `typical wait ${dur(h.waitP50)}` : "no jobs"} · {h.jobs} job{h.jobs === 1 ? "" : "s"} started</TooltipContent>
+              <TooltipContent>
+                <b>{text}</b> · {h.jobs ? `typical wait ${dur(h.waitP50)}` : "no jobs"} · {h.jobs} job
+                {h.jobs === 1 ? "" : "s"} started
+              </TooltipContent>
             </Tooltip>
           );
         })}
       </div>
-      <div className="mt-1.5 flex justify-between font-mono text-[11px] text-muted-foreground"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+      <div className="mt-1.5 flex justify-between font-mono text-[11px] text-muted-foreground">
+        <span>00:00</span>
+        <span>06:00</span>
+        <span>12:00</span>
+        <span>18:00</span>
+        <span>24:00</span>
+      </div>
       <div className="mt-3 flex items-center gap-2 text-[11px] text-muted-foreground">
         <span>shorter wait</span>
-        <span className="h-1.5 w-20 rounded-full" style={{ background: "linear-gradient(90deg, color-mix(in srgb, var(--chart-1) 12%, var(--muted)), var(--chart-1))" }} />
+        <span
+          className="h-1.5 w-20 rounded-full"
+          style={{
+            background: "linear-gradient(90deg, color-mix(in srgb, var(--chart-1) 12%, var(--muted)), var(--chart-1))",
+          }}
+        />
         <span>longer wait{top > 0 ? ` (up to ${dur(top)})` : ""}</span>
       </div>
     </>
@@ -166,14 +302,31 @@ function Hours({ ins }: { ins: Data }) {
 }
 
 function Usage({ ins }: { ins: Data }) {
-  if (!ins.usage.length) return <Empty>CPU and memory per job appear after Pitwall has watched a job run from start to finish.</Empty>;
+  if (!ins.usage.length)
+    return <Empty>CPU and memory per job appear after Pitwall has watched a job run from start to finish.</Empty>;
   return (
     <Card className="overflow-hidden py-0">
       <Table>
-        <TableHeader className="bg-muted/50"><TableRow className="hover:bg-transparent"><TableHead className="pl-4">Job</TableHead><TableHead className="text-right">Typical CPU</TableHead><TableHead className="text-right">Peak CPU</TableHead><TableHead className="text-right">Peak memory</TableHead><TableHead className="pr-4 text-right">Runs</TableHead></TableRow></TableHeader>
+        <TableHeader className="bg-muted/50">
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="pl-4">Job</TableHead>
+            <TableHead className="text-right">Typical CPU</TableHead>
+            <TableHead className="text-right">Peak CPU</TableHead>
+            <TableHead className="text-right">Peak memory</TableHead>
+            <TableHead className="pr-4 text-right">Runs</TableHead>
+          </TableRow>
+        </TableHeader>
         <TableBody>
           {ins.usage.slice(0, 8).map((u) => (
-            <TableRow key={`${u.repo}/${u.name}`} className="h-[50px] tabular-nums"><TableCell className="pl-4"><b>{repoName(u.repo)}</b> · {u.name}</TableCell><TableCell className="text-right">{cores(u.cpuAvg)} cores</TableCell><TableCell className="text-right">{cores(u.cpuPeak)} cores</TableCell><TableCell className="text-right">{(u.memPeak / 2 ** 30).toFixed(1)} GB</TableCell><TableCell className="pr-4 text-right">{u.runs}</TableCell></TableRow>
+            <TableRow key={`${u.repo}/${u.name}`} className="h-[50px] tabular-nums">
+              <TableCell className="pl-4">
+                <b>{repoName(u.repo)}</b> · {u.name}
+              </TableCell>
+              <TableCell className="text-right">{cores(u.cpuAvg)} cores</TableCell>
+              <TableCell className="text-right">{cores(u.cpuPeak)} cores</TableCell>
+              <TableCell className="text-right">{(u.memPeak / 2 ** 30).toFixed(1)} GB</TableCell>
+              <TableCell className="pr-4 text-right">{u.runs}</TableCell>
+            </TableRow>
           ))}
         </TableBody>
       </Table>
@@ -188,29 +341,63 @@ const HOUR = 3600e3;
 function Health({ samples, now }: { samples: Sample[]; now: number }) {
   const from = Math.floor((now - 47 * HOUR) / HOUR) * HOUR;
   const recent = samples.filter((s) => s.t >= from);
-  if (recent.length < 10) return <Empty>Runner health appears after Pitwall has watched the host for a little while: it takes one sample a minute.</Empty>;
+  if (recent.length < 10)
+    return (
+      <Empty>
+        Runner health appears after Pitwall has watched the host for a little while: it takes one sample a minute.
+      </Empty>
+    );
   const hours = Array.from({ length: 48 }, (_, i) => {
-    const start = from + i * HOUR, inside = recent.filter((s) => s.t >= start && s.t < start + HOUR);
-    const max = (xs: (number | undefined)[]) => { const v = xs.filter((x): x is number => Number.isFinite(x)); return v.length ? Math.max(...v) : null; };
-    return { label: new Date(start).toLocaleString([], { weekday: "short", hour: "numeric" }), load: max(inside.map((s) => s.load)), temp: max(inside.map((s) => s.temp)), under: inside.some((s) => s.under), n: inside.length };
+    const start = from + i * HOUR,
+      inside = recent.filter((s) => s.t >= start && s.t < start + HOUR);
+    const max = (xs: (number | undefined)[]) => {
+      const v = xs.filter((x): x is number => Number.isFinite(x));
+      return v.length ? Math.max(...v) : null;
+    };
+    return {
+      label: new Date(start).toLocaleString([], { weekday: "short", hour: "numeric" }),
+      load: max(inside.map((s) => s.load)),
+      temp: max(inside.map((s) => s.temp)),
+      under: inside.some((s) => s.under),
+      n: inside.length,
+    };
   });
   // The service manager's restart counter only moves when k3s was restarted.
   let restarts = 0;
   const counts = recent.filter((s) => Number.isFinite(s.restarts)).sort((a, b) => a.t - b.t);
-  for (let i = 1; i < counts.length; i++) if (counts[i].target === counts[i - 1].target && counts[i].restarts !== counts[i - 1].restarts) restarts++;
-  const watched = hours.filter((h) => h.n).length, under = hours.filter((h) => h.under).length;
+  for (let i = 1; i < counts.length; i++)
+    if (counts[i].target === counts[i - 1].target && counts[i].restarts !== counts[i - 1].restarts) restarts++;
+  const watched = hours.filter((h) => h.n).length,
+    under = hours.filter((h) => h.under).length;
   const note = (h: (typeof hours)[number]) => (h.under ? "under-voltage" : "");
   return (
-    <Card><CardContent>
-      <div className="grid gap-6 @3xl/main:grid-cols-2">
-        <Bars title="Highest load per core, by hour" rows={hours.map((h) => ({ label: h.label, v: h.load, note: note(h) }))} fmt={(x) => x.toFixed(1)} none="not watched" />
-        <Bars title="Highest temperature, by hour" rows={hours.map((h) => ({ label: h.label, v: h.temp, note: note(h) }))} fmt={(x) => `${Math.round(x)}°`} none="not watched" />
-      </div>
-      <p className="mt-4 text-xs text-muted-foreground">
-        In the {watched} hour{watched === 1 ? "" : "s"} watched: k3s restarted <b className={restarts ? "text-fail-ink" : "text-foreground"}>{restarts} time{restarts === 1 ? "" : "s"}</b>
-        {" "}and the host reported under-voltage in <b className={under ? "text-run-ink" : "text-foreground"}>{under} of them</b>. A load per core above 1 means jobs are waiting for CPU.
-      </p>
-    </CardContent></Card>
+    <Card>
+      <CardContent>
+        <div className="grid gap-6 @3xl/main:grid-cols-2">
+          <Bars
+            title="Highest load per core, by hour"
+            rows={hours.map((h) => ({ label: h.label, v: h.load, note: note(h) }))}
+            fmt={(x) => x.toFixed(1)}
+            none="not watched"
+          />
+          <Bars
+            title="Highest temperature, by hour"
+            rows={hours.map((h) => ({ label: h.label, v: h.temp, note: note(h) }))}
+            fmt={(x) => `${Math.round(x)}°`}
+            none="not watched"
+          />
+        </div>
+        <p className="mt-4 text-xs text-muted-foreground">
+          In the {watched} hour{watched === 1 ? "" : "s"} watched: k3s restarted{" "}
+          <b className={restarts ? "text-fail-ink" : "text-foreground"}>
+            {restarts} time{restarts === 1 ? "" : "s"}
+          </b>{" "}
+          and the host reported under-voltage in{" "}
+          <b className={under ? "text-run-ink" : "text-foreground"}>{under} of them</b>. A load per core above 1 means
+          jobs are waiting for CPU.
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -218,57 +405,115 @@ function Health({ samples, now }: { samples: Sample[]; now: number }) {
 function FixFirst({ list }: { list: Fix[] }) {
   if (!list.length) return <Empty>No failures in the last 30 days.</Empty>;
   return (
-    <Card><CardContent>
-      <ul>{list.slice(0, 6).map((g) => (
-        <Row key={`${g.repo}/${g.name}/${g.step}`} repo={g.repo} job={g.name} failedOnly>
-          <div className="min-w-0 flex-1">
-            <b>{repoName(g.repo)}</b> · {g.name}
-            <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-              <span>{g.step ? `fails at ${g.step}` : "fails before its first step"}</span>
-              {g.reason && <span className="rounded-md border px-1.5 text-[11px] leading-[18px]">{REASON_LABEL[g.reason]}</span>}
-            </div>
-            {/* The cost of each against the costliest, so the ranking reads at a glance. */}
-            <Progress value={(g.lostMs / list[0].lostMs) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" />
-          </div>
-          <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
-            <span className="text-[13px] tabular-nums">{dur(g.lostMs)} of bay time</span>
-            <span className="text-muted-foreground">{g.count} failure{g.count === 1 ? "" : "s"}</span>
-          </div>
-        </Row>
-      ))}</ul>
-    </CardContent></Card>
+    <Card>
+      <CardContent>
+        <ul>
+          {list.slice(0, 6).map((g) => (
+            <Row key={`${g.repo}/${g.name}/${g.step}`} repo={g.repo} job={g.name} failedOnly>
+              <div className="min-w-0 flex-1">
+                <b>{repoName(g.repo)}</b> · {g.name}
+                <div className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+                  <span>{g.step ? `fails at ${g.step}` : "fails before its first step"}</span>
+                  {g.reason && (
+                    <span className="rounded-md border px-1.5 text-[11px] leading-[18px]">
+                      {REASON_LABEL[g.reason]}
+                    </span>
+                  )}
+                </div>
+                {/* The cost of each against the costliest, so the ranking reads at a glance. */}
+                <Progress value={(g.lostMs / list[0].lostMs) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" />
+              </div>
+              <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
+                <span className="text-[13px] tabular-nums">{dur(g.lostMs)} of bay time</span>
+                <span className="text-muted-foreground">
+                  {g.count} failure{g.count === 1 ? "" : "s"}
+                </span>
+              </div>
+            </Row>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
   );
 }
 
 /** The same 30 days of jobs replayed through more bays. It reports; it changes nothing. */
-function MoreBays({ history, bays, nodeMem, now }: { history: HistoryRecord[]; bays: number; nodeMem: number; now: number }) {
+function MoreBays({
+  history,
+  bays,
+  nodeMem,
+  now,
+}: {
+  history: HistoryRecord[];
+  bays: number;
+  nodeMem: number;
+  now: number;
+}) {
   if (!bays) return <Empty>Waiting for the cluster to say how many bays it has.</Empty>;
   const rows = [bays, bays + 1, bays + 2].map((n) => ({ n, ...replay(history, n, now, { nodeMem: nodeMem || NaN }) }));
   if (rows[0].jobs < 10) return <Empty>This needs at least ten finished jobs in history.</Empty>;
   return (
     <Card className="gap-0 overflow-hidden py-0">
       <Table>
-        <TableHeader className="bg-muted/50"><TableRow className="hover:bg-transparent"><TableHead className="pl-4">Bays</TableHead><TableHead className="text-right">Typical wait</TableHead><TableHead className="text-right">Slowest 10% wait</TableHead><TableHead className="pr-4 text-right">Starts over the node's memory</TableHead></TableRow></TableHeader>
+        <TableHeader className="bg-muted/50">
+          <TableRow className="hover:bg-transparent">
+            <TableHead className="pl-4">Bays</TableHead>
+            <TableHead className="text-right">Typical wait</TableHead>
+            <TableHead className="text-right">Slowest 10% wait</TableHead>
+            <TableHead className="pr-4 text-right">Starts over the node's memory</TableHead>
+          </TableRow>
+        </TableHeader>
         <TableBody>
           {rows.map((r, i) => (
             <TableRow key={r.n} className="h-11 tabular-nums">
-              <TableCell className="pl-4"><b>{r.n}</b>{i === 0 && <span className="text-muted-foreground"> · as now</span>}</TableCell>
+              <TableCell className="pl-4">
+                <b>{r.n}</b>
+                {i === 0 && <span className="text-muted-foreground"> · as now</span>}
+              </TableCell>
               <TableCell className="text-right">{dur(r.waitP50)}</TableCell>
               <TableCell className="text-right">{dur(r.waitP90)}</TableCell>
-              <TableCell className={"pr-4 text-right " + (r.memOver > 0.05 ? "text-fail-ink" : "")}>{pct(r.memOver)}</TableCell>
+              <TableCell className={"pr-4 text-right " + (r.memOver > 0.05 ? "text-fail-ink" : "")}>
+                {pct(r.memOver)}
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
       </Table>
-      <p className="border-t px-4 py-3 text-xs text-muted-foreground">{rows[0].jobs} jobs from the last 30 days, each taking as long as it really did. On an overloaded host more bays also make every job slower, which this does not count, so read the gains as a best case.</p>
+      <p className="border-t px-4 py-3 text-xs text-muted-foreground">
+        {rows[0].jobs} jobs from the last 30 days, each taking as long as it really did. On an overloaded host more bays
+        also make every job slower, which this does not count, so read the gains as a best case.
+      </p>
     </Card>
   );
 }
 
 // Charts don't need the clock, so this redraws only when history is re-read.
-const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: { ins: Data; now: number; history: HistoryRecord[]; samples: Sample[]; bays: number; nodeMem: number }) {
+const View = memo(function View({
+  ins,
+  now,
+  history,
+  samples,
+  bays,
+  nodeMem,
+}: {
+  ins: Data;
+  now: number;
+  history: HistoryRecord[];
+  samples: Sample[];
+  bays: number;
+  nodeMem: number;
+}) {
   if (!ins.total.jobs) {
-    return <Card><CardHeader><CardTitle>No history yet</CardTitle><CardDescription>Pitwall records each job as it finishes. Trends, flaky jobs and slow steps appear here as history builds up.</CardDescription></CardHeader></Card>;
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>No history yet</CardTitle>
+          <CardDescription>
+            Pitwall records each job as it finishes. Trends, flaky jobs and slow steps appear here as history builds up.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    );
   }
   const covered = Math.min(ins.daysOfData, ins.days);
   // Draw from the first day that has jobs (two weeks at least), so young history isn't a row of gaps.
@@ -277,7 +522,11 @@ const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: {
   return (
     <>
       <div className="grid grid-cols-2 gap-4 @4xl/main:grid-cols-4">
-        <StatCard title="Jobs recorded" value={ins.total.jobs} note={`over ${covered} day${covered === 1 ? "" : "s"}, of 90 kept`} />
+        <StatCard
+          title="Jobs recorded"
+          value={ins.total.jobs}
+          note={`over ${covered} day${covered === 1 ? "" : "s"}, of 90 kept`}
+        />
         <Trend title="Pass rate" pick={(s) => s.passRate} fmt={pct} higherIsBetter ins={ins} />
         <Trend title="Typical wait" pick={(s) => s.waitP50} fmt={dur} higherIsBetter={false} ins={ins} />
         <Trend title="Typical run" pick={(s) => s.runP50} fmt={dur} higherIsBetter={false} ins={ins} />
@@ -286,60 +535,136 @@ const View = memo(function View({ ins, now, history, samples, bays, nodeMem }: {
         <FixFirst list={fixFirst(history, failureReasons(history, samples), now)} />
       </Section>
       {ins.etaError.jobs >= 5 && (
-        <p className="-mt-3 text-xs text-muted-foreground">Start estimates in the queue were off by a typical {dur(ins.etaError.typical)}, over {ins.etaError.jobs} jobs that waited.</p>
+        <p className="-mt-3 text-xs text-muted-foreground">
+          Start estimates in the queue were off by a typical {dur(ins.etaError.typical)}, over {ins.etaError.jobs} jobs
+          that waited.
+        </p>
       )}
       <Section title="Day by day" note={`last ${days.length} days`}>
-        <Card><CardContent>
-          <div className="grid gap-6 @3xl/main:grid-cols-3">
-            <Daily title="Pass rate" days={days} pick={(d) => d.passRate} fmt={pct} />
-            <Daily title="Typical wait" days={days} pick={(d) => d.waitP50} fmt={dur} />
-            <Daily title="Typical run" days={days} pick={(d) => d.runP50} fmt={dur} />
-          </div>
-          <DailyTable days={days} />
-        </CardContent></Card>
+        <Card>
+          <CardContent>
+            <div className="grid gap-6 @3xl/main:grid-cols-3">
+              <Daily title="Pass rate" days={days} pick={(d) => d.passRate} fmt={pct} />
+              <Daily title="Typical wait" days={days} pick={(d) => d.waitP50} fmt={dur} />
+              <Daily title="Typical run" days={days} pick={(d) => d.runP50} fmt={dur} />
+            </div>
+            <DailyTable days={days} />
+          </CardContent>
+        </Card>
       </Section>
       <div className="grid items-start gap-x-6 gap-y-7 @3xl/main:grid-cols-2">
         <div className="grid gap-7">
-          <Section title="Flaky jobs" note="failed and passed on the same commit">{ins.flaky.length ? <Card><CardContent><Flaky ins={ins} now={now} /></CardContent></Card> : <Empty>None: nothing both failed and passed on the same commit.</Empty>}</Section>
-          <Section title="When jobs wait" note="by hour a job was queued"><Card><CardContent><Hours ins={ins} /></CardContent></Card></Section>
+          <Section title="Flaky jobs" note="failed and passed on the same commit">
+            {ins.flaky.length ? (
+              <Card>
+                <CardContent>
+                  <Flaky ins={ins} now={now} />
+                </CardContent>
+              </Card>
+            ) : (
+              <Empty>None: nothing both failed and passed on the same commit.</Empty>
+            )}
+          </Section>
+          <Section title="When jobs wait" note="by hour a job was queued">
+            <Card>
+              <CardContent>
+                <Hours ins={ins} />
+              </CardContent>
+            </Card>
+          </Section>
         </div>
-        <Section title="Slowest steps" note="typical time in passing jobs">{ins.steps.length ? <Card><CardContent><Steps ins={ins} /></CardContent></Card> : <Empty>Step timings appear once the same job has passed twice.</Empty>}</Section>
+        <Section title="Slowest steps" note="typical time in passing jobs">
+          {ins.steps.length ? (
+            <Card>
+              <CardContent>
+                <Steps ins={ins} />
+              </CardContent>
+            </Card>
+          ) : (
+            <Empty>Step timings appear once the same job has passed twice.</Empty>
+          )}
+        </Section>
       </div>
-      <Section title="Runner health" note="the last two days"><Health samples={samples} now={now} /></Section>
-      <Section title="More bays?" note="the last 30 days replayed"><MoreBays history={history} bays={bays} nodeMem={nodeMem} now={now} /></Section>
-      <Section title="What jobs use" note="sampled from the runner pod while it ran"><Usage ins={ins} /></Section>
+      <Section title="Runner health" note="the last two days">
+        <Health samples={samples} now={now} />
+      </Section>
+      <Section title="More bays?" note="the last 30 days replayed">
+        <MoreBays history={history} bays={bays} nodeMem={nodeMem} now={now} />
+      </Section>
+      <Section title="What jobs use" note="sampled from the runner pod while it ran">
+        <Usage ins={ins} />
+      </Section>
     </>
   );
 });
 
 export function Insights({ bays, nodeMem }: { bays: number; nodeMem: number }) {
-  const [view, setView] = useState<{ ins: Data; now: number; history: HistoryRecord[]; samples: Sample[] } | { failed: string } | null>(null);
+  const [view, setView] = useState<
+    { ins: Data; now: number; history: HistoryRecord[]; samples: Sample[] } | { failed: string } | null
+  >(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    const load = () => Promise.all([readHistory(), readHealth()])
-      .then(([history, samples]) => { if (live) setView({ ins: buildInsights(history, storeNow()), now: storeNow(), history, samples }); })
-      .catch((e) => { if (live) setView({ failed: String(e?.message ?? e) }); });
+    const load = () =>
+      Promise.all([readHistory(), readHealth()])
+        .then(([history, samples]) => {
+          if (live) setView({ ins: buildInsights(history, storeNow()), now: storeNow(), history, samples });
+        })
+        .catch((e) => {
+          if (live) setView({ failed: String(e?.message ?? e) });
+        });
     load();
     const timer = setInterval(load, 60_000);
-    return () => { live = false; clearInterval(timer); };
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
   }, [attempt]);
   if (!view) {
     // The same shape as the screen, so nothing jumps when the numbers arrive.
     return (
       <>
-        <div className="grid grid-cols-2 gap-4 @4xl/main:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <Card key={i} className="gap-2 py-5"><CardHeader><Skeleton className="h-4 w-28" /><Skeleton className="h-8 w-20" /></CardHeader></Card>)}</div>
-        <Card><CardContent><Skeleton className="h-40 w-full" /></CardContent></Card>
+        <div className="grid grid-cols-2 gap-4 @4xl/main:grid-cols-4">
+          {Array.from({ length: 4 }, (_, i) => (
+            <Card key={i} className="gap-2 py-5">
+              <CardHeader>
+                <Skeleton className="h-4 w-28" />
+                <Skeleton className="h-8 w-20" />
+              </CardHeader>
+            </Card>
+          ))}
+        </div>
+        <Card>
+          <CardContent>
+            <Skeleton className="h-40 w-full" />
+          </CardContent>
+        </Card>
       </>
     );
   }
   if ("failed" in view) {
     return (
       <Card>
-        <CardHeader><CardTitle>Couldn't load history</CardTitle><CardDescription className="selectable">{view.failed}</CardDescription></CardHeader>
-        <CardContent><Button variant="outline" size="sm" onClick={() => { setView(null); setAttempt(attempt + 1); }}>Try again</Button></CardContent>
+        <CardHeader>
+          <CardTitle>Couldn't load history</CardTitle>
+          <CardDescription className="selectable">{view.failed}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setView(null);
+              setAttempt(attempt + 1);
+            }}
+          >
+            Try again
+          </Button>
+        </CardContent>
       </Card>
     );
   }
-  return <View ins={view.ins} now={view.now} history={view.history} samples={view.samples} bays={bays} nodeMem={nodeMem} />;
+  return (
+    <View ins={view.ins} now={view.now} history={view.history} samples={view.samples} bays={bays} nodeMem={nodeMem} />
+  );
 }

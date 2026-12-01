@@ -32,13 +32,20 @@ const HISTORY = join(DATA, "history.jsonl"); // finished jobs, one JSON object p
 const HEALTH = join(DATA, "health.jsonl"); // the hosts' vitals, one sample a minute
 
 const sshOpts = [
-  "-o", "BatchMode=yes",
-  "-o", "ConnectTimeout=4",
-  "-o", "ServerAliveInterval=5", // notice a dead connection within ~10s
-  "-o", "ServerAliveCountMax=2",
-  "-o", "ControlMaster=auto",
-  "-o", "ControlPath=/tmp/pitwall-%C", // macOS caps socket paths at ~104 chars, so not $TMPDIR
-  "-o", "ControlPersist=120",
+  "-o",
+  "BatchMode=yes",
+  "-o",
+  "ConnectTimeout=4",
+  "-o",
+  "ServerAliveInterval=5", // notice a dead connection within ~10s
+  "-o",
+  "ServerAliveCountMax=2",
+  "-o",
+  "ControlMaster=auto",
+  "-o",
+  "ControlPath=/tmp/pitwall-%C", // macOS caps socket paths at ~104 chars, so not $TMPDIR
+  "-o",
+  "ControlPersist=120",
 ];
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
 const liveLogScript = await readFile(join(HERE, "pi-livelog.sh"), "utf8");
@@ -46,9 +53,15 @@ const liveLogScript = await readFile(join(HERE, "pi-livelog.sh"), "utf8");
 async function piSnapshot(hosts, { full = true } = {}) {
   const errs = [];
   for (const host of hosts) {
-    if (!isValidHost(host)) { errs.push(`${host}: not a valid SSH host`); continue; }
+    if (!isValidHost(host)) {
+      errs.push(`${host}: not a valid SSH host`);
+      continue;
+    }
     try {
-      const { stdout } = await run("ssh", [...sshOpts, host, `FULL=${full ? 1 : 0}\n${remote}`], { timeout: 20_000, maxBuffer: 64 << 20 });
+      const { stdout } = await run("ssh", [...sshOpts, host, `FULL=${full ? 1 : 0}\n${remote}`], {
+        timeout: 20_000,
+        maxBuffer: 64 << 20,
+      });
       return { host, stdout };
     } catch (e) {
       errs.push(`${host}: ${(e.stderr || e.message || String(e)).toString().trim().split("\n").pop()}`);
@@ -69,14 +82,17 @@ try {
   }
 }
 let repoCache = {};
-try { repoCache = JSON.parse(await readFile(REPO_CACHE, "utf8")); } catch {}
+try {
+  repoCache = JSON.parse(await readFile(REPO_CACHE, "utf8"));
+} catch {}
 
 // History: load, drop what's older than 90 days (rewriting the file if anything went), then append.
 let history = [];
 try {
   const loaded = parseLines(await readFile(HISTORY, "utf8"));
   history = prune(loaded, Date.now());
-  if (history.length !== loaded.length) await writeFile(HISTORY, toLines(history).join("\n") + (history.length ? "\n" : ""));
+  if (history.length !== loaded.length)
+    await writeFile(HISTORY, toLines(history).join("\n") + (history.length ? "\n" : ""));
 } catch {}
 
 // Health samples: the same pattern, kept 30 days.
@@ -84,7 +100,8 @@ let health = [];
 try {
   const loaded = parseHealth(await readFile(HEALTH, "utf8"));
   health = pruneHealth(loaded, Date.now());
-  if (health.length !== loaded.length) await writeFile(HEALTH, healthLines(health).join("\n") + (health.length ? "\n" : ""));
+  if (health.length !== loaded.length)
+    await writeFile(HEALTH, healthLines(health).join("\n") + (health.length ? "\n" : ""));
 } catch {}
 
 const poller = createPoller({
@@ -119,7 +136,10 @@ async function ghLog(apiPath) {
     return (await run("gh", ["api", apiPath], opts)).stdout; // older gh: no such flag, no such check
   }
 }
-const logError = (text) => (/404|Not Found/.test(String(text)) ? "GitHub has no log for this job yet (logs appear once a job finishes, and expire after a while)." : String(text).trim().split("\n").pop());
+const logError = (text) =>
+  /404|Not Found/.test(String(text))
+    ? "GitHub has no log for this job yet (logs appear once a job finishes, and expire after a while)."
+    : String(text).trim().split("\n").pop();
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -153,7 +173,8 @@ const server = createServer(async (req, res) => {
     const port = server.address().port;
     const own = [`localhost:${port}`, `127.0.0.1:${port}`];
     const origin = req.headers.origin;
-    if (!own.includes(req.headers.host) || (origin && !own.some((h) => origin === `http://${h}`))) return json(res, 403, { error: "Forbidden" });
+    if (!own.includes(req.headers.host) || (origin && !own.some((h) => origin === `http://${h}`)))
+      return json(res, 403, { error: "Forbidden" });
   }
 
   if (DEMO) {
@@ -161,7 +182,10 @@ const server = createServer(async (req, res) => {
     if (path === "/api/history") return json(res, 200, demoHistory(Date.now()));
     if (path === "/api/health") return json(res, 200, []);
     if (path === "/api/config" && req.method === "GET") return json(res, 200, demoConfig());
-    if (path === "/api/log") { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end(demoLog()); }
+    if (path === "/api/log") {
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end(demoLog());
+    }
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
   }
 
@@ -174,8 +198,10 @@ const server = createServer(async (req, res) => {
   // Job log: text, last part only. The repo must be one a target serves.
   if (path === "/api/log" && req.method === "GET") {
     const q = new URL(req.url, "http://localhost").searchParams;
-    const repo = q.get("repo"), job = q.get("job");
-    if (!poller.state.repos.some((r) => `${r.owner}/${r.name}` === repo) || !/^\d{1,20}$/.test(job ?? "")) return json(res, 400, { error: "Unknown repo or job." });
+    const repo = q.get("repo"),
+      job = q.get("job");
+    if (!poller.state.repos.some((r) => `${r.owner}/${r.name}` === repo) || !/^\d{1,20}$/.test(job ?? ""))
+      return json(res, 400, { error: "Unknown repo or job." });
     try {
       const stdout = await ghLog(`repos/${repo}/actions/jobs/${job}/logs`);
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
@@ -188,14 +214,25 @@ const server = createServer(async (req, res) => {
   // Live log of a running job: read from its runner pod over SSH.
   if (path === "/api/live-log" && req.method === "GET") {
     try {
-      const { hosts, namespace, pod } = runnerPodFor(poller.state, Number(new URL(req.url, "http://localhost").searchParams.get("job")));
+      const { hosts, namespace, pod } = runnerPodFor(
+        poller.state,
+        Number(new URL(req.url, "http://localhost").searchParams.get("job")),
+      );
       const host = hosts.find(isValidHost);
       if (!host) throw new Error("No valid SSH host for that target.");
-      const { stdout } = await run("ssh", [...sshOpts, host, liveLogCommand(liveLogScript, namespace, pod)], { timeout: 20_000, maxBuffer: 8 << 20 });
+      const { stdout } = await run("ssh", [...sshOpts, host, liveLogCommand(liveLogScript, namespace, pod)], {
+        timeout: 20_000,
+        maxBuffer: 8 << 20,
+      });
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(stdout);
     } catch (e) {
-      return json(res, 502, { error: String(e.stderr || e.message || e).trim().split("\n").pop() });
+      return json(res, 502, {
+        error: String(e.stderr || e.message || e)
+          .trim()
+          .split("\n")
+          .pop(),
+      });
     }
   }
 
@@ -205,7 +242,10 @@ const server = createServer(async (req, res) => {
   const ownPage = () => {
     const origin = req.headers.origin;
     const port = server.address().port;
-    return req.headers["x-pitwall"] === "1" && (!origin || origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`);
+    return (
+      req.headers["x-pitwall"] === "1" &&
+      (!origin || origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`)
+    );
   };
 
   if (path === "/api/action" && req.method === "POST") {
@@ -245,4 +285,6 @@ const server = createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end();
   }
-}).listen(PORT, "127.0.0.1", () => console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`));
+}).listen(PORT, "127.0.0.1", () =>
+  console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`),
+);

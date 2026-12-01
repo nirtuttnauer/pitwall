@@ -11,7 +11,8 @@ export const ACTIONS = Object.keys(PATHS);
 /** Throws unless the action is known, the repo is one a target serves, and the id is a plain number. */
 export function checkAction(state, { action, repo, id }) {
   if (!Object.hasOwn(PATHS, action)) throw new Error("Unknown action.");
-  if (!state.repos.some((r) => `${r.owner}/${r.name}` === repo)) throw new Error("That repo isn't served by any target.");
+  if (!state.repos.some((r) => `${r.owner}/${r.name}` === repo))
+    throw new Error("That repo isn't served by any target.");
   if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Bad job or run id.");
   return PATHS[action](repo, id);
 }

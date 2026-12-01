@@ -26,9 +26,14 @@ function Panel() {
   useEffect(() => {
     const stop = event.listen("pitwall:panel", (e: { payload: PanelPayload }) => setFeed(e.payload));
     event.emit("pitwall:panel-ready"); // ask the main window for what it has now
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") win.getCurrentWindow().hide(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") win.getCurrentWindow().hide();
+    };
     document.addEventListener("keydown", onKey);
-    return () => { stop.then((off: () => void) => off()); document.removeEventListener("keydown", onKey); };
+    return () => {
+      stop.then((off: () => void) => off());
+      document.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   // The window is as tall as its content.
@@ -37,7 +42,10 @@ function Panel() {
     const h = Math.ceil(root.current?.getBoundingClientRect().height ?? 0);
     if (!h || h === height.current) return;
     height.current = h;
-    win.getCurrentWindow().setSize(new dpi.LogicalSize(WIDTH, h)).catch(() => {});
+    win
+      .getCurrentWindow()
+      .setSize(new dpi.LogicalSize(WIDTH, h))
+      .catch(() => {});
   });
 
   const m = feed ? buildModel(feed.data, now, WINDOWS[feed.windowKey]) : null;
@@ -47,24 +55,34 @@ function Panel() {
       {m && (
         <header className="flex items-baseline gap-2 px-1">
           <b className="text-2xl font-semibold tracking-tight tabular-nums">{m.loading ? "…" : m.queueCount}</b>
-          <span className="text-sm text-muted-foreground">{m.queueCount === 1 ? "job in the queue" : "jobs in the queue"}</span>
+          <span className="text-sm text-muted-foreground">
+            {m.queueCount === 1 ? "job in the queue" : "jobs in the queue"}
+          </span>
         </header>
       )}
       {follow && m && (
         <div className="flex items-baseline gap-2 px-1 text-xs">
-          <b className="shrink-0 font-semibold">{follow.repo} {changeName(follow)}</b>
+          <b className="shrink-0 font-semibold">
+            {follow.repo} {changeName(follow)}
+          </b>
           <span className="truncate text-muted-foreground">{follow.runs[0].title}</span>
           <span className="ml-auto shrink-0 font-medium">{followedStatus(m, follow, now)}</span>
         </div>
       )}
       {m ? (
-        <Card className="py-4"><CardContent className="px-4"><Timeline m={m} now={now} interactive={false} /></CardContent></Card>
+        <Card className="py-4">
+          <CardContent className="px-4">
+            <Timeline m={m} now={now} interactive={false} />
+          </CardContent>
+        </Card>
       ) : (
         <p className="px-0.5 py-6 text-sm text-muted-foreground">Waiting for the main window…</p>
       )}
       <footer className="flex items-center justify-between gap-3 px-0.5">
         <Legend className="gap-2.5 text-[11px]" />
-        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => core.invoke("open_main")}>Open Pitwall</Button>
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => core.invoke("open_main")}>
+          Open Pitwall
+        </Button>
       </footer>
     </div>
   );

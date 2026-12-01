@@ -5,10 +5,15 @@ const STAMP = /^\uFEFF?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z /;
 const PER_STEP = 1500;
 
 const classify = (t) =>
-  t.startsWith("##[error]") ? "error" :
-  t.startsWith("##[warning]") ? "warning" :
-  t.startsWith("##[group]") ? "group" :
-  t.startsWith("[command]") || t.startsWith("##[command]") ? "command" : "";
+  t.startsWith("##[error]")
+    ? "error"
+    : t.startsWith("##[warning]")
+      ? "warning"
+      : t.startsWith("##[group]")
+        ? "group"
+        : t.startsWith("[command]") || t.startsWith("##[command]")
+          ? "command"
+          : "";
 
 /**
  * Split a log into the job's steps, using each line's timestamp and each step's start time.
@@ -19,13 +24,25 @@ const classify = (t) =>
  */
 export function sections(raw, steps = []) {
   // Drop color codes and other control characters (tabs stay).
-  const clean = String(raw ?? "").replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
+  const clean = String(raw ?? "")
+    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
   const all = clean.split("\n");
   while (all.length && !all.at(-1).trim()) all.pop();
 
-  const timed = steps.filter((s) => s.at).map((s) => ({ ...s, start: Date.parse(s.at) })).sort((a, b) => a.start - b.start);
+  const timed = steps
+    .filter((s) => s.at)
+    .map((s) => ({ ...s, start: Date.parse(s.at) }))
+    .sort((a, b) => a.start - b.start);
   const out = timed.length
-    ? timed.map((s) => ({ name: s.name, conclusion: s.conclusion ?? null, ms: s.ms ?? null, lines: [], errors: 0, skipped: 0 }))
+    ? timed.map((s) => ({
+        name: s.name,
+        conclusion: s.conclusion ?? null,
+        ms: s.ms ?? null,
+        lines: [],
+        errors: 0,
+        skipped: 0,
+      }))
     : [{ name: "Log", conclusion: null, ms: null, lines: [], errors: 0, skipped: 0 }];
   const last = timed.at(-1);
   const end = last && Number.isFinite(last.ms) ? last.start + last.ms + 999 : Infinity; // step times are whole seconds
@@ -46,7 +63,10 @@ export function sections(raw, steps = []) {
     if (text.startsWith("##[endgroup]")) continue;
     const kind = classify(text);
     const section = cleanup ?? out[at];
-    section.lines.push({ kind, text: text.replace(/^##\[(error|warning|group|command)\]/, "").replace(/^\[command\]/, "$ ") });
+    section.lines.push({
+      kind,
+      text: text.replace(/^##\[(error|warning|group|command)\]/, "").replace(/^\[command\]/, "$ "),
+    });
     if (kind === "error") section.errors++;
   }
   for (const s of out) {

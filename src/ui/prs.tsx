@@ -19,11 +19,30 @@ import { setFollowed, setPrs, togglePr, useStore } from "./store";
 import type { Job, Model } from "./types";
 
 type Filter = "all" | Run["kind"];
-const FILTERS: [Filter, string][] = [["all", "All"], ["running", "Running"], ["queued", "Queued"], ["failure", "Failed"], ["success", "Passed"], ["cancelled", "Cancelled"]];
+const FILTERS: [Filter, string][] = [
+  ["all", "All"],
+  ["running", "Running"],
+  ["queued", "Queued"],
+  ["failure", "Failed"],
+  ["success", "Passed"],
+  ["cancelled", "Cancelled"],
+];
 const PAGE = 30;
 /** A row's glyph and state word, coloured by its latest run. Waiting and cancelled stay neutral. */
-const STATE_ICON: Record<Run["kind"], string> = { running: "text-run", failure: "text-fail", success: "text-pass", queued: "text-muted-foreground", cancelled: "text-muted-foreground/60" };
-const STATE_WORD: Record<Run["kind"], string> = { running: "text-run-ink", failure: "text-fail-ink", success: "text-pass-ink", queued: "text-foreground/80", cancelled: "text-muted-foreground" };
+const STATE_ICON: Record<Run["kind"], string> = {
+  running: "text-run",
+  failure: "text-fail",
+  success: "text-pass",
+  queued: "text-muted-foreground",
+  cancelled: "text-muted-foreground/60",
+};
+const STATE_WORD: Record<Run["kind"], string> = {
+  running: "text-run-ink",
+  failure: "text-fail-ink",
+  success: "text-pass-ink",
+  queued: "text-foreground/80",
+  cancelled: "text-muted-foreground",
+};
 
 /** One square per job in a run, so its shape is readable before opening it. */
 function JobDots({ jobs }: { jobs: Job[] }) {
@@ -31,8 +50,15 @@ function JobDots({ jobs }: { jobs: Job[] }) {
     <span className="flex gap-[3px]">
       {jobs.map((j) => (
         <Tooltip key={j.id}>
-          <TooltipTrigger asChild><i className={cn("size-3 rounded-[3px]", KIND_FILL[j.kind], j.kind === "running" && "animate-pulse")} aria-label={`${j.name}: ${label(j.kind)}`} /></TooltipTrigger>
-          <TooltipContent>{j.name} · {label(j.kind)}</TooltipContent>
+          <TooltipTrigger asChild>
+            <i
+              className={cn("size-3 rounded-[3px]", KIND_FILL[j.kind], j.kind === "running" && "animate-pulse")}
+              aria-label={`${j.name}: ${label(j.kind)}`}
+            />
+          </TooltipTrigger>
+          <TooltipContent>
+            {j.name} · {label(j.kind)}
+          </TooltipContent>
         </Tooltip>
       ))}
     </span>
@@ -40,7 +66,13 @@ function JobDots({ jobs }: { jobs: Job[] }) {
 }
 
 function RunJobs({ run, now }: { run: Run; now: number }) {
-  return <>{run.jobs.map((j) => <JobRow key={j.id} j={j} now={now} branch={false} />)}</>;
+  return (
+    <>
+      {run.jobs.map((j) => (
+        <JobRow key={j.id} j={j} now={now} branch={false} />
+      ))}
+    </>
+  );
 }
 
 function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale: Set<number>; followed: boolean }) {
@@ -49,21 +81,43 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
   const setOpen = () => togglePr(c.key);
   const latest = c.runs[0];
   const active = latest.kind === "running" || latest.kind === "queued";
-  const href = c.pr ? `https://github.com/${c.repoFull}/pull/${c.pr}` : `https://github.com/${c.repoFull}/tree/${encodeURIComponent(c.branch)}`;
+  const href = c.pr
+    ? `https://github.com/${c.repoFull}/pull/${c.pr}`
+    : `https://github.com/${c.repoFull}/tree/${encodeURIComponent(c.branch)}`;
   const Icon = c.pr ? GitPullRequest : GitBranch;
   return (
     <li className="border-t first:border-t-0" data-change={c.key}>
-      <div role="button" tabIndex={0} data-row aria-expanded={open} onClick={setOpen}
-        onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setOpen(); } }}
-        className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-3 hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto_auto]">
+      <div
+        role="button"
+        tabIndex={0}
+        data-row
+        aria-expanded={open}
+        onClick={setOpen}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault();
+            setOpen();
+          }
+        }}
+        className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-3 hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto_auto]"
+      >
         <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
             {/* The row leads with its state: the glyph takes the latest run's colour, and the word is on the line below. */}
-            <Icon className={cn("size-4 shrink-0", STATE_ICON[latest.kind])} aria-label={`${c.pr ? "Pull request" : "Branch"}, ${label(latest.kind).toLowerCase()}`} />
-            <ExtLink href={href} className="truncate text-sm font-semibold">{latest.title}</ExtLink>
+            <Icon
+              className={cn("size-4 shrink-0", STATE_ICON[latest.kind])}
+              aria-label={`${c.pr ? "Pull request" : "Branch"}, ${label(latest.kind).toLowerCase()}`}
+            />
+            <ExtLink href={href} className="truncate text-sm font-semibold">
+              {latest.title}
+            </ExtLink>
             {c.pr && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">#{c.pr}</span>}
-            {followed && <span className="shrink-0 rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">Following</span>}
+            {followed && (
+              <span className="shrink-0 rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                Following
+              </span>
+            )}
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
             <span className={cn("shrink-0 font-medium", STATE_WORD[latest.kind])}>{label(latest.kind)}</span>
@@ -75,19 +129,44 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
         <JobDots jobs={latest.jobs} />
         <span className="hidden text-right text-xs text-muted-foreground @2xl/main:block">{ago(latest.at, now)}</span>
         {/* Following a pull request puts it in the menu bar and sends one notification when its run ends. */}
-        <Button variant="ghost" size="icon-xs" aria-pressed={followed} aria-label={followed ? "Stop following" : "Follow in the menu bar"} title={followed ? "Stop following" : "Follow in the menu bar"}
-          className={cn(followed ? "text-foreground" : "text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100")}
-          onClick={(e) => { e.stopPropagation(); setFollowed(followed ? null : c.key); }}><Pin className={cn(followed && "fill-current")} /></Button>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-pressed={followed}
+          aria-label={followed ? "Stop following" : "Follow in the menu bar"}
+          title={followed ? "Stop following" : "Follow in the menu bar"}
+          className={cn(
+            followed
+              ? "text-foreground"
+              : "text-muted-foreground opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
+          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            setFollowed(followed ? null : c.key);
+          }}
+        >
+          <Pin className={cn(followed && "fill-current")} />
+        </Button>
         {/* The row's action stays out of the way until the row is pointed at or focused. */}
-        <span className="hidden min-w-[6.5rem] justify-end opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-armed]]:opacity-100 @2xl/main:flex">{active ? <ActionButton action="cancelRun" job={latest.jobs[0]} /> : latest.kind === "failure" ? <ActionButton action="rerunFailed" job={latest.jobs[0]} /> : null}</span>
+        <span className="hidden min-w-[6.5rem] justify-end opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-armed]]:opacity-100 @2xl/main:flex">
+          {active ? (
+            <ActionButton action="cancelRun" job={latest.jobs[0]} />
+          ) : latest.kind === "failure" ? (
+            <ActionButton action="rerunFailed" job={latest.jobs[0]} />
+          ) : null}
+        </span>
       </div>
       {open && (
         <div className="reveal border-t bg-muted/40 py-2">
           <RunJobs run={latest} now={now} />
           {c.runs.slice(1).map((r) => (
             <Fragment key={r.id}>
-              <button type="button" aria-expanded={older === r.id} onClick={() => setOlder(older === r.id ? null : r.id)}
-                className="flex w-full items-center gap-2.5 px-4 py-1.5 pl-10 text-left text-xs text-muted-foreground hover:text-foreground">
+              <button
+                type="button"
+                aria-expanded={older === r.id}
+                onClick={() => setOlder(older === r.id ? null : r.id)}
+                className="flex w-full items-center gap-2.5 px-4 py-1.5 pl-10 text-left text-xs text-muted-foreground hover:text-foreground"
+              >
                 <ChevronRight className={cn("size-3 transition-transform", older === r.id && "rotate-90")} />
                 <span>Earlier run · {ago(r.at, now)}</span>
                 <JobDots jobs={r.jobs} />
@@ -106,8 +185,10 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
 
 export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
   const { prs } = useStore();
-  const filter = prs.filter as Filter, search = prs.search;
-  const setFilter = (f: Filter) => setPrs({ filter: f }), setSearch = (s: string) => setPrs({ search: s });
+  const filter = prs.filter as Filter,
+    search = prs.search;
+  const setFilter = (f: Filter) => setPrs({ filter: f }),
+    setSearch = (s: string) => setPrs({ search: s });
   const [limit, setLimit] = useState(PAGE);
 
   // Arriving from a bay, the queue or the timeline: bring that row into view, then forget the request.
@@ -128,8 +209,12 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
     return c;
   }, [all]);
   const query = search.trim().toLowerCase();
-  const changes = all.filter((c) => (filter === "all" || c.runs[0].kind === filter)
-    && (!query || `${c.repo} ${c.branch} #${c.pr ?? ""} ${c.runs.map((r) => r.title).join(" ")}`.toLowerCase().includes(query)));
+  const changes = all.filter(
+    (c) =>
+      (filter === "all" || c.runs[0].kind === filter) &&
+      (!query ||
+        `${c.repo} ${c.branch} #${c.pr ?? ""} ${c.runs.map((r) => r.title).join(" ")}`.toLowerCase().includes(query)),
+  );
   const shown = changes.slice(0, limit);
 
   return (
@@ -137,31 +222,76 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} placeholder="Search titles, repos, branches" aria-label="Search pull requests" data-search className="h-8 w-64 bg-card pr-7 pl-8 text-[13px]" spellCheck={false} />
+          <Input
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setLimit(PAGE);
+            }}
+            placeholder="Search titles, repos, branches"
+            aria-label="Search pull requests"
+            data-search
+            className="h-8 w-64 bg-card pr-7 pl-8 text-[13px]"
+            spellCheck={false}
+          />
           <KeyHint show={!search} />
         </div>
-        <ToggleGroup type="single" variant="outline" size="sm" value={filter} aria-label="Status of the latest run" onValueChange={(v) => { if (v) { setFilter(v as Filter); setLimit(PAGE); } }}>
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          value={filter}
+          aria-label="Status of the latest run"
+          onValueChange={(v) => {
+            if (v) {
+              setFilter(v as Filter);
+              setLimit(PAGE);
+            }
+          }}
+        >
           {FILTERS.map(([k, text]) => (
-            <ToggleGroupItem key={k} value={k} className="h-8 gap-1.5 px-2.5 text-xs">{text}<span className="text-muted-foreground tabular-nums">{counts[k] ?? 0}</span></ToggleGroupItem>
+            <ToggleGroupItem key={k} value={k} className="h-8 gap-1.5 px-2.5 text-xs">
+              {text}
+              <span className="text-muted-foreground tabular-nums">{counts[k] ?? 0}</span>
+            </ToggleGroupItem>
           ))}
         </ToggleGroup>
       </div>
       <Card className="gap-0 overflow-hidden py-0">
         {m.loading ? (
-          <ul>{Array.from({ length: 6 }, (_, i) => <li key={i} className="border-t px-4 py-4 first:border-t-0"><Skeleton className="h-4 w-2/3" /><Skeleton className="mt-2 h-3 w-1/3" /></li>)}</ul>
+          <ul>
+            {Array.from({ length: 6 }, (_, i) => (
+              <li key={i} className="border-t px-4 py-4 first:border-t-0">
+                <Skeleton className="h-4 w-2/3" />
+                <Skeleton className="mt-2 h-3 w-1/3" />
+              </li>
+            ))}
+          </ul>
         ) : shown.length ? (
-          <ul>{shown.map((c) => <ChangeRow key={c.key} c={c} now={now} stale={stale} followed={followed === c.key} />)}</ul>
+          <ul>
+            {shown.map((c) => (
+              <ChangeRow key={c.key} c={c} now={now} stale={stale} followed={followed === c.key} />
+            ))}
+          </ul>
         ) : (
-          <p className="px-5 py-8 text-center text-sm text-muted-foreground">{all.length ? "Nothing matches." : "No jobs have run on these runners yet."}</p>
+          <p className="px-5 py-8 text-center text-sm text-muted-foreground">
+            {all.length ? "Nothing matches." : "No jobs have run on these runners yet."}
+          </p>
         )}
         {changes.length > shown.length && (
           <div className="flex items-center justify-between border-t px-4 py-2.5 text-xs text-muted-foreground">
-            <span>Showing {shown.length} of {changes.length}</span>
-            <Button variant="outline" size="sm" onClick={() => setLimit(limit + PAGE)}>Show {Math.min(PAGE, changes.length - shown.length)} more</Button>
+            <span>
+              Showing {shown.length} of {changes.length}
+            </span>
+            <Button variant="outline" size="sm" onClick={() => setLimit(limit + PAGE)}>
+              Show {Math.min(PAGE, changes.length - shown.length)} more
+            </Button>
           </div>
         )}
       </Card>
-      <p className="text-xs text-muted-foreground">From GitHub's last 30 runs per repo. A push with no pull request is listed by its branch.</p>
+      <p className="text-xs text-muted-foreground">
+        From GitHub's last 30 runs per repo. A push with no pull request is listed by its branch.
+      </p>
     </>
   );
 }

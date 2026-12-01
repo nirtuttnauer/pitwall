@@ -24,7 +24,15 @@ function Strip({ jobs }: { jobs: Job[] }) {
   return (
     <div className="flex gap-[3px]" role="img" aria-label={summary}>
       {Array.from({ length: STRIP }, (_, i) => jobs[STRIP - 1 - i]).map((j, i) => (
-        <i key={i} title={j ? `${j.name} · ${label(j.kind)}` : undefined} className={cn("h-[18px] w-[7px] rounded-sm", j ? KIND_FILL[j.kind] : "ring-1 ring-border ring-inset", j?.kind === "running" && "animate-pulse")} />
+        <i
+          key={i}
+          title={j ? `${j.name} · ${label(j.kind)}` : undefined}
+          className={cn(
+            "h-[18px] w-[7px] rounded-sm",
+            j ? KIND_FILL[j.kind] : "ring-1 ring-border ring-inset",
+            j?.kind === "running" && "animate-pulse",
+          )}
+        />
       ))}
     </div>
   );
@@ -37,17 +45,37 @@ export function JobRow({ j, now, branch = true }: { j: Job; now: number; branch?
   const dim = never ? "opacity-55" : "";
   return (
     <div className="grid grid-cols-[5.5rem_minmax(0,2fr)_minmax(0,1fr)_auto] items-center gap-3 px-4 py-1.5 pl-10 text-[13px] @4xl/main:grid-cols-[5.5rem_minmax(0,2fr)_minmax(0,1fr)_7.5rem_4.5rem_4rem_10.5rem]">
-      <span className={dim}><StatusBadge kind={j.kind} /></span>
+      <span className={dim}>
+        <StatusBadge kind={j.kind} />
+      </span>
       <div className={cn("flex min-w-0 items-baseline gap-2 whitespace-nowrap", !branch && "col-span-2", dim)}>
-        <ExtLink href={j.url} className="truncate font-medium">{j.name}</ExtLink>
+        <ExtLink href={j.url} className="truncate font-medium">
+          {j.name}
+        </ExtLink>
         {failed && <span className="truncate text-fail-ink">at {failed}</span>}
         <Reason job={j} />
       </div>
-      {branch && <span className={cn("truncate font-mono text-xs text-muted-foreground", dim)} title={j.title}>{j.branch}</span>}
-      <span className={cn("hidden text-right text-xs text-muted-foreground tabular-nums @4xl/main:block", dim)}>{never ? "never started" : j.kind === "queued" ? `waiting ${dur(now - Date.parse(j.createdAt))}` : `waited ${dur(waitMs(j))}`}</span>
-      <span className={cn("hidden text-right text-xs tabular-nums @4xl/main:block", dim)}>{j.completedAt ? dur(runMs(j)) : j.startedAt ? `${dur(now - Date.parse(j.startedAt))}…` : ""}</span>
-      <span className={cn("hidden text-right text-xs text-muted-foreground @4xl/main:block", dim)}>{ago(Date.parse(j.createdAt), now)}</span>
-      <span className="flex justify-end gap-1.5"><JobActions job={j} /></span>
+      {branch && (
+        <span className={cn("truncate font-mono text-xs text-muted-foreground", dim)} title={j.title}>
+          {j.branch}
+        </span>
+      )}
+      <span className={cn("hidden text-right text-xs text-muted-foreground tabular-nums @4xl/main:block", dim)}>
+        {never
+          ? "never started"
+          : j.kind === "queued"
+            ? `waiting ${dur(now - Date.parse(j.createdAt))}`
+            : `waited ${dur(waitMs(j))}`}
+      </span>
+      <span className={cn("hidden text-right text-xs tabular-nums @4xl/main:block", dim)}>
+        {j.completedAt ? dur(runMs(j)) : j.startedAt ? `${dur(now - Date.parse(j.startedAt))}…` : ""}
+      </span>
+      <span className={cn("hidden text-right text-xs text-muted-foreground @4xl/main:block", dim)}>
+        {ago(Date.parse(j.createdAt), now)}
+      </span>
+      <span className="flex justify-end gap-1.5">
+        <JobActions job={j} />
+      </span>
     </div>
   );
 }
@@ -56,34 +84,83 @@ function RepoRows({ r, now }: { r: Repo; now: number }) {
   const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   const shown = all ? r.ran : r.ran.slice(0, JOBS_SHOWN);
-  const toggle = () => { setOpen(!open); setAll(false); };
+  const toggle = () => {
+    setOpen(!open);
+    setAll(false);
+  };
   return (
     <Fragment>
-      <TableRow className="h-[50px] cursor-pointer" tabIndex={0} data-row aria-expanded={open} onClick={toggle}
-        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } }}>
+      <TableRow
+        className="h-[50px] cursor-pointer"
+        tabIndex={0}
+        data-row
+        aria-expanded={open}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+      >
         <TableCell className="pl-4 font-semibold">
           <span className="flex items-center gap-2">
             <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
             {r.name}
-            {r.running > 0 && <Badge variant="outline" className="border-transparent bg-run/15 text-run-ink">{r.running} running</Badge>}
-            {r.queued > 0 && <Badge variant="outline" className="text-muted-foreground">{r.queued} queued</Badge>}
+            {r.running > 0 && (
+              <Badge variant="outline" className="border-transparent bg-run/15 text-run-ink">
+                {r.running} running
+              </Badge>
+            )}
+            {r.queued > 0 && (
+              <Badge variant="outline" className="text-muted-foreground">
+                {r.queued} queued
+              </Badge>
+            )}
           </span>
         </TableCell>
         <TableCell className="hidden @2xl/main:table-cell">
-          <span className="flex min-w-0 items-center gap-2"><StatusBadge kind={r.last.kind} /><span className="max-w-40 truncate font-mono text-xs text-muted-foreground">{r.last.branch}</span></span>
+          <span className="flex min-w-0 items-center gap-2">
+            <StatusBadge kind={r.last.kind} />
+            <span className="max-w-40 truncate font-mono text-xs text-muted-foreground">{r.last.branch}</span>
+          </span>
         </TableCell>
-        <TableCell><Strip jobs={r.started} /></TableCell>
+        <TableCell>
+          <Strip jobs={r.started} />
+        </TableCell>
         <TableCell className="text-right tabular-nums">{pct(r.passRate)}</TableCell>
         <TableCell className="hidden text-right tabular-nums @4xl/main:table-cell">{dur(r.runP50)}</TableCell>
-        <TableCell className="hidden pr-4 text-right text-muted-foreground @2xl/main:table-cell">{ago(r.lastAt, now)}</TableCell>
+        <TableCell className="hidden pr-4 text-right text-muted-foreground @2xl/main:table-cell">
+          {ago(r.lastAt, now)}
+        </TableCell>
       </TableRow>
       {open && (
         <TableRow className="reveal bg-muted/40 hover:bg-muted/40">
           <TableCell colSpan={6} className="p-0 py-2">
             {/* Waiting jobs are listed once, in the queue; this list is what ran. */}
-            {r.queued > 0 && <Button variant="link" size="sm" className="h-7 pl-10 text-xs text-muted-foreground" onClick={() => setQueueOpen(true)}>{r.queued} waiting in the queue</Button>}
-            {shown.map((j) => <JobRow key={j.id} j={j} now={now} />)}
-            {r.ran.length > shown.length && <Button variant="link" size="sm" className="h-7 pl-10 text-xs text-muted-foreground" onClick={() => setAll(true)}>Show all {r.ran.length} jobs</Button>}
+            {r.queued > 0 && (
+              <Button
+                variant="link"
+                size="sm"
+                className="h-7 pl-10 text-xs text-muted-foreground"
+                onClick={() => setQueueOpen(true)}
+              >
+                {r.queued} waiting in the queue
+              </Button>
+            )}
+            {shown.map((j) => (
+              <JobRow key={j.id} j={j} now={now} />
+            ))}
+            {r.ran.length > shown.length && (
+              <Button
+                variant="link"
+                size="sm"
+                className="h-7 pl-10 text-xs text-muted-foreground"
+                onClick={() => setAll(true)}
+              >
+                Show all {r.ran.length} jobs
+              </Button>
+            )}
           </TableCell>
         </TableRow>
       )}
@@ -107,19 +184,44 @@ export function Repos({ m, now }: { m: Model; now: number }) {
   if (m.loading) {
     return (
       <Card className="overflow-hidden py-0">
-        <Table>{head}<TableBody>{Array.from({ length: 4 }, (_, i) => (
-          <TableRow key={i} className="h-[50px] hover:bg-transparent"><TableCell colSpan={6} className="px-4"><Skeleton className="h-4 w-full" /></TableCell></TableRow>
-        ))}</TableBody></Table>
+        <Table>
+          {head}
+          <TableBody>
+            {Array.from({ length: 4 }, (_, i) => (
+              <TableRow key={i} className="h-[50px] hover:bg-transparent">
+                <TableCell colSpan={6} className="px-4">
+                  <Skeleton className="h-4 w-full" />
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </Card>
     );
   }
-  if (!m.activeRepos.length && !m.quietRepos.length) return <Card className="px-5 py-6 text-sm text-muted-foreground">No repos use these runners yet.</Card>;
+  if (!m.activeRepos.length && !m.quietRepos.length)
+    return <Card className="px-5 py-6 text-sm text-muted-foreground">No repos use these runners yet.</Card>;
   return (
     <Card className="gap-0 overflow-hidden py-0">
-      <Table>{head}<TableBody>{m.activeRepos.map((r) => <RepoRows key={r.name} r={r} now={now} />)}</TableBody></Table>
+      <Table>
+        {head}
+        <TableBody>
+          {m.activeRepos.map((r) => (
+            <RepoRows key={r.name} r={r} now={now} />
+          ))}
+        </TableBody>
+      </Table>
       {m.quietRepos.length > 0 && (
         <p className="border-t px-4 py-3 text-xs text-muted-foreground">
-          No recent jobs: {m.quietRepos.map((r, i) => <Fragment key={r.name}>{i > 0 && <span className="mx-1.5 opacity-60">·</span>}<ExtLink href={r.url} className="text-foreground/80">{r.name}</ExtLink></Fragment>)}
+          No recent jobs:{" "}
+          {m.quietRepos.map((r, i) => (
+            <Fragment key={r.name}>
+              {i > 0 && <span className="mx-1.5 opacity-60">·</span>}
+              <ExtLink href={r.url} className="text-foreground/80">
+                {r.name}
+              </ExtLink>
+            </Fragment>
+          ))}
         </p>
       )}
     </Card>

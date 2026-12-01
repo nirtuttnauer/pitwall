@@ -3,7 +3,15 @@ import assert from "node:assert/strict";
 import { createPoller, cpuM, bytes } from "../src/poller.js";
 import { T0, snapshot, apiJob, apiRun, fakeGitHub, runsPath, jobsPath, pullsPath } from "./helpers.js";
 
-const target = (over = {}) => ({ id: "t1", name: "Pi", hosts: ["my-pi"], label: "pi-k3s", slotsPerNode: null, enabled: true, ...over });
+const target = (over = {}) => ({
+  id: "t1",
+  name: "Pi",
+  hosts: ["my-pi"],
+  label: "pi-k3s",
+  slotsPerNode: null,
+  enabled: true,
+  ...over,
+});
 
 function setup({ routes, config = { targets: [target()] }, snap = snapshot(), clock = { t: T0 } } = {}) {
   const gh = fakeGitHub(routes);
@@ -33,24 +41,43 @@ test("Kubernetes quantities", () => {
 test("reads the cluster: nodes, runner request, repos, pods", async () => {
   const { poller } = setup({
     routes: { [runsPath("acme/app")]: { workflow_runs: [] } },
-    snap: snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }, { name: "r-2", repo: "acme/app", node: null, phase: "Pending" }] }),
+    snap: snapshot({
+      pods: [
+        { name: "r-1", repo: "acme/app", node: "n1" },
+        { name: "r-2", repo: "acme/app", node: null, phase: "Pending" },
+      ],
+    }),
   });
   await poller.pollOnce();
   const [t] = poller.state.targets;
   assert.equal(t.ok, true);
   assert.equal(t.host, "my-pi");
   assert.equal(t.runnerCpuM, 1200);
-  assert.deepEqual(t.nodes.map((n) => [n.name, n.cpuM, n.ready, n.control]), [["n1", 4000, true, true]]);
+  assert.deepEqual(
+    t.nodes.map((n) => [n.name, n.cpuM, n.ready, n.control]),
+    [["n1", 4000, true, true]],
+  );
   assert.equal(Math.round(t.nodes[0].usage.cpuM), 2000);
-  assert.deepEqual(t.pods.map((p) => [p.name, p.node]), [["r-1", "n1"], ["r-2", null]]);
-  assert.deepEqual(poller.state.repos.map((r) => [r.name, r.targetIds]), [["app", ["t1"]]]);
+  assert.deepEqual(
+    t.pods.map((p) => [p.name, p.node]),
+    [
+      ["r-1", "n1"],
+      ["r-2", null],
+    ],
+  );
+  assert.deepEqual(
+    poller.state.repos.map((r) => [r.name, r.targetIds]),
+    [["app", ["t1"]]],
+  );
 });
 
 test("keeps only jobs with the target's label, tagged with the target", async () => {
   const { poller } = setup({
     routes: {
       [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] },
-      [jobsPath("acme/app", 1)]: { jobs: [apiJob(11), apiJob(12, { labels: ["macos-26"] }), apiJob(13, { labels: ["self-hosted", "pi-k3s"] })] },
+      [jobsPath("acme/app", 1)]: {
+        jobs: [apiJob(11), apiJob(12, { labels: ["macos-26"] }), apiJob(13, { labels: ["self-hosted", "pi-k3s"] })],
+      },
     },
   });
   await poller.pollOnce();
@@ -63,15 +90,25 @@ test("keeps only jobs with the target's label, tagged with the target", async ()
 test("tidies step names and drops cleanup steps", async () => {
   const steps = [
     { name: "Set up job", status: "completed", conclusion: "success" },
-    { name: "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", status: "completed", conclusion: "success" },
+    {
+      name: "Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+      status: "completed",
+      conclusion: "success",
+    },
     { name: "Post Run actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", status: "pending", conclusion: null },
     { name: "Complete job", status: "pending", conclusion: null },
   ];
   const { poller } = setup({
-    routes: { [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] }, [jobsPath("acme/app", 1)]: { jobs: [apiJob(11, { steps })] } },
+    routes: {
+      [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] },
+      [jobsPath("acme/app", 1)]: { jobs: [apiJob(11, { steps })] },
+    },
   });
   await poller.pollOnce();
-  assert.deepEqual(poller.state.jobs["acme/app"][0].steps.map((s) => s.name), ["Set up job", "actions/checkout"]);
+  assert.deepEqual(
+    poller.state.jobs["acme/app"][0].steps.map((s) => s.name),
+    ["Set up job", "actions/checkout"],
+  );
 });
 
 test("second poll reuses ETags and never refetches a finished run's jobs", async () => {
@@ -87,8 +124,14 @@ test("second poll reuses ETags and never refetches a finished run's jobs", async
   const first = gh.calls.length;
   await poller.pollOnce();
   const second = gh.calls.slice(first);
-  assert.deepEqual(second.map((c) => c.path).sort(), [jobsPath("acme/app", 2), runsPath("acme/app"), pullsPath("acme/app")].sort());
-  assert.ok(second.every((c) => c.headers["If-None-Match"]), "conditional requests");
+  assert.deepEqual(
+    second.map((c) => c.path).sort(),
+    [jobsPath("acme/app", 2), runsPath("acme/app"), pullsPath("acme/app")].sort(),
+  );
+  assert.ok(
+    second.every((c) => c.headers["If-None-Match"]),
+    "conditional requests",
+  );
   assert.equal(poller.state.jobs["acme/app"].length, 2, "served from cache on 304");
 });
 
@@ -99,7 +142,10 @@ test("one failing repo keeps its last jobs and is named in a warning", async () 
     routes: {
       [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] },
       [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
-      [runsPath("acme/web")]: (res) => (broken ? res(500, {}, { "x-ratelimit-remaining": "4000" }) : res(200, { workflow_runs: [apiRun(5)] }, { "x-ratelimit-remaining": "4000" })),
+      [runsPath("acme/web")]: (res) =>
+        broken
+          ? res(500, {}, { "x-ratelimit-remaining": "4000" })
+          : res(200, { workflow_runs: [apiRun(5)] }, { "x-ratelimit-remaining": "4000" }),
       [jobsPath("acme/web", 5)]: { jobs: [apiJob(51)] },
     },
   });
@@ -127,7 +173,11 @@ test("a rate limit pauses polling until it resets", async () => {
     routes: {
       [runsPath("acme/app")]: (res) =>
         limited
-          ? res(403, { message: "API rate limit exceeded" }, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset / 1000) })
+          ? res(
+              403,
+              { message: "API rate limit exceeded" },
+              { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset / 1000) },
+            )
           : res(200, { workflow_runs: [] }, { "x-ratelimit-remaining": "4999" }),
     },
   });
@@ -166,7 +216,10 @@ test("an unreachable target reports its SSH error and keeps the others working",
 
 test("disabled targets are skipped; removing every target clears jobs", async () => {
   const { poller, setConfig } = setup({
-    routes: { [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] }, [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] } },
+    routes: {
+      [runsPath("acme/app")]: { workflow_runs: [apiRun(1)] },
+      [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
+    },
   });
   await poller.pollOnce();
   assert.equal(poller.state.jobs["acme/app"].length, 1);
@@ -188,14 +241,21 @@ test("a re-run reopens a finished run instead of serving it from cache", async (
   routes[runsPath("acme/app")] = { workflow_runs: [{ ...apiRun(1), run_attempt: 2 }] };
   routes[jobsPath("acme/app", 1)] = { jobs: [apiJob(12)] };
   await poller.pollOnce();
-  assert.deepEqual(poller.state.jobs["acme/app"].map((j) => [j.id, j.conclusion]), [[12, "success"]]);
+  assert.deepEqual(
+    poller.state.jobs["acme/app"].map((j) => [j.id, j.conclusion]),
+    [[12, "success"]],
+  );
 });
 
 test("request sends an authenticated write and reports GitHub's message on failure", async () => {
   const { poller, gh } = setup({
     routes: {
-      "/repos/acme/app/actions/jobs/11/rerun": (res, init) => (init.method === "POST" ? res(201, {}, {}) : res(405, {}, {})),
-      "/repos/acme/app/actions/runs/1/cancel": (res) => ({ ...res(409, null, {}), json: async () => ({ message: "Cannot cancel a workflow run that is completed." }) }),
+      "/repos/acme/app/actions/jobs/11/rerun": (res, init) =>
+        init.method === "POST" ? res(201, {}, {}) : res(405, {}, {}),
+      "/repos/acme/app/actions/runs/1/cancel": (res) => ({
+        ...res(409, null, {}),
+        json: async () => ({ message: "Cannot cancel a workflow run that is completed." }),
+      }),
     },
   });
   await poller.request("POST", "/repos/acme/app/actions/jobs/11/rerun");
@@ -205,34 +265,66 @@ test("request sends an authenticated write and reports GitHub's message on failu
 
 test("each finished job reaches history once, with its runner's sampled usage", async () => {
   const batches = [];
-  let snap = snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }], podMetrics: [{ name: "r-1", cpu: "990m", memory: "600Mi" }] });
+  let snap = snapshot({
+    pods: [{ name: "r-1", repo: "acme/app", node: "n1" }],
+    podMetrics: [{ name: "r-1", cpu: "990m", memory: "600Mi" }],
+  });
   const routes = {
-    [runsPath("acme/app")]: { workflow_runs: [{ ...apiRun(1, "in_progress"), head_sha: "abc123", run_attempt: 1 }, apiRun(2)] },
+    [runsPath("acme/app")]: {
+      workflow_runs: [{ ...apiRun(1, "in_progress"), head_sha: "abc123", run_attempt: 1 }, apiRun(2)],
+    },
     [jobsPath("acme/app", 1)]: { jobs: [apiJob(11, { status: "in_progress", runner: "r-1" })] },
     [jobsPath("acme/app", 2)]: { jobs: [apiJob(21), apiJob(22, { conclusion: "skipped" })] },
   };
   const gh = fakeGitHub(routes);
   const poller = createPoller({
     piSnapshot: async (hosts) => ({ host: hosts[0], stdout: snap }),
-    ghToken: async () => "t", getConfig: () => ({ targets: [target()] }), fetch: gh.fetch, now: () => T0,
-    recorded: [], onHistory: (r) => batches.push(r),
+    ghToken: async () => "t",
+    getConfig: () => ({ targets: [target()] }),
+    fetch: gh.fetch,
+    now: () => T0,
+    recorded: [],
+    onHistory: (r) => batches.push(r),
   });
   await poller.pollOnce();
   assert.equal(poller.state.targets[0].pods[0].usage.cpuM, 1000, "runner + sidecar");
-  assert.deepEqual(poller.state.targets[0].pods[0].usage.cpuSeries, [1000], "one reading per poll, for the bay card's graph");
-  assert.deepEqual(batches.flat().map((r) => r.id), [21], "old finished job recorded; skipped and running ones not");
+  assert.deepEqual(
+    poller.state.targets[0].pods[0].usage.cpuSeries,
+    [1000],
+    "one reading per poll, for the bay card's graph",
+  );
+  assert.deepEqual(
+    batches.flat().map((r) => r.id),
+    [21],
+    "old finished job recorded; skipped and running ones not",
+  );
 
-  snap = snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }], podMetrics: [{ name: "r-1", cpu: "1490m", memory: "700Mi" }] });
+  snap = snapshot({
+    pods: [{ name: "r-1", repo: "acme/app", node: "n1" }],
+    podMetrics: [{ name: "r-1", cpu: "1490m", memory: "700Mi" }],
+  });
   await poller.pollOnce(); // second sample while still running
 
-  const steps = [{ name: "Run tests", status: "completed", conclusion: "success", started_at: "2026-01-10T12:01:00Z", completed_at: "2026-01-10T12:04:00Z" }];
+  const steps = [
+    {
+      name: "Run tests",
+      status: "completed",
+      conclusion: "success",
+      started_at: "2026-01-10T12:01:00Z",
+      completed_at: "2026-01-10T12:04:00Z",
+    },
+  ];
   routes[runsPath("acme/app")] = { workflow_runs: [{ ...apiRun(1), head_sha: "abc123", run_attempt: 1 }, apiRun(2)] };
   routes[jobsPath("acme/app", 1)] = { jobs: [apiJob(11, { runner: "r-1", steps })] };
   snap = snapshot();
   await poller.pollOnce();
   await poller.pollOnce();
   const all = batches.flat();
-  assert.deepEqual(all.map((r) => r.id), [21, 11], "recorded exactly once");
+  assert.deepEqual(
+    all.map((r) => r.id),
+    [21, 11],
+    "recorded exactly once",
+  );
   const r = all[1];
   assert.deepEqual([r.sha, r.result, r.cpuAvg, r.cpuPeak, r.memPeak], ["abc123", "success", 1250, 1500, 716 * 2 ** 20]);
   assert.deepEqual(r.steps, [["Run tests", 180000]]);
@@ -240,21 +332,38 @@ test("each finished job reaches history once, with its runner's sampled usage", 
 
 test("jobs already in history are not recorded again after a restart", async () => {
   const batches = [];
-  const gh = fakeGitHub({ [runsPath("acme/app")]: { workflow_runs: [apiRun(2)] }, [jobsPath("acme/app", 2)]: { jobs: [apiJob(21), apiJob(23)] } });
+  const gh = fakeGitHub({
+    [runsPath("acme/app")]: { workflow_runs: [apiRun(2)] },
+    [jobsPath("acme/app", 2)]: { jobs: [apiJob(21), apiJob(23)] },
+  });
   const poller = createPoller({
     piSnapshot: async (hosts) => ({ host: hosts[0], stdout: snapshot() }),
-    ghToken: async () => "t", getConfig: () => ({ targets: [target()] }), fetch: gh.fetch, now: () => T0,
-    recorded: [21], onHistory: (r) => batches.push(r),
+    ghToken: async () => "t",
+    getConfig: () => ({ targets: [target()] }),
+    fetch: gh.fetch,
+    now: () => T0,
+    recorded: [21],
+    onHistory: (r) => batches.push(r),
   });
   await poller.pollOnce();
-  assert.deepEqual(batches.flat().map((r) => r.id), [23]);
+  assert.deepEqual(
+    batches.flat().map((r) => r.id),
+    [23],
+  );
 });
 
 test("a job cancelled while queued never started, whatever GitHub's started_at says", async () => {
   const cancelledInQueue = { ...apiJob(31, { conclusion: "cancelled" }), runner_name: "", steps: [] };
-  const ran = apiJob(32, { conclusion: "cancelled", runner: "r-1", steps: [{ name: "Set up job", status: "completed", conclusion: "success" }] });
+  const ran = apiJob(32, {
+    conclusion: "cancelled",
+    runner: "r-1",
+    steps: [{ name: "Set up job", status: "completed", conclusion: "success" }],
+  });
   const { poller } = setup({
-    routes: { [runsPath("acme/app")]: { workflow_runs: [apiRun(3)] }, [jobsPath("acme/app", 3)]: { jobs: [cancelledInQueue, ran] } },
+    routes: {
+      [runsPath("acme/app")]: { workflow_runs: [apiRun(3)] },
+      [jobsPath("acme/app", 3)]: { jobs: [cancelledInQueue, ran] },
+    },
   });
   await poller.pollOnce();
   const byId = Object.fromEntries(poller.state.jobs["acme/app"].map((j) => [j.id, j]));
@@ -266,7 +375,13 @@ test("a run's pull request comes from its own list, else from the branch's pull 
   const run = (id, extra) => ({ ...apiRun(id), ...extra });
   const { poller } = setup({
     routes: {
-      [runsPath("acme/app")]: { workflow_runs: [run(1, { head_branch: "fix/a", pull_requests: [{ number: 7 }] }), run(2, { head_branch: "fix/b" }), run(3, { head_branch: "main" })] },
+      [runsPath("acme/app")]: {
+        workflow_runs: [
+          run(1, { head_branch: "fix/a", pull_requests: [{ number: 7 }] }),
+          run(2, { head_branch: "fix/b" }),
+          run(3, { head_branch: "main" }),
+        ],
+      },
       [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
       [jobsPath("acme/app", 2)]: { jobs: [apiJob(21)] },
       [jobsPath("acme/app", 3)]: { jobs: [apiJob(31)] },
@@ -288,9 +403,14 @@ test("between full snapshots the scale sets and nodes are reused", async () => {
   const full = snapshot({ pods: [{ name: "r-1", repo: "acme/app", node: "n1" }] });
   const light = JSON.stringify({ ...JSON.parse(snapshot({ pods: [] })), ars: null, nodes: null });
   const poller = createPoller({
-    piSnapshot: async (hosts, { full: wantFull }) => { asked.push(wantFull); return { host: hosts[0], stdout: wantFull ? full : light }; },
+    piSnapshot: async (hosts, { full: wantFull }) => {
+      asked.push(wantFull);
+      return { host: hosts[0], stdout: wantFull ? full : light };
+    },
     ghToken: async () => "t",
-    getConfig: () => ({ targets: [{ id: "a", name: "A", hosts: ["h"], label: "pi-k3s", slotsPerNode: null, enabled: true }] }),
+    getConfig: () => ({
+      targets: [{ id: "a", name: "A", hosts: ["h"], label: "pi-k3s", slotsPerNode: null, enabled: true }],
+    }),
     fetch: fakeGitHub({}).fetch,
     now: () => clock,
   });
@@ -322,5 +442,8 @@ test("a clean pass forgets runs GitHub no longer lists", async () => {
   routes[runsPath("acme/app")] = { workflow_runs: [apiRun(1), apiRun(2)] }; // and comes back
   const before = gh.calls.length;
   await poller.pollOnce();
-  assert.ok(gh.calls.slice(before).some((c) => c.path === jobsPath("acme/app", 1)), "its jobs are fetched again, not served from a cache that kept growing");
+  assert.ok(
+    gh.calls.slice(before).some((c) => c.path === jobsPath("acme/app", 1)),
+    "its jobs are fetched again, not served from a cache that kept growing",
+  );
 });

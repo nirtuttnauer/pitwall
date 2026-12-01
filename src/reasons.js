@@ -31,7 +31,10 @@ export function failureReasons(history, samples = []) {
       if (host && (host.restarted || host.maxLoad > STARVED_LOAD)) return reasons.set(r.id, "starved");
       if (r.sha && passedOn.has(r.sha)) return reasons.set(r.id, "flaky");
       // The run before it on a different commit of the same branch.
-      const before = records.slice(0, i).reverse().find((p) => p.branch === r.branch && p.sha !== r.sha && p.result !== "cancelled");
+      const before = records
+        .slice(0, i)
+        .reverse()
+        .find((p) => p.branch === r.branch && p.sha !== r.sha && p.result !== "cancelled");
       if (before && failed(before) && before.failed && before.failed === r.failed) reasons.set(r.id, "broken");
     });
   }
@@ -45,9 +48,19 @@ export function failureReasons(history, samples = []) {
 export function fixFirst(history, reasons, now, days = 30) {
   const groups = new Map();
   for (const r of history) {
-    if (!(r.result === "failure" || r.result === "timed_out") || !r.started || !r.completed || r.completed < now - days * 864e5) continue;
+    if (
+      !(r.result === "failure" || r.result === "timed_out") ||
+      !r.started ||
+      !r.completed ||
+      r.completed < now - days * 864e5
+    )
+      continue;
     const key = `${r.repo}::${r.name}::${r.failed ?? ""}`;
-    const g = groups.get(key) ?? groups.set(key, { repo: r.repo, name: r.name, step: r.failed ?? null, count: 0, lostMs: 0, lastAt: 0, why: {} }).get(key);
+    const g =
+      groups.get(key) ??
+      groups
+        .set(key, { repo: r.repo, name: r.name, step: r.failed ?? null, count: 0, lostMs: 0, lastAt: 0, why: {} })
+        .get(key);
     g.count++;
     g.lostMs += r.completed - r.started;
     g.lastAt = Math.max(g.lastAt, r.completed);

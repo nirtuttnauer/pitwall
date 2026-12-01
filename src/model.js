@@ -18,7 +18,14 @@ export function kind(j) {
   if (j.conclusion === "failure" || j.conclusion === "timed_out") return "failure";
   return j.conclusion === "skipped" ? "skipped" : "cancelled";
 }
-export const KIND_LABEL = { running: "Running", queued: "Queued", success: "Passed", failure: "Failed", cancelled: "Cancelled", skipped: "Skipped" };
+export const KIND_LABEL = {
+  running: "Running",
+  queued: "Queued",
+  success: "Passed",
+  failure: "Failed",
+  cancelled: "Cancelled",
+  skipped: "Skipped",
+};
 
 /** Where a job is in its steps: { total, done, current, currentIndex, failed } or null. */
 export function stepInfo(j) {
@@ -65,10 +72,20 @@ export function staleRuns(jobs) {
   for (const runs of lines.values()) {
     const newest = Math.max(...runs.keys()); // run ids only grow
     for (const [runId, js] of runs) {
-      const queued = js.filter((j) => j.kind === "queued"), running = js.filter((j) => j.kind === "running");
+      const queued = js.filter((j) => j.kind === "queued"),
+        running = js.filter((j) => j.kind === "running");
       if (runId === newest || !(queued.length + running.length)) continue;
       const j = js[0];
-      stale.push({ runId, repo: j.repo, repoFull: j.repoFull, branch: j.branch, pr: j.pr ?? null, title: j.title, queued, running });
+      stale.push({
+        runId,
+        repo: j.repo,
+        repoFull: j.repoFull,
+        branch: j.branch,
+        pr: j.pr ?? null,
+        title: j.title,
+        queued,
+        running,
+      });
     }
   }
   return stale.sort((a, b) => a.runId - b.runId);
@@ -76,12 +93,16 @@ export function staleRuns(jobs) {
 
 /** history: finished-job records (see historyRecord in poller.js); they sharpen the run-time estimates. */
 export function buildModel(data, now, windowMs, history = []) {
-  const all = Object.entries(data.jobs).flatMap(([full, js]) => js.map((j) => ({ ...j, repo: full.split("/")[1], repoFull: full, kind: kind(j) })));
+  const all = Object.entries(data.jobs).flatMap(([full, js]) =>
+    js.map((j) => ({ ...j, repo: full.split("/")[1], repoFull: full, kind: kind(j) })),
+  );
 
   // Run times per job name, falling back to the repo's, for estimates. Stored history has
   // more of them than the runs GitHub still lists, so it comes first.
   const runsBy = new Map();
-  const note = (repo, name, d) => { for (const k of [`${repo}::${name}`, repo]) (runsBy.get(k) ?? runsBy.set(k, []).get(k)).push(d); };
+  const note = (repo, name, d) => {
+    for (const k of [`${repo}::${name}`, repo]) (runsBy.get(k) ?? runsBy.set(k, []).get(k)).push(d);
+  };
   const inHistory = new Set();
   for (const r of history) {
     inHistory.add(r.id);
@@ -124,12 +145,21 @@ export function buildModel(data, now, windowMs, history = []) {
       n?.occupants.push({ job: j });
     }
     for (const n of nodes) {
-      n.occupants.sort((a, b) => (t(a.job?.startedAt) || t(a.pod?.startedAt)) - (t(b.job?.startedAt) || t(b.pod?.startedAt)));
+      n.occupants.sort(
+        (a, b) => (t(a.job?.startedAt) || t(a.pod?.startedAt)) - (t(b.job?.startedAt) || t(b.pod?.startedAt)),
+      );
       n.bays = Array.from({ length: Math.max(n.slots, n.occupants.length) }, (_, i) => {
         const o = n.occupants[i];
         if (!o) return { idle: true, lastDone };
         const since = t(o.job?.startedAt) || t(o.pod?.startedAt);
-        return { idle: false, job: o.job, pod: o.pod, repo: o.job?.repo ?? o.pod?.repo, since, expected: o.job ? expected(o.job) : NaN };
+        return {
+          idle: false,
+          job: o.job,
+          pod: o.pod,
+          repo: o.job?.repo ?? o.pod?.repo,
+          since,
+          expected: o.job ? expected(o.job) : NaN,
+        };
       });
       n.busy = n.occupants.length;
     }
@@ -140,8 +170,13 @@ export function buildModel(data, now, windowMs, history = []) {
     // with every job at its quick, typical and slow run time, to give each start a range.
     const queued = jobs.filter((j) => j.kind === "queued").sort((a, b) => t(a.createdAt) - t(b.createdAt));
     const play = (q) => {
-      const run = (j) => { const d = expected(j, q); return Number.isFinite(d) ? d : UNKNOWN_RUN; };
-      const freeAt = bays.length ? bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (b.job ? run(b.job) : UNKNOWN_RUN)))) : [now];
+      const run = (j) => {
+        const d = expected(j, q);
+        return Number.isFinite(d) ? d : UNKNOWN_RUN;
+      };
+      const freeAt = bays.length
+        ? bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (b.job ? run(b.job) : UNKNOWN_RUN))))
+        : [now];
       return queued.map((j) => {
         const lane = freeAt.indexOf(Math.min(...freeAt));
         const at = freeAt[lane];
@@ -149,10 +184,17 @@ export function buildModel(data, now, windowMs, history = []) {
         return { at, lane, run: run(j) };
       });
     };
-    const typical = play(0.5), quick = play(0.25), slow = play(0.75);
+    const typical = play(0.5),
+      quick = play(0.25),
+      slow = play(0.75);
     const queue = queued.map((j, k) => ({
-      job: j, since: t(j.createdAt), lane: typical[k].lane, runMs: typical[k].run,
-      startsAt: typical[k].at, startsLow: Math.min(quick[k].at, typical[k].at), startsHigh: Math.max(slow[k].at, typical[k].at),
+      job: j,
+      since: t(j.createdAt),
+      lane: typical[k].lane,
+      runMs: typical[k].run,
+      startsAt: typical[k].at,
+      startsLow: Math.min(quick[k].at, typical[k].at),
+      startsHigh: Math.max(slow[k].at, typical[k].at),
     }));
 
     // Timeline lanes, one per bay. Each job goes to the lane that freed up first; GitHub
@@ -180,10 +222,15 @@ export function buildModel(data, now, windowMs, history = []) {
   const inWindow = all.filter((j) => t(j.createdAt) >= from);
   const done = inWindow.filter(counted);
   const passed = done.filter((j) => j.kind === "success").length;
-  const waits = inWindow.filter((j) => j.startedAt).map(waitMs).filter((x) => x >= 0);
+  const waits = inWindow
+    .filter((j) => j.startedAt)
+    .map(waitMs)
+    .filter((x) => x >= 0);
   const runs = done.map(runMs).filter((x) => x > 0);
   const totalSlots = targets.reduce((sum, T) => sum + T.slots, 0) || 1;
-  const busy = targets.flatMap((T) => T.spans).reduce((sum, s) => sum + Math.max(0, s.end - Math.max(s.start, from)), 0);
+  const busy = targets
+    .flatMap((T) => T.spans)
+    .reduce((sum, s) => sum + Math.max(0, s.end - Math.max(s.start, from)), 0);
   const metrics = {
     jobs: inWindow.length,
     failed: done.length - passed,
@@ -196,20 +243,34 @@ export function buildModel(data, now, windowMs, history = []) {
 
   // ---- Repos: active ones first, then by latest activity; idle ones folded away.
   const repos = data.repos.map(({ owner, name, url }) => {
-    const js = (data.jobs[`${owner}/${name}`] ?? []).map((j) => ({ ...j, repo: name, repoFull: `${owner}/${name}`, kind: kind(j) }));
+    const js = (data.jobs[`${owner}/${name}`] ?? []).map((j) => ({
+      ...j,
+      repo: name,
+      repoFull: `${owner}/${name}`,
+      kind: kind(j),
+    }));
     const done = js.filter(counted);
     const pass = done.filter((j) => j.kind === "success").length;
     // Waiting jobs belong to the queue, not to history. Running ones lead the list.
     const ran = js.filter((j) => j.kind !== "queued").sort((a, b) => (b.kind === "running") - (a.kind === "running"));
     const started = ran.filter((j) => j.startedAt); // got a runner: these are the results worth a glance
     return {
-      name, url, jobs: js, ran, started,
+      name,
+      url,
+      jobs: js,
+      ran,
+      started,
       running: js.filter((j) => j.kind === "running").length,
       queued: js.filter((j) => j.kind === "queued").length,
       last: started[0] ?? ran[0] ?? js[0],
       passRate: done.length ? pass / done.length : NaN,
       runP50: median(done.map(runMs).filter((x) => x > 0)),
-      waitP50: median(js.filter((j) => j.startedAt).map(waitMs).filter((x) => x >= 0)),
+      waitP50: median(
+        js
+          .filter((j) => j.startedAt)
+          .map(waitMs)
+          .filter((x) => x >= 0),
+      ),
       lastAt: js.length ? Math.max(...js.map((j) => t(j.createdAt))) : -Infinity,
     };
   });
@@ -218,20 +279,36 @@ export function buildModel(data, now, windowMs, history = []) {
     .sort((a, b) => (b.running + b.queued > 0) - (a.running + a.queued > 0) || b.lastAt - a.lastAt);
   const quietRepos = repos.filter((r) => !r.jobs.length);
 
-  const lastFinished = all.filter(counted).reduce((best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best), null);
+  const lastFinished = all
+    .filter(counted)
+    .reduce((best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best), null);
   const runningCount = targets.reduce((n, T) => n + T.runningCount, 0);
   const outdated = staleRuns(all);
   const stale = {
     runs: outdated,
     jobs: outdated.reduce((n, r) => n + r.queued.length + r.running.length, 0),
     // Bay time the queued ones would have taken.
-    freesMs: outdated.flatMap((r) => r.queued).reduce((sum, j) => { const d = expected(j); return sum + (Number.isFinite(d) ? d : UNKNOWN_RUN); }, 0),
+    freesMs: outdated
+      .flatMap((r) => r.queued)
+      .reduce((sum, j) => {
+        const d = expected(j);
+        return sum + (Number.isFinite(d) ? d : UNKNOWN_RUN);
+      }, 0),
   };
   const queueCount = targets.reduce((n, T) => n + T.queue.length, 0);
   return {
     loading: !data.github.checkedAt,
     multi: targets.length > 1,
-    targets, from, metrics, activeRepos, quietRepos, expected,
-    runningCount, queueCount, totalSlots, lastFinished, stale,
+    targets,
+    from,
+    metrics,
+    activeRepos,
+    quietRepos,
+    expected,
+    runningCount,
+    queueCount,
+    totalSlots,
+    lastFinished,
+    stale,
   };
 }

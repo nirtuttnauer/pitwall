@@ -6,7 +6,9 @@ export const isKubeName = (s) => typeof s === "string" && /^[a-z0-9]([a-z0-9-]{0
 
 /** → { hosts, namespace, pod } for a running job, or throws with a reason worth showing. */
 export function runnerPodFor(state, jobId) {
-  const job = Object.values(state.jobs).flat().find((j) => j.id === jobId);
+  const job = Object.values(state.jobs)
+    .flat()
+    .find((j) => j.id === jobId);
   if (!job) throw new Error("Unknown job.");
   if (job.status !== "in_progress" || !job.runner) throw new Error("That job isn't running on a runner right now.");
   for (const t of state.targets) {

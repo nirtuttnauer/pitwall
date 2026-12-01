@@ -15,7 +15,8 @@ const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").repla
 /** Kubernetes quantities -> millicores / bytes */
 export function cpuM(q) {
   if (q == null) return NaN;
-  const s = String(q), n = parseFloat(s);
+  const s = String(q),
+    n = parseFloat(s);
   if (s.endsWith("n")) return n / 1e6;
   if (s.endsWith("u")) return n / 1e3;
   if (s.endsWith("m")) return n;
@@ -33,7 +34,13 @@ export function bytes(q) {
 /** CPU readings kept per runner pod for its graph. */
 const SERIES_MAX = 240;
 
-export const DEFAULTS = { runsPerRepo: 30, piEveryMs: 15_000, fullEveryMs: 5 * 60_000, ghEveryMs: 15_000, rateFloor: 50 };
+export const DEFAULTS = {
+  runsPerRepo: 30,
+  piEveryMs: 15_000,
+  fullEveryMs: 5 * 60_000,
+  ghEveryMs: 15_000,
+  rateFloor: 50,
+};
 
 class RateLimited extends Error {
   constructor(until) {
@@ -50,24 +57,60 @@ class RateLimited extends Error {
 export function historyRecord(repo, j, usage, seen = {}) {
   const t = (s) => (s ? Date.parse(s) : null);
   return {
-    id: j.id, repo, name: j.name, branch: j.branch, sha: j.sha ?? null, target: j.targetId, attempt: j.attempt ?? 1,
-    result: j.conclusion, failed: j.steps.find((s) => s.conclusion === "failure")?.name ?? null,
+    id: j.id,
+    repo,
+    name: j.name,
+    branch: j.branch,
+    sha: j.sha ?? null,
+    target: j.targetId,
+    attempt: j.attempt ?? 1,
+    result: j.conclusion,
+    failed: j.steps.find((s) => s.conclusion === "failure")?.name ?? null,
     // A re-run keeps the first attempt's creation time; its own wait starts when it was re-queued,
     // which GitHub doesn't report, so it is counted from its start (a wait of zero, not a negative one).
-    created: t(j.startedAt) !== null && t(j.startedAt) < t(j.createdAt) ? t(j.startedAt) : t(j.createdAt), started: t(j.startedAt), completed: t(j.completedAt),
+    created: t(j.startedAt) !== null && t(j.startedAt) < t(j.createdAt) ? t(j.startedAt) : t(j.createdAt),
+    started: t(j.startedAt),
+    completed: t(j.completedAt),
     steps: j.steps.filter((s) => s.ms > 0).map((s) => [s.name, s.ms]),
     ...(Number.isFinite(seen.eta) ? { eta: Math.round(seen.eta) } : {}),
     ...(Number.isFinite(seen.baysBusy) ? { baysBusy: seen.baysBusy } : {}),
-    ...(usage ? { cpuAvg: Math.round(usage.cpuSum / usage.n), cpuPeak: Math.round(usage.cpuPeak), memPeak: Math.round(usage.memPeak) } : {}),
+    ...(usage
+      ? {
+          cpuAvg: Math.round(usage.cpuSum / usage.n),
+          cpuPeak: Math.round(usage.cpuPeak),
+          memPeak: Math.round(usage.memPeak),
+        }
+      : {}),
   };
 }
 
-export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, now = Date.now, headers = {}, repoCache = {}, onRepos, recorded = [], onHistory, getHistory, onHealth, ...opts }) {
+export function createPoller({
+  piSnapshot,
+  ghToken,
+  getConfig,
+  fetch = globalThis.fetch,
+  now = Date.now,
+  headers = {},
+  repoCache = {},
+  onRepos,
+  recorded = [],
+  onHistory,
+  getHistory,
+  onHealth,
+  ...opts
+}) {
   const cfg = { ...DEFAULTS, ...opts };
   const state = {
     targets: [], // one entry per enabled target, in config order
     // warning: some repos failed but others loaded; pausedUntil: waiting out GitHub's rate limit
-    github: { ok: false, error: "Not checked yet", warning: null, checkedAt: null, rateRemaining: null, pausedUntil: null },
+    github: {
+      ok: false,
+      error: "Not checked yet",
+      warning: null,
+      checkedAt: null,
+      rateRemaining: null,
+      pausedUntil: null,
+    },
     repos: [], // union across targets: { owner, name, url, targetIds }
     jobs: {}, // "owner/name" -> [job]
   };
@@ -83,9 +126,20 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
 
   function blankTarget(t) {
     return {
-      id: t.id, name: t.name, label: t.label, hosts: t.hosts, slotsPerNode: t.slotsPerNode,
-      ok: false, error: null, checkedAt: null, host: null,
-      nodes: [], pods: [], vitals: null, runnerCpuM: NaN, repos: cache[t.id] ?? [],
+      id: t.id,
+      name: t.name,
+      label: t.label,
+      hosts: t.hosts,
+      slotsPerNode: t.slotsPerNode,
+      ok: false,
+      error: null,
+      checkedAt: null,
+      host: null,
+      nodes: [],
+      pods: [],
+      vitals: null,
+      runnerCpuM: NaN,
+      repos: cache[t.id] ?? [],
     };
   }
 
@@ -107,7 +161,9 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
       const [owner, name] = new URL(s.spec.githubConfigUrl).pathname.split("/").filter(Boolean);
       return { owner, name, url: s.spec.githubConfigUrl };
     };
-    const repos = data.ars.items.map(repoOf).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    const repos = data.ars.items
+      .map(repoOf)
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
     const nsToRepo = Object.fromEntries(data.ars.items.map((s) => [s.metadata.namespace, repoOf(s).name]));
     // What one runner pod reserves: pod-level resources, else the sum of its containers.
     const runnerCpuM = Math.max(
@@ -115,17 +171,26 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
       ...data.ars.items.map((s) => {
         const spec = s.spec.template?.spec ?? {};
         const pod = cpuM(spec.resources?.requests?.cpu);
-        return Number.isFinite(pod) ? pod : (spec.containers ?? []).reduce((sum, c) => sum + (cpuM(c.resources?.requests?.cpu) || 0), 0);
+        return Number.isFinite(pod)
+          ? pod
+          : (spec.containers ?? []).reduce((sum, c) => sum + (cpuM(c.resources?.requests?.cpu) || 0), 0);
       }),
     );
-    const usage = Object.fromEntries((data.nodeMetrics?.items ?? []).map((m) => [m.metadata.name, { cpuM: cpuM(m.usage.cpu), mem: bytes(m.usage.memory) }]));
+    const usage = Object.fromEntries(
+      (data.nodeMetrics?.items ?? []).map((m) => [
+        m.metadata.name,
+        { cpuM: cpuM(m.usage.cpu), mem: bytes(m.usage.memory) },
+      ]),
+    );
     const nodes = data.nodes.items
       .map((n) => ({
         name: n.metadata.name,
         cpuM: cpuM(n.status.allocatable.cpu),
         mem: bytes(n.status.allocatable.memory),
         ready: (n.status.conditions ?? []).some((c) => c.type === "Ready" && c.status === "True"),
-        control: Object.keys(n.metadata.labels ?? {}).some((l) => /node-role\.kubernetes\.io\/(control-plane|master)/.test(l)),
+        control: Object.keys(n.metadata.labels ?? {}).some((l) =>
+          /node-role\.kubernetes\.io\/(control-plane|master)/.test(l),
+        ),
         arch: n.metadata.labels?.["kubernetes.io/arch"],
         schedulable: !n.spec.unschedulable,
         usage: usage[n.metadata.name] ?? null,
@@ -135,12 +200,19 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     const podUse = Object.fromEntries(
       (data.podMetrics?.items ?? []).map((m) => [
         m.metadata.name,
-        { cpuM: m.containers.reduce((s, c) => s + (cpuM(c.usage.cpu) || 0), 0), mem: m.containers.reduce((s, c) => s + (bytes(c.usage.memory) || 0), 0) },
+        {
+          cpuM: m.containers.reduce((s, c) => s + (cpuM(c.usage.cpu) || 0), 0),
+          mem: m.containers.reduce((s, c) => s + (bytes(c.usage.memory) || 0), 0),
+        },
       ]),
     );
     for (const [name, u] of Object.entries(podUse)) {
       const s = usageByRunner.get(name) ?? { n: 0, cpuSum: 0, cpuPeak: 0, memPeak: 0, seen: 0, series: [] };
-      s.n++; s.cpuSum += u.cpuM; s.cpuPeak = Math.max(s.cpuPeak, u.cpuM); s.memPeak = Math.max(s.memPeak, u.mem); s.seen = now();
+      s.n++;
+      s.cpuSum += u.cpuM;
+      s.cpuPeak = Math.max(s.cpuPeak, u.cpuM);
+      s.memPeak = Math.max(s.memPeak, u.mem);
+      s.seen = now();
       // The recent CPU readings, for the small graph on the bay card (the last couple of hours at most).
       s.series.push(Math.round(u.cpuM));
       if (s.series.length > SERIES_MAX) s.series.shift();
@@ -155,9 +227,21 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         phase: p.status.phase,
         node: p.spec.nodeName || null,
         startedAt: p.status.startTime || p.metadata.creationTimestamp,
-        usage: podUse[p.metadata.name] ? { ...podUse[p.metadata.name], cpuSeries: [...(usageByRunner.get(p.metadata.name)?.series ?? [])] } : null,
+        usage: podUse[p.metadata.name]
+          ? { ...podUse[p.metadata.name], cpuSeries: [...(usageByRunner.get(p.metadata.name)?.series ?? [])] }
+          : null,
       }));
-    Object.assign(t, { ok: true, error: null, checkedAt: now(), host, nodes, pods, vitals: data.vitals ?? null, runnerCpuM, repos });
+    Object.assign(t, {
+      ok: true,
+      error: null,
+      checkedAt: now(),
+      host,
+      nodes,
+      pods,
+      vitals: data.vitals ?? null,
+      runnerCpuM,
+      repos,
+    });
     if (JSON.stringify(cache[t.id]) !== JSON.stringify(repos)) {
       cache[t.id] = repos;
       onRepos?.(cache);
@@ -246,12 +330,19 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     if (!token) token = (await ghToken()).trim();
     const res = await fetch(`https://api.github.com${path}`, {
       method,
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...headers },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        ...headers,
+      },
     });
     if (res.status === 401) token = null;
     if (!res.ok) {
       let message = "";
-      try { message = (await res.json()).message ?? ""; } catch {}
+      try {
+        message = (await res.json()).message ?? "";
+      } catch {}
       throw new Error(message || `GitHub ${res.status}`);
     }
   }
@@ -278,7 +369,8 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     const prByBranch = new Map();
     try {
       const pulls = await gh(`/repos/${owner}/${name}/pulls?state=all&sort=updated&direction=desc&per_page=50`);
-      for (const p of pulls.reverse()) if (p.head?.repo?.full_name === `${owner}/${name}`) prByBranch.set(p.head.ref, p.number);
+      for (const p of pulls.reverse())
+        if (p.head?.repo?.full_name === `${owner}/${name}`) prByBranch.set(p.head.ref, p.number);
     } catch (e) {
       if (e instanceof RateLimited) throw e; // otherwise the page just lists these runs by branch
     }
@@ -306,7 +398,12 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         createdAt: j.created_at || r.created_at,
         // GitHub stamps started_at on jobs that never got a runner (cancelled or skipped while
         // queued: no runner, no steps). Those never started.
-        startedAt: j.status === "queued" || j.status === "waiting" || (j.status === "completed" && !j.runner_name && !(j.steps || []).length) ? null : j.started_at,
+        startedAt:
+          j.status === "queued" ||
+          j.status === "waiting" ||
+          (j.status === "completed" && !j.runner_name && !(j.steps || []).length)
+            ? null
+            : j.started_at,
         completedAt: j.completed_at,
         runner: j.runner_name || null,
         url: j.html_url,
@@ -314,7 +411,9 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
         steps: (j.steps || [])
           .filter((s) => !/^(Post |Complete job)/.test(s.name))
           .map((s) => ({
-            name: stepName(s.name), status: s.status, conclusion: s.conclusion,
+            name: stepName(s.name),
+            status: s.status,
+            conclusion: s.conclusion,
             at: s.started_at || null, // lets the log viewer file each log line under its step
             ms: s.started_at && s.completed_at ? Date.parse(s.completed_at) - Date.parse(s.started_at) : null,
           })),
@@ -345,7 +444,12 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
       for (const j of jobs) {
         if (j.status !== "completed" || j.conclusion === "skipped" || !j.completedAt || inHistory.has(j.id)) continue;
         inHistory.add(j.id);
-        fresh.push(historyRecord(repo, j, j.runner ? usageByRunner.get(j.runner) : null, { eta: firstEta.get(j.id), baysBusy: busyAtStart.get(j.id) }));
+        fresh.push(
+          historyRecord(repo, j, j.runner ? usageByRunner.get(j.runner) : null, {
+            eta: firstEta.get(j.id),
+            baysBusy: busyAtStart.get(j.id),
+          }),
+        );
         firstEta.delete(j.id);
         busyAtStart.delete(j.id);
         if (j.runner) usageByRunner.delete(j.runner);
@@ -355,7 +459,8 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     if (fresh.length) onHistory?.(fresh);
   }
 
-  const pausedMessage = (until) => `GitHub's hourly request limit is nearly used up. Pitwall will try again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
+  const pausedMessage = (until) =>
+    `GitHub's hourly request limit is nearly used up. Pitwall will try again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
 
   async function pollGitHub() {
     if (!state.repos.length) {
@@ -374,7 +479,9 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
       const key = `${r.owner}/${r.name}`;
       if (limited) return [key, state.jobs[key] ?? []];
       try {
-        const labelToTarget = new Map(state.targets.filter((t) => r.targetIds.includes(t.id)).map((t) => [t.label, t.id]));
+        const labelToTarget = new Map(
+          state.targets.filter((t) => r.targetIds.includes(t.id)).map((t) => [t.label, t.id]),
+        );
         const jobs = (await repoJobs(r))
           .map((j) => {
             const label = j.labels.find((l) => labelToTarget.has(l));
@@ -396,13 +503,25 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     }
     const base = { ...state.github, checkedAt: now() };
     if (limited) state.github = { ...base, ok: false, error: pausedMessage(limited.until), warning: null };
-    else if (failed.length === state.repos.length) state.github = { ...base, ok: false, error: failed[0].error, warning: null };
-    else if (failed.length) state.github = { ...base, ok: true, error: null, warning: `Couldn't refresh ${failed.map((f) => f.name).join(", ")} (${failed[0].error}). Showing the last data for ${failed.length > 1 ? "them" : "it"}.` };
+    else if (failed.length === state.repos.length)
+      state.github = { ...base, ok: false, error: failed[0].error, warning: null };
+    else if (failed.length)
+      state.github = {
+        ...base,
+        ok: true,
+        error: null,
+        warning: `Couldn't refresh ${failed.map((f) => f.name).join(", ")} (${failed[0].error}). Showing the last data for ${failed.length > 1 ? "them" : "it"}.`,
+      };
     else state.github = { ...base, ok: true, error: null, warning: null };
     trackEstimates();
     recordFinished();
     // Nearly out of allowance: stop early and leave the rest for the user's own `gh` use.
-    if (!limited && state.github.rateRemaining !== null && state.github.rateRemaining < cfg.rateFloor && rateReset > now()) {
+    if (
+      !limited &&
+      state.github.rateRemaining !== null &&
+      state.github.rateRemaining < cfg.rateFloor &&
+      rateReset > now()
+    ) {
       state.github.pausedUntil = rateReset;
       state.github.warning = pausedMessage(rateReset);
     }
@@ -415,14 +534,20 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
   function every(key, ms, fn) {
     const tick = async () => {
       clearTimeout(timers[key]);
-      try { await fn(); } finally { if (!stopped) timers[key] = setTimeout(tick, ms()); }
+      try {
+        await fn();
+      } finally {
+        if (!stopped) timers[key] = setTimeout(tick, ms());
+      }
     };
     return tick;
   }
   // Ask a target half as often when nothing is running or waiting there, or when its host is
   // overloaded: each snapshot is a handful of kubectl processes it could do without.
   const piInterval = () => {
-    const active = state.targets.some((t) => t.pods.length) || Object.values(state.jobs).some((jobs) => jobs.some((j) => j.status !== "completed"));
+    const active =
+      state.targets.some((t) => t.pods.length) ||
+      Object.values(state.jobs).some((jobs) => jobs.some((j) => j.status !== "completed"));
     const strained = state.targets.some((t) => t.vitals && t.vitals.load / t.vitals.cpus > 2);
     return active && !strained ? cfg.piEveryMs : cfg.piEveryMs * 2;
   };

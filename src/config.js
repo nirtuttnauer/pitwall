@@ -11,7 +11,14 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const emptyConfig = () => ({ targets: [] });
 
 export function newTarget() {
-  return { id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, name: "", hosts: [], label: "", slotsPerNode: null, enabled: true };
+  return {
+    id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    name: "",
+    hosts: [],
+    label: "",
+    slotsPerNode: null,
+    enabled: true,
+  };
 }
 
 /** Returns { config, errors } — config is cleaned up; errors maps "index.field" to a message. */
@@ -25,19 +32,28 @@ export function validateConfig(input) {
       .filter(Boolean);
     const out = {
       id: /^[A-Za-z0-9_-]{1,40}$/.test(t.id ?? "") && !seen.has(t.id) ? t.id : newTarget().id,
-      name: String(t.name ?? "").trim().slice(0, 40),
+      name: String(t.name ?? "")
+        .trim()
+        .slice(0, 40),
       hosts,
       label: String(t.label ?? "").trim(),
-      slotsPerNode: t.slotsPerNode === null || t.slotsPerNode === "" || t.slotsPerNode === undefined ? null : Number(t.slotsPerNode),
+      slotsPerNode:
+        t.slotsPerNode === null || t.slotsPerNode === "" || t.slotsPerNode === undefined
+          ? null
+          : Number(t.slotsPerNode),
       enabled: t.enabled !== false,
     };
     seen.add(out.id);
     if (!out.name) errors[`${i}.name`] = "Give it a name.";
     if (!hosts.length) errors[`${i}.hosts`] = "Add at least one SSH host.";
     else if (hosts.length > 4) errors[`${i}.hosts`] = "Up to 4 hosts.";
-    else if (!hosts.every((h) => HOST.test(h))) errors[`${i}.hosts`] = "Use SSH aliases or host names, like my-pi or me@my-pi.local.";
+    else if (!hosts.every((h) => HOST.test(h)))
+      errors[`${i}.hosts`] = "Use SSH aliases or host names, like my-pi or me@my-pi.local.";
     if (!LABEL.test(out.label)) errors[`${i}.label`] = "The runs-on label, like pi-k3s.";
-    if (out.slotsPerNode !== null && !(Number.isInteger(out.slotsPerNode) && out.slotsPerNode >= 1 && out.slotsPerNode <= 32)) {
+    if (
+      out.slotsPerNode !== null &&
+      !(Number.isInteger(out.slotsPerNode) && out.slotsPerNode >= 1 && out.slotsPerNode <= 32)
+    ) {
       errors[`${i}.slotsPerNode`] = "A whole number from 1 to 32, or leave empty for automatic.";
     }
     return out;

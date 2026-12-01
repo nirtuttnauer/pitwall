@@ -6,7 +6,8 @@ function show(error: unknown) {
   if (!root || root.childElementCount) return; // the app is on screen; leave it be
   const text = error instanceof Error ? `${error.message}\n\n${error.stack ?? ""}` : String(error);
   const box = document.createElement("pre");
-  box.style.cssText = "margin:0;padding:56px 28px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text;cursor:text";
+  box.style.cssText =
+    "margin:0;padding:56px 28px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;user-select:text;-webkit-user-select:text;cursor:text";
   box.textContent = `Pitwall couldn't start.\n\n${text}`;
   root.append(box);
 }

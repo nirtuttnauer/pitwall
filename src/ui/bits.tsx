@@ -32,14 +32,27 @@ const KIND_BADGE: Record<Kind, string> = {
 };
 
 export function StatusBadge({ kind, className }: { kind: Kind; className?: string }) {
-  return <Badge variant="outline" className={cn(KIND_BADGE[kind], className)}>{label(kind)}</Badge>;
+  return (
+    <Badge variant="outline" className={cn(KIND_BADGE[kind], className)}>
+      {label(kind)}
+    </Badge>
+  );
 }
 
 /** A link to github.com that opens in the default browser, also from inside the app. */
 export function ExtLink({ href, className, children, ...rest }: ComponentProps<"a"> & { href: string }) {
   return (
-    <a href={href} target="_blank" rel="noreferrer" className={cn("underline-offset-4 hover:underline", className)}
-      onClick={(e) => { e.stopPropagation(); openExternal(e, href); }} {...rest}>
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={cn("underline-offset-4 hover:underline", className)}
+      onClick={(e) => {
+        e.stopPropagation();
+        openExternal(e, href);
+      }}
+      {...rest}
+    >
       {children}
     </a>
   );
@@ -50,21 +63,53 @@ const ACT_LABEL = { rerunJob: "Re-run", rerunFailed: "Re-run failed", cancelRun:
 const ACT_ICON = { log: ScrollText, cancelRun: CircleStop, rerunJob: RotateCw, rerunFailed: RotateCw };
 
 /** icon: draw it as a quiet icon button (its name is in the tooltip); a cancel waiting for its second click still spells itself out. */
-export function ActionButton({ action, job, className, icon }: { action: keyof typeof ACT_LABEL; job: Job; className?: string; icon?: boolean }) {
+export function ActionButton({
+  action,
+  job,
+  className,
+  icon,
+}: {
+  action: keyof typeof ACT_LABEL;
+  job: Job;
+  className?: string;
+  icon?: boolean;
+}) {
   const { pending, armed } = useStore();
   const id = action === "cancelRun" || action === "rerunFailed" ? job.runId : job.id; // these two act on the whole run
   const key = `${action}:${id}`;
   if (pending[key]) return <span className="text-xs whitespace-nowrap text-muted-foreground">{pending[key]}</span>;
   const isArmed = armed === key;
   const text = isArmed ? "Really cancel?" : action === "log" && job.kind === "running" ? "Live log" : ACT_LABEL[action];
-  const run = (e: React.MouseEvent) => { e.stopPropagation(); if (action === "log") openLog(job); else act(action, job.repoFull, id); };
+  const run = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (action === "log") openLog(job);
+    else act(action, job.repoFull, id);
+  };
   if (icon && !isArmed) {
     const Icon = ACT_ICON[action];
-    return <Button size="icon-sm" variant="ghost" className={cn("text-muted-foreground", className)} aria-label={text} title={text} data-log={action === "log" || undefined} onClick={run}><Icon /></Button>;
+    return (
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className={cn("text-muted-foreground", className)}
+        aria-label={text}
+        title={text}
+        data-log={action === "log" || undefined}
+        onClick={run}
+      >
+        <Icon />
+      </Button>
+    );
   }
   return (
-    <Button size="xs" variant={isArmed ? "destructive" : "outline"} className={className} data-armed={isArmed || undefined} data-log={action === "log" || undefined}
-      onClick={run}>
+    <Button
+      size="xs"
+      variant={isArmed ? "destructive" : "outline"}
+      className={className}
+      data-armed={isArmed || undefined}
+      data-log={action === "log" || undefined}
+      onClick={run}
+    >
       {text}
     </Button>
   );
@@ -73,9 +118,21 @@ export function ActionButton({ action, job, className, icon }: { action: keyof t
 export function JobActions({ job }: { job: Job }) {
   // A log exists for any job that got a runner and has finished.
   const log = job.startedAt && job.completedAt ? <ActionButton action="log" job={job} /> : null;
-  if (job.kind === "failure" || job.kind === "cancelled") return <>{log}<ActionButton action="rerunJob" job={job} /></>;
+  if (job.kind === "failure" || job.kind === "cancelled")
+    return (
+      <>
+        {log}
+        <ActionButton action="rerunJob" job={job} />
+      </>
+    );
   if (job.kind === "success") return log;
-  if (job.kind === "running") return <>{job.runner && <ActionButton action="log" job={job} />}<ActionButton action="cancelRun" job={job} /></>;
+  if (job.kind === "running")
+    return (
+      <>
+        {job.runner && <ActionButton action="log" job={job} />}
+        <ActionButton action="cancelRun" job={job} />
+      </>
+    );
   if (job.kind === "queued") return <ActionButton action="cancelRun" job={job} />;
   return null;
 }
@@ -89,20 +146,47 @@ export function Reason({ job }: { job: Job }) {
     flaky: "The same job passed on the same commit",
     broken: "It failed at the same step on the commit before, too",
   };
-  return <span title={TITLE[why]} className="shrink-0 rounded-md border px-1.5 text-[11px] leading-[18px] text-muted-foreground">{REASON_LABEL[why]}</span>;
+  return (
+    <span
+      title={TITLE[why]}
+      className="shrink-0 rounded-md border px-1.5 text-[11px] leading-[18px] text-muted-foreground"
+    >
+      {REASON_LABEL[why]}
+    </span>
+  );
 }
 
 /** The key that focuses a search field, shown inside it while it is empty. */
 export function KeyHint({ show, className }: { show: boolean; className?: string }) {
   if (!show) return null;
-  return <kbd aria-hidden="true" className={cn("pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border bg-muted px-1 font-mono text-[10px] leading-4 text-muted-foreground", className)}>/</kbd>;
+  return (
+    <kbd
+      aria-hidden="true"
+      className={cn(
+        "pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border bg-muted px-1 font-mono text-[10px] leading-4 text-muted-foreground",
+        className,
+      )}
+    >
+      /
+    </kbd>
+  );
 }
 
 /** A job's pull request (or branch) as a small link that opens its row on the Pull requests screen. */
 export function ChangeChip({ job, className }: { job: Job; className?: string }) {
   return (
-    <button type="button" title="Open on the Pull requests screen" onClick={(e) => { e.stopPropagation(); openPullRequest(job); }}
-      className={cn("max-w-full shrink truncate rounded-md px-1 py-px font-mono text-xs text-muted-foreground underline-offset-4 hover:bg-accent hover:text-foreground hover:underline", className)}>
+    <button
+      type="button"
+      title="Open on the Pull requests screen"
+      onClick={(e) => {
+        e.stopPropagation();
+        openPullRequest(job);
+      }}
+      className={cn(
+        "max-w-full shrink truncate rounded-md px-1 py-px font-mono text-xs text-muted-foreground underline-offset-4 hover:bg-accent hover:text-foreground hover:underline",
+        className,
+      )}
+    >
       {job.pr ? `#${job.pr}` : job.branch}
     </button>
   );
@@ -118,7 +202,17 @@ export function Helmet({ className }: { className?: string }) {
 }
 
 /** A section: a heading above its content, the same on every screen. */
-export function Section({ title, note, action, children }: { title: string; note?: ReactNode; action?: ReactNode; children: ReactNode }) {
+export function Section({
+  title,
+  note,
+  action,
+  children,
+}: {
+  title: string;
+  note?: ReactNode;
+  action?: ReactNode;
+  children: ReactNode;
+}) {
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <div className="flex min-h-7 items-center gap-2">
@@ -136,7 +230,10 @@ export function Legend({ className }: { className?: string }) {
   return (
     <div className={cn("flex gap-3 text-xs text-muted-foreground", className)} aria-hidden="true">
       {kinds.map((k) => (
-        <span key={k} className="inline-flex items-center gap-1.5"><i className={cn("size-2.5 rounded-[3px]", KIND_FILL[k])} />{label(k)}</span>
+        <span key={k} className="inline-flex items-center gap-1.5">
+          <i className={cn("size-2.5 rounded-[3px]", KIND_FILL[k])} />
+          {label(k)}
+        </span>
       ))}
     </div>
   );
