@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { ago, approx, dur } from "../format.js";
 import { ExtLink, label } from "./bits";
+import { startsIn } from "./changes";
 import type { Model } from "./types";
 
 export function StatCard({ title, value, note, tone }: { title: ReactNode; value: ReactNode; note?: ReactNode; tone?: string }) {
@@ -41,16 +42,14 @@ export function Headline({ m, now }: { m: Model; now: number }) {
   if (m.loading) {
     return <div className={grid}>{m.targets.some((T) => T.ok) ? busy : <Placeholder />}<Placeholder /><Placeholder /><Placeholder /></div>;
   }
-  const next = q.length ? Math.min(...q.map((x) => x.startsAt)) : 0;
+  const next = q.length ? q.reduce((a, b) => (b.startsAt < a.startsAt ? b : a)) : null;
   const oldest = q.length ? Math.min(...q.map((x) => x.since)) : 0;
   const wait = now - oldest;
   const last = m.lastFinished;
-  // With every bay busy, a start "now" really means "whenever one finishes".
-  const starts = next - now < 45e3 ? (free > 0 ? "next up" : "starts when a bay frees up") : `starts in ~${approx(next - now)}`;
   return (
     <div className={grid}>
       {busy}
-      <StatCard title={q.length === 1 ? "Job waiting" : "Jobs waiting"} value={q.length} note={q.length ? starts : "the queue is empty"} />
+      <StatCard title={q.length === 1 ? "Job waiting" : "Jobs waiting"} value={q.length} note={next ? startsIn(next, now, free <= 0).replace(/^in /, "next starts in ") : "the queue is empty"} />
       <StatCard title="Longest wait" value={q.length ? (wait >= 60e3 ? approx(wait) : dur(wait)) : "—"}
         note={q.length ? `${q[0].job.repo} · ${q[0].job.name}` : "nothing is waiting"} />
       {last ? (

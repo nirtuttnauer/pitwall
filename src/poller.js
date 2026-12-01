@@ -6,6 +6,8 @@
 //   ghToken()         -> string            a GitHub token (from `gh auth token`)
 //   getConfig()       -> { targets }       the targets to watch (see config.js)
 
+import { buildModel } from "./model.js";
+
 /** "Run actions/checkout@3d3c…" -> "actions/checkout" */
 const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").replace(/^Run (\S+?)@v[\d.]+$/, "$1");
 
@@ -40,7 +42,8 @@ class RateLimited extends Error {
  * A finished job as kept in history: small, flat, times in ms.
  * usage is the runner pod's sampled CPU (millicores) and memory (bytes), when it was seen running.
  */
-export function historyRecord(repo, j, usage) {
+/** seen: { eta, baysBusy } — the start time first predicted for it, and how many bays were busy when it started. */
+export function historyRecord(repo, j, usage, seen = {}) {
   const t = (s) => (s ? Date.parse(s) : null);
   return {
     id: j.id, repo, name: j.name, branch: j.branch, sha: j.sha ?? null, target: j.targetId, attempt: j.attempt ?? 1,
@@ -49,11 +52,13 @@ export function historyRecord(repo, j, usage) {
     // which GitHub doesn't report, so it is counted from its start (a wait of zero, not a negative one).
     created: t(j.startedAt) !== null && t(j.startedAt) < t(j.createdAt) ? t(j.startedAt) : t(j.createdAt), started: t(j.startedAt), completed: t(j.completedAt),
     steps: j.steps.filter((s) => s.ms > 0).map((s) => [s.name, s.ms]),
+    ...(Number.isFinite(seen.eta) ? { eta: Math.round(seen.eta) } : {}),
+    ...(Number.isFinite(seen.baysBusy) ? { baysBusy: seen.baysBusy } : {}),
     ...(usage ? { cpuAvg: Math.round(usage.cpuSum / usage.n), cpuPeak: Math.round(usage.cpuPeak), memPeak: Math.round(usage.memPeak) } : {}),
   };
 }
 
-export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, now = Date.now, headers = {}, repoCache = {}, onRepos, recorded = [], onHistory, ...opts }) {
+export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThis.fetch, now = Date.now, headers = {}, repoCache = {}, onRepos, recorded = [], onHistory, getHistory, ...opts }) {
   const cfg = { ...DEFAULTS, ...opts };
   const state = {
     targets: [], // one entry per enabled target, in config order
@@ -65,6 +70,8 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
   const cache = { ...repoCache }; // targetId -> repos, so GitHub can start before the first SSH returns
   const usageByRunner = new Map(); // runner pod name -> CPU/memory samples while it ran
   const inHistory = new Set(recorded); // job ids already written to history
+  const firstEta = new Map(); // job id -> the start time predicted when it was first seen waiting
+  const busyAtStart = new Map(); // job id -> bays busy on its target when it was first seen running
   const shapes = new Map(); // targetId -> { ars, nodes, at }: the slow-changing part of its last full snapshot
 
   // ---------- Targets ----------
@@ -304,6 +311,19 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     return perRun.flat().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   }
 
+  /** Note what was predicted for waiting jobs and how busy the bays were when jobs started, for history. */
+  function trackEstimates() {
+    const jobs = Object.values(state.jobs).flat();
+    const m = buildModel(state, now(), 6 * 3600_000, getHistory?.() ?? []);
+    for (const T of m.targets) for (const q of T.queue) if (!firstEta.has(q.job.id)) firstEta.set(q.job.id, q.startsAt);
+    for (const j of jobs) {
+      if (j.status !== "in_progress" || busyAtStart.has(j.id)) continue;
+      busyAtStart.set(j.id, jobs.filter((x) => x.status === "in_progress" && x.targetId === j.targetId).length);
+    }
+    const ids = new Set(jobs.map((j) => j.id));
+    for (const map of [firstEta, busyAtStart]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);
+  }
+
   /** Hand each newly finished job to history once, with its runner's sampled usage. */
   function recordFinished() {
     const fresh = [];
@@ -311,7 +331,9 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
       for (const j of jobs) {
         if (j.status !== "completed" || j.conclusion === "skipped" || !j.completedAt || inHistory.has(j.id)) continue;
         inHistory.add(j.id);
-        fresh.push(historyRecord(repo, j, j.runner ? usageByRunner.get(j.runner) : null));
+        fresh.push(historyRecord(repo, j, j.runner ? usageByRunner.get(j.runner) : null, { eta: firstEta.get(j.id), baysBusy: busyAtStart.get(j.id) }));
+        firstEta.delete(j.id);
+        busyAtStart.delete(j.id);
         if (j.runner) usageByRunner.delete(j.runner);
       }
     }
@@ -363,6 +385,7 @@ export function createPoller({ piSnapshot, ghToken, getConfig, fetch = globalThi
     else if (failed.length === state.repos.length) state.github = { ...base, ok: false, error: failed[0].error, warning: null };
     else if (failed.length) state.github = { ...base, ok: true, error: null, warning: `Couldn't refresh ${failed.map((f) => f.name).join(", ")} (${failed[0].error}). Showing the last data for ${failed.length > 1 ? "them" : "it"}.` };
     else state.github = { ...base, ok: true, error: null, warning: null };
+    trackEstimates();
     recordFinished();
     // Nearly out of allowance: stop early and leave the rest for the user's own `gh` use.
     if (!limited && state.github.rateRemaining !== null && state.github.rateRemaining < cfg.rateFloor && rateReset > now()) {

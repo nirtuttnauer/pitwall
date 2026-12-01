@@ -135,3 +135,33 @@ test("repos with activity come first; ones without jobs fold away", () => {
   assert.deepEqual(m.quietRepos.map((r) => r.name), ["quiet"]);
   assert.equal(m.activeRepos[0].passRate, 1);
 });
+
+test("a run is outdated once a newer run of the same workflow exists for the same pull request", () => {
+  const line = { pr: 7, branch: "fix/a", workflow: "CI", event: "pull_request" };
+  const old1 = queued({ runId: 10, ...line }), old2 = running({ runId: 10, ...line });
+  const done = job({ runId: 11, ...line }); // finished: nothing left to cancel
+  const newest = queued({ runId: 12, ...line });
+  const otherWorkflow = queued({ runId: 9, ...line, workflow: "Deploy" }); // the only run of its workflow
+  const pushRun = queued({ runId: 8, ...line, event: "push" }); // a different trigger is a different line of work
+  const otherPr = queued({ runId: 5, pr: 8, branch: "fix/b", workflow: "CI", event: "pull_request" });
+  const m = buildModel(state([target()], [old1, old2, done, newest, otherWorkflow, pushRun, otherPr, job({ runId: 1 }), job({ runId: 2 })]), NOW, HOUR6);
+  assert.deepEqual(m.stale.runs.map((r) => r.runId), [10]);
+  assert.equal(m.stale.jobs, 2);
+  assert.equal(m.stale.runs[0].queued.length, 1);
+  assert.equal(m.stale.freesMs, 10 * MIN, "one queued job of a typical 10 minutes");
+});
+
+test("start estimates carry a range from how quick and slow the jobs have been", () => {
+  // History: this job has taken 8, 10 and 20 minutes. One bay, busy with a job started now.
+  const record = (id, minutes) => ({ id, repo: "acme/app", name: "build", result: "success", created: T0, started: T0, completed: T0 + minutes * MIN });
+  const active = running({ runner: "r-1", startedAt: new Date(NOW).toISOString() });
+  const q1 = queued({ createdAt: new Date(NOW - 2 * MIN).toISOString() });
+  const q2 = queued({ createdAt: new Date(NOW - 1 * MIN).toISOString() });
+  const t = target({ slotsPerNode: 1, pods: [{ name: "r-1", repo: "app", phase: "Running", node: "n1", startedAt: iso(0) }] });
+  const m = buildModel(state([t], [active, q1, q2]), NOW, HOUR6, [record(901, 8), record(902, 10), record(903, 20)]);
+  const [a, b] = m.targets[0].queue;
+  assert.equal(a.startsAt, NOW + 10 * MIN, "the typical run, from stored history");
+  assert.ok(a.startsLow < a.startsAt && a.startsAt < a.startsHigh, "quick and slow runs bracket it");
+  assert.ok(b.startsHigh - b.startsLow > a.startsHigh - a.startsLow, "uncertainty adds up down the queue");
+  assert.equal(a.lane, 0);
+});

@@ -178,6 +178,9 @@ const View = memo(function View({ ins, now }: { ins: Data; now: number }) {
         <Trend title="Typical wait" pick={(s) => s.waitP50} fmt={dur} higherIsBetter={false} ins={ins} />
         <Trend title="Typical run" pick={(s) => s.runP50} fmt={dur} higherIsBetter={false} ins={ins} />
       </div>
+      {ins.etaError.jobs >= 5 && (
+        <p className="-mt-3 text-xs text-muted-foreground">Start estimates in the queue were off by a typical {dur(ins.etaError.typical)}, over {ins.etaError.jobs} jobs that waited.</p>
+      )}
       <Section title="Day by day" note={`last ${days.length} days`}>
         <Card><CardContent>
           <div className="grid gap-6 @3xl/main:grid-cols-3">

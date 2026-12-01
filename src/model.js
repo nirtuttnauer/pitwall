@@ -46,18 +46,54 @@ function nodeSlots(target, node) {
   return target.runnerCpuM > 0 ? Math.max(1, Math.floor((node.cpuM * 0.95) / target.runnerCpuM)) : 1;
 }
 
-export function buildModel(data, now, windowMs) {
+/** With no run time on record, assume a job takes this long. */
+const UNKNOWN_RUN = 10 * 60e3;
+
+/**
+ * Runs still waiting or running although a newer run of the same workflow exists for the
+ * same pull request (or branch): their commit has been replaced, so their result won't matter.
+ * → [{ runId, repo, repoFull, branch, pr, title, queued, running }], oldest first.
+ */
+export function staleRuns(jobs) {
+  const lines = new Map(); // one line of work -> its runs
+  for (const j of jobs) {
+    const key = `${j.repoFull}#${j.pr ?? `branch:${j.branch}`}#${j.workflow}#${j.event}`;
+    const runs = lines.get(key) ?? lines.set(key, new Map()).get(key);
+    (runs.get(j.runId) ?? runs.set(j.runId, []).get(j.runId)).push(j);
+  }
+  const stale = [];
+  for (const runs of lines.values()) {
+    const newest = Math.max(...runs.keys()); // run ids only grow
+    for (const [runId, js] of runs) {
+      const queued = js.filter((j) => j.kind === "queued"), running = js.filter((j) => j.kind === "running");
+      if (runId === newest || !(queued.length + running.length)) continue;
+      const j = js[0];
+      stale.push({ runId, repo: j.repo, repoFull: j.repoFull, branch: j.branch, pr: j.pr ?? null, title: j.title, queued, running });
+    }
+  }
+  return stale.sort((a, b) => a.runId - b.runId);
+}
+
+/** history: finished-job records (see historyRecord in poller.js); they sharpen the run-time estimates. */
+export function buildModel(data, now, windowMs, history = []) {
   const all = Object.entries(data.jobs).flatMap(([full, js]) => js.map((j) => ({ ...j, repo: full.split("/")[1], repoFull: full, kind: kind(j) })));
 
-  // Typical run time per job name, falling back to the repo's, for ETAs.
+  // Run times per job name, falling back to the repo's, for estimates. Stored history has
+  // more of them than the runs GitHub still lists, so it comes first.
   const runsBy = new Map();
-  for (const j of all) {
-    if (!counted(j)) continue;
-    const d = runMs(j);
-    if (!(d > 0)) continue;
-    for (const k of [`${j.repo}::${j.name}`, j.repo]) (runsBy.get(k) ?? runsBy.set(k, []).get(k)).push(d);
+  const note = (repo, name, d) => { for (const k of [`${repo}::${name}`, repo]) (runsBy.get(k) ?? runsBy.set(k, []).get(k)).push(d); };
+  const inHistory = new Set();
+  for (const r of history) {
+    inHistory.add(r.id);
+    const d = r.completed - r.started;
+    if (r.started && d > 0 && (r.result === "success" || r.result === "failure")) note(r.repo.split("/")[1], r.name, d);
   }
-  const expected = (j) => median(runsBy.get(`${j.repo}::${j.name}`) ?? runsBy.get(j.repo) ?? []);
+  for (const j of all) {
+    const d = runMs(j);
+    if (counted(j) && d > 0 && !inHistory.has(j.id)) note(j.repo, j.name, d);
+  }
+  /** A job's run time at quantile q of what it has taken before (the median unless asked). */
+  const expected = (j, q = 0.5) => quantile(runsBy.get(`${j.repo}::${j.name}`) ?? runsBy.get(j.repo) ?? [], q);
   const lastDone = all.filter((j) => j.completedAt).reduce((m, j) => Math.max(m, t(j.completedAt)), NaN);
   const from = now - windowMs;
 
@@ -100,20 +136,24 @@ export function buildModel(data, now, windowMs) {
     const bays = nodes.flatMap((n) => n.bays);
     const slots = bays.length; // a target that's down offers none
 
-    // Queue, oldest first: each queued job takes the next bay to free up.
-    const freeAt = bays.length
-      ? bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (Number.isFinite(b.expected) ? b.expected : 10 * 60e3))))
-      : [now];
-    const queue = jobs
-      .filter((j) => j.kind === "queued")
-      .sort((a, b) => t(a.createdAt) - t(b.createdAt))
-      .map((j) => {
-        const i = freeAt.indexOf(Math.min(...freeAt));
-        const startsAt = freeAt[i];
-        const exp = expected(j);
-        freeAt[i] = startsAt + (Number.isFinite(exp) ? exp : 10 * 60e3);
-        return { job: j, since: t(j.createdAt), startsAt };
+    // Queue, oldest first: each queued job takes the next bay to free up. Played three times,
+    // with every job at its quick, typical and slow run time, to give each start a range.
+    const queued = jobs.filter((j) => j.kind === "queued").sort((a, b) => t(a.createdAt) - t(b.createdAt));
+    const play = (q) => {
+      const run = (j) => { const d = expected(j, q); return Number.isFinite(d) ? d : UNKNOWN_RUN; };
+      const freeAt = bays.length ? bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (b.job ? run(b.job) : UNKNOWN_RUN)))) : [now];
+      return queued.map((j) => {
+        const lane = freeAt.indexOf(Math.min(...freeAt));
+        const at = freeAt[lane];
+        freeAt[lane] = at + run(j);
+        return { at, lane };
       });
+    };
+    const typical = play(0.5), quick = play(0.25), slow = play(0.75);
+    const queue = queued.map((j, k) => ({
+      job: j, since: t(j.createdAt), lane: typical[k].lane,
+      startsAt: typical[k].at, startsLow: Math.min(quick[k].at, typical[k].at), startsHigh: Math.max(slow[k].at, typical[k].at),
+    }));
 
     // Timeline lanes, one per bay. Each job goes to the lane that freed up first; GitHub
     // timestamps can overlap back-to-back jobs by a few seconds, so overlaps never add lanes.
@@ -180,11 +220,18 @@ export function buildModel(data, now, windowMs) {
 
   const lastFinished = all.filter(counted).reduce((best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best), null);
   const runningCount = targets.reduce((n, T) => n + T.runningCount, 0);
+  const outdated = staleRuns(all);
+  const stale = {
+    runs: outdated,
+    jobs: outdated.reduce((n, r) => n + r.queued.length + r.running.length, 0),
+    // Bay time the queued ones would have taken.
+    freesMs: outdated.flatMap((r) => r.queued).reduce((sum, j) => { const d = expected(j); return sum + (Number.isFinite(d) ? d : UNKNOWN_RUN); }, 0),
+  };
   const queueCount = targets.reduce((n, T) => n + T.queue.length, 0);
   return {
     loading: !data.github.checkedAt,
     multi: targets.length > 1,
     targets, from, metrics, activeRepos, quietRepos, expected,
-    runningCount, queueCount, totalSlots, lastFinished,
+    runningCount, queueCount, totalSlots, lastFinished, stale,
   };
 }

@@ -81,6 +81,7 @@ const poller = createPoller({
   piSnapshot,
   ghToken: async () => (await run("gh", ["auth", "token"])).stdout,
   getConfig: () => config,
+  getHistory: () => history,
   headers: { "User-Agent": "pitwall" },
   repoCache,
   onRepos: (cache) => writeFile(REPO_CACHE, JSON.stringify(cache)).catch(() => {}),

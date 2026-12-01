@@ -10,6 +10,7 @@ import { runnerPodFor } from "../livelog.js";
 import { kind, stepInfo, runMs } from "../model.js";
 import { dur } from "../format.js";
 import { saveTheme, savedTheme } from "./theme";
+import { changeKey, changeName, groupChanges, startsIn, type Change } from "./changes";
 import type { Config, Job, LogView, Model, Notify, RawState, Screen, Theme, WindowKey } from "./types";
 
 export const tauri = window.__TAURI__;
@@ -40,6 +41,12 @@ export interface State {
   theme: Theme;
   notify: Notify;
   log: LogView | null;
+  /** Finished-job records, for estimates; refreshed every few minutes. */
+  history: unknown[];
+  /** The pull request (or branch) being followed: a key from changeKey(), or null. */
+  followed: string | null;
+  /** Outdated runs are being cancelled. */
+  sweeping: boolean;
   update: { version: string; busy: boolean; failed: boolean } | null;
   /** The last manual "check for updates". */
   updateCheck: "idle" | "checking" | "current" | "failed";
@@ -62,6 +69,9 @@ let state: State = {
   theme: savedTheme(),
   notify: ((n) => (n === "failures" || n === "off" ? n : "all"))(saved.get("pitwall:notify", "all")),
   log: null,
+  history: [],
+  followed: saved.get("pitwall:followed", "") || null,
+  sweeping: false,
   update: null,
   updateCheck: "idle",
   demo: false,
@@ -132,6 +142,7 @@ async function tauriSource(): Promise<Source> {
     piSnapshot: (hosts: string[], { full = true } = {}) => invoke("pi_snapshot", { hosts, full }),
     ghToken: () => invoke("gh_token"),
     getConfig: () => state.config,
+    getHistory: () => history,
     recorded: history.map((r) => r.id),
     onHistory: (records: any[]) => {
       history.push(...records);
@@ -205,6 +216,9 @@ export async function start() {
   const first = !config.targets.length ? { screen: "settings" as Screen, targetDialog: "new" as const } : {};
   set({ config, demo: !!demo, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
   source.begin?.();
+  const loadHistory = () => source.readHistory().then((history) => set({ history })).catch(() => {});
+  loadHistory();
+  setInterval(loadHistory, 5 * 60_000);
   setupNotifications();
   checkForUpdate();
   setInterval(checkForUpdate, 6 * 3600_000);
@@ -330,6 +344,25 @@ export async function openLog(job: Job) {
 }
 export const closeLog = () => set({ log: null });
 
+/** Cancel every outdated run, one at a time, then let the next poll show the shorter queue. */
+export async function sweep(runs: { repoFull: string; runId: number }[]) {
+  set({ sweeping: true, error: null });
+  let failed = 0, reason = "";
+  for (const r of runs) {
+    try { await source.doAction({ action: "cancelRun", repo: r.repoFull, id: r.runId }); } catch (e: any) { failed++; reason = String(e?.message ?? e); }
+  }
+  set({ sweeping: false });
+  if (failed) showError(`Couldn't cancel ${failed} of ${runs.length} outdated runs: ${reason}`);
+}
+
+export function setFollowed(followed: string | null) {
+  saved.set("pitwall:followed", followed ?? "");
+  set({ followed });
+  lastChrome = "";
+  lastPanel = "";
+  sendPanel();
+}
+
 /** Open a link in the default browser; inside the app a plain link would load in the window. */
 export function openExternal(e: { preventDefault: () => void }, url: string) {
   if (!tauri) return;
@@ -339,6 +372,30 @@ export function openExternal(e: { preventDefault: () => void }, url: string) {
 
 // ---------- Menu bar: title, right-click menu, panel (app only) ----------
 
+/** The followed pull request with its latest run, if it still has jobs GitHub lists. */
+export function followedChange(m: Model, followed: string | null): Change | null {
+  if (!followed) return null;
+  return groupChanges(m.activeRepos.flatMap((r) => r.jobs)).find((c) => c.key === followed) ?? null;
+}
+
+/** Where the followed pull request stands, in a few words: for the menu bar and the panel. */
+export function followedStatus(m: Model, c: Change, now: number): string {
+  const run = c.runs[0];
+  if (run.kind === "running") return "running";
+  if (run.kind !== "queued") return { failure: "failed", success: "passed", cancelled: "cancelled" }[run.kind];
+  // Its place among the waiting pushes, and when its first job should start.
+  const queue = m.targets.flatMap((T) => T.queue.map((q) => ({ q, busy: T.runningCount >= T.slots })));
+  const pushes = [...new Set(queue.map((x) => x.q.job.runId))];
+  const first = queue.filter((x) => x.q.job.runId === run.id).sort((a, b) => a.q.startsAt - b.q.startsAt)[0];
+  const place = pushes.indexOf(run.id) + 1;
+  return first ? `${place} of ${pushes.length} · ${startsIn(first.q, now, first.busy)}` : "waiting";
+}
+
+const followedTitle = (m: Model) => {
+  const c = followedChange(m, state.followed);
+  return c ? `${changeName(c)} · ${followedStatus(m, c, now()).replace(/ · in /, " · ")}`.slice(0, 24) : null;
+};
+
 let lastChrome = "";
 /** The window title, Dock badge and menu bar item follow the queue. */
 export function updateChrome(m: Model) {
@@ -346,27 +403,28 @@ export function updateChrome(m: Model) {
   const runningJobs = m.targets.flatMap((T) => T.nodes.flatMap((n) => n.bays)).flatMap((b) => (b.job ? [`▶ ${b.job.repo} · ${b.job.name}`] : []));
   const queuedJobs = m.targets.flatMap((T) => T.queue).map((q) => `◦ ${q.job.repo} · ${q.job.name}`);
   const lines = [...runningJobs, ...queuedJobs.slice(0, 6), ...(queuedJobs.length > 6 ? [`+ ${queuedJobs.length - 6} more queued`] : [])];
-  const key = `${m.runningCount}/${m.queueCount}/${lines.join("|")}`;
+  const follow = followedTitle(m);
+  const key = `${m.runningCount}/${m.queueCount}/${follow}/${lines.join("|")}`;
   if (key === lastChrome) return;
   lastChrome = key;
   const active = m.runningCount || m.queueCount;
-  tauri.core.invoke("update_tray", { title: active ? `${m.runningCount} · ${m.queueCount}` : "", lines: lines.length ? lines : ["Nothing running"] }).catch(() => {});
+  tauri.core.invoke("update_tray", { title: follow ?? (active ? `${m.runningCount} · ${m.queueCount}` : ""), lines: lines.length ? lines : ["Nothing running"] }).catch(() => {});
   const win = tauri.window.getCurrentWindow();
   win.setTitle(active ? `Pitwall · ${m.runningCount} running · ${m.queueCount} queued` : "Pitwall").catch(() => {});
   win.setBadgeCount(m.queueCount || undefined).catch(() => {});
 }
 
-export interface PanelPayload { data: RawState; windowKey: WindowKey; skew: number }
+export interface PanelPayload { data: RawState; windowKey: WindowKey; skew: number; followed: string | null }
 
 let lastPanel = "";
 /** Feed the menu bar panel whenever a target or GitHub has fresh data. */
 function sendPanel() {
   const { data, windowKey, skew } = state;
   if (!tauri || !data) return;
-  const key = `${windowKey}|${data.github.checkedAt}|${data.targets.map((T) => T.checkedAt).join(",")}`;
+  const key = `${windowKey}|${state.followed}|${data.github.checkedAt}|${data.targets.map((T) => T.checkedAt).join(",")}`;
   if (key === lastPanel) return;
   lastPanel = key;
-  const payload: PanelPayload = { data, windowKey, skew };
+  const payload: PanelPayload = { data, windowKey, skew, followed: state.followed };
   tauri.event.emitTo("panel", "pitwall:panel", payload).catch(() => {});
 }
 
@@ -387,13 +445,33 @@ async function setupNotifications() {
   }
 }
 
+let followedWas: string | null = null; // "<run id>:<state>" of the followed pull request at the previous poll
+
 function notifyFinished(data: RawState) {
   if (!tauri || !data.github.checkedAt) return;
   const first = lastKind.size === 0;
+  const notify = (title: string, body: string) => tauri.core.invoke("plugin:notification|notify", { options: { title, body } }).catch(() => {});
+
+  // The followed pull request gets one notification for its whole run, not one per job.
+  const all = Object.entries(data.jobs).flatMap(([full, jobs]) => jobs.map((j) => ({ ...j, repoFull: full, repo: full.split("/")[1], kind: kind(j) }) as Job));
+  const followed = state.followed ? groupChanges(all).find((c) => c.key === state.followed) : undefined;
+  const run = followed?.runs[0];
+  const quiet = new Set(run?.jobs.map((j) => j.id));
+  if (followed && run) {
+    const was = followedWas, is = `${run.id}:${run.kind}`;
+    followedWas = is;
+    const wasActive = was === `${run.id}:running` || was === `${run.id}:queued`;
+    if (!first && notifyReady && wasActive && (run.kind === "success" || run.kind === "failure" || run.kind === "cancelled")) {
+      const failed = run.jobs.filter((j) => j.kind === "failure").map((j) => j.name);
+      notify(`${{ success: "Passed", failure: "Failed", cancelled: "Cancelled" }[run.kind]}: ${followed.repo} ${changeName(followed)}`, failed.length ? `Failed: ${failed.join(", ")}` : run.title);
+    }
+  }
+
   for (const [full, jobs] of Object.entries(data.jobs)) {
     for (const j of jobs) {
       const k = kind(j), prev = lastKind.get(j.id);
       lastKind.set(j.id, k);
+      if (quiet.has(j.id)) continue;
       if (first || !notifyReady || state.notify === "off" || !(prev === "running" || prev === "queued")) continue;
       if (k !== "failure" && !(k === "success" && state.notify === "all")) continue;
       const failedAt = stepInfo(j)?.failed;

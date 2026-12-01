@@ -1,0 +1,58 @@
+// Jobs grouped by the change that triggered them: a pull request, or a branch that was
+// pushed to without one. Shared by the Pull requests screen, the menu bar and notifications.
+
+import { approx } from "../format.js";
+import type { Job, Kind, QueueItem } from "./types";
+
+export type RunKind = "running" | "queued" | "failure" | "success" | "cancelled";
+/** One workflow run: the jobs a single push started. */
+export interface Run { id: number; title: string; at: number; jobs: Job[]; kind: RunKind }
+export interface Change { key: string; repo: string; repoFull: string; branch: string; pr: number | null; runs: Run[] }
+
+/** A run's overall state: anything still moving wins, then failure, then success. */
+export function rollup(jobs: Job[]): RunKind {
+  const has = (k: Kind) => jobs.some((j) => j.kind === k);
+  if (has("running")) return "running";
+  if (has("queued")) return "queued";
+  if (has("failure")) return "failure";
+  return has("success") ? "success" : "cancelled";
+}
+
+export const changeKey = (j: { repoFull: string; pr?: number | null; branch: string }) => `${j.repoFull}#${j.pr ?? `branch:${j.branch}`}`;
+
+/** Newest change first; within a change, newest run first. */
+export function groupChanges(jobs: Job[]): Change[] {
+  const changes = new Map<string, Change & { byRun: Map<number, Run> }>();
+  for (const j of jobs) {
+    const key = changeKey(j);
+    let c = changes.get(key);
+    if (!c) changes.set(key, (c = { key, repo: j.repo, repoFull: j.repoFull, branch: j.branch, pr: j.pr ?? null, runs: [], byRun: new Map() }));
+    let run = c.byRun.get(j.runId);
+    if (!run) {
+      run = { id: j.runId, title: j.title, at: Date.parse(j.createdAt), jobs: [], kind: "cancelled" };
+      c.byRun.set(j.runId, run);
+      c.runs.push(run);
+    }
+    run.jobs.push(j);
+    run.at = Math.min(run.at, Date.parse(j.createdAt));
+  }
+  for (const c of changes.values()) {
+    for (const r of c.runs) r.kind = rollup(r.jobs);
+    c.runs.sort((a, b) => b.at - a.at);
+  }
+  return [...changes.values()].sort((a, b) => b.runs[0].at - a.runs[0].at);
+}
+
+export const changeName = (c: Change) => (c.pr ? `#${c.pr}` : c.branch);
+
+/**
+ * When a waiting job should start, in words. The range comes from how quick and how slow
+ * the jobs ahead of it have been; a narrow one is given as a single figure.
+ */
+export function startsIn(q: Pick<QueueItem, "startsAt" | "startsLow" | "startsHigh">, now: number, allBusy: boolean) {
+  const d = q.startsAt - now;
+  // With every bay busy, a start "now" really means "whenever one finishes".
+  if (d < 45e3) return allBusy ? "when a bay frees up" : "next up";
+  const low = Math.max(60e3, q.startsLow - now), high = q.startsHigh - now;
+  return high - low < 5 * 60e3 || approx(low) === approx(high) ? `in ~${approx(d)}` : `in ${approx(low)}–${approx(high)}`;
+}

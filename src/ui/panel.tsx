@@ -11,7 +11,8 @@ import { buildModel } from "../model.js";
 import { Timeline, WINDOWS } from "./activity";
 import { useNow } from "./app";
 import { Legend } from "./bits";
-import type { PanelPayload } from "./store";
+import { changeName } from "./changes";
+import { followedChange, followedStatus, type PanelPayload } from "./store";
 import type { Model } from "./types";
 
 const { event, core, window: win, dpi } = window.__TAURI__;
@@ -40,6 +41,7 @@ function Panel() {
   });
 
   const m = feed ? (buildModel(feed.data, now, WINDOWS[feed.windowKey]) as unknown as Model) : null;
+  const follow = m && feed ? followedChange(m, feed.followed) : null;
   return (
     <div ref={root} className="grid gap-3 rounded-2xl border bg-background p-3.5" style={{ width: WIDTH }}>
       {m && (
@@ -47,6 +49,13 @@ function Panel() {
           <b className="text-2xl font-semibold tracking-tight tabular-nums">{m.loading ? "…" : m.queueCount}</b>
           <span className="text-sm text-muted-foreground">{m.queueCount === 1 ? "job in the queue" : "jobs in the queue"}</span>
         </header>
+      )}
+      {follow && m && (
+        <div className="flex items-baseline gap-2 px-1 text-xs">
+          <b className="shrink-0 font-semibold">{follow.repo} {changeName(follow)}</b>
+          <span className="truncate text-muted-foreground">{follow.runs[0].title}</span>
+          <span className="ml-auto shrink-0 font-medium">{followedStatus(m, follow, now)}</span>
+        </div>
       )}
       {m ? (
         <Card className="py-4"><CardContent className="px-4"><Timeline m={m} now={now} interactive={false} /></CardContent></Card>

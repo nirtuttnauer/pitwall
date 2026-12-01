@@ -117,8 +117,12 @@ export function buildInsights(history, now, days = 30) {
     .sort((a, b) => b.cpuAvg - a.cpuAvg);
 
   const first = history.reduce((m, r) => Math.min(m, r.completed ?? Infinity), Infinity);
+  // How far off the first start estimate was, for jobs that waited with one on record.
+  const misses = inRange.filter((r) => Number.isFinite(r.eta) && r.started).map((r) => Math.abs(r.started - r.eta));
+  const etaError = { typical: median(misses), jobs: misses.length };
+
   return {
-    days, from, total: summary(inRange), recent, before, half,
+    days, from, total: summary(inRange), recent, before, half, etaError,
     daily, flaky, steps, hours, usage,
     daysOfData: Number.isFinite(first) ? Math.max(1, Math.round((today - startOfDay(Math.max(first, from))) / DAY) + 1) : 0,
   };

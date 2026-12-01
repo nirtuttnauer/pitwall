@@ -20,6 +20,7 @@ export interface Job {
   completedAt: string | null;
   url: string;
   branch: string;
+  workflow?: string;
   title: string;
   /** The pull request the run belongs to, when GitHub reports one. */
   pr?: number | null;
@@ -61,7 +62,10 @@ export interface NodeInfo {
   bays: Bay[];
 }
 
-export interface QueueItem { job: Job; since: number; startsAt: number }
+/** A waiting job, the bay expected to take it, and when: typical, and the quick-to-slow range. */
+export interface QueueItem { job: Job; since: number; lane: number; startsAt: number; startsLow: number; startsHigh: number }
+/** A run whose commit has been replaced by a newer run of the same workflow. */
+export interface StaleRun { runId: number; repo: string; repoFull: string; branch: string; pr: number | null; title: string; queued: Job[]; running: Job[] }
 export interface Span { job: Job; start: number; end: number }
 
 export interface Target {
@@ -117,6 +121,8 @@ export interface Model {
   queueCount: number;
   totalSlots: number;
   lastFinished: Job | null;
+  /** Outdated runs still taking up the queue, and the bay time their waiting jobs would use. */
+  stale: { runs: StaleRun[]; jobs: number; freesMs: number };
 }
 
 export interface GitHubState { ok: boolean; checkedAt?: number; error?: string; warning?: string; rateRemaining?: number }
@@ -160,6 +166,8 @@ export interface Insights {
   days: number;
   half: number;
   daysOfData: number;
+  /** How far off first start estimates were: the typical miss in ms, over how many jobs. */
+  etaError: { typical: number; jobs: number };
   total: Summary;
   recent: Summary;
   before: Summary;

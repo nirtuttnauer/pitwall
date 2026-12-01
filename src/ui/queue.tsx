@@ -2,7 +2,11 @@
 
 import { cn } from "@/lib/utils";
 import { approx } from "../format.js";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { ExtLink } from "./bits";
+import { startsIn } from "./changes";
+import { sweep, useStore } from "./store";
 import type { Model, QueueItem } from "./types";
 
 function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now: number }) {
@@ -29,15 +33,12 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
               </div>
               <div className="mt-0.5 truncate text-xs text-muted-foreground" title={j.event.replace("_", " ")}>{j.title}</div>
               <ul className="mt-2 grid gap-1 border-t border-dashed pt-2">
-                {items.map(({ job, startsAt }) => {
-                  const d = startsAt - now;
-                  return (
-                    <li key={job.id} className="flex justify-between gap-3 text-xs whitespace-nowrap">
-                      <ExtLink href={job.url} className="min-w-0 truncate">{job.name}</ExtLink>
-                      <span className="shrink-0 text-muted-foreground">{d < 45e3 ? (allBusy ? "when a bay frees up" : "next up") : `starts in ~${approx(d)}`}</span>
-                    </li>
-                  );
-                })}
+                {items.map((item) => (
+                  <li key={item.job.id} className="flex justify-between gap-3 text-xs whitespace-nowrap">
+                    <ExtLink href={item.job.url} className="min-w-0 truncate">{item.job.name}</ExtLink>
+                    <span className="shrink-0 text-muted-foreground">{startsIn(item, now, allBusy)}</span>
+                  </li>
+                ))}
               </ul>
             </div>
           </li>
@@ -57,10 +58,45 @@ export function queueSummary(m: Model) {
   return `${m.queueCount} job${m.queueCount === 1 ? "" : "s"} from ${pushes} push${pushes === 1 ? "" : "es"}`;
 }
 
+/** Outdated runs: what they cost, and one confirmed action to cancel them all. */
+function Sweeper({ m }: { m: Model }) {
+  const { sweeping } = useStore();
+  const [confirming, setConfirming] = useState(false);
+  const { runs, jobs, freesMs } = m.stale;
+  if (!runs.length) return null;
+  return (
+    <div className="mx-4 mb-3 grid gap-2.5 rounded-lg border border-run/40 bg-run/10 px-3.5 py-3 text-xs">
+      <div className="flex items-start justify-between gap-3">
+        <p><b className="font-semibold">{jobs} job{jobs === 1 ? " is" : "s are"} for outdated commits.</b>{" "}
+          <span className="text-muted-foreground">Newer pushes replaced them{freesMs > 0 ? `; cancelling frees about ${approx(freesMs)} of bay time` : ""}.</span></p>
+        {!confirming && <Button size="xs" variant="outline" className="shrink-0" disabled={sweeping} onClick={() => setConfirming(true)}>{sweeping ? "Cancelling…" : "Cancel outdated"}</Button>}
+      </div>
+      {confirming && (
+        <>
+          <ul className="grid gap-1 border-t border-run/30 pt-2.5">
+            {runs.map((r) => (
+              <li key={r.runId} className="flex justify-between gap-3 whitespace-nowrap">
+                <span className="min-w-0 truncate"><b className="font-medium">{r.repo}</b> {r.pr ? `#${r.pr}` : <span className="font-mono">{r.branch}</span>} · {r.title}</span>
+                <span className="shrink-0 text-muted-foreground">{r.queued.length + r.running.length} job{r.queued.length + r.running.length === 1 ? "" : "s"}</span>
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end gap-2">
+            <Button size="xs" variant="outline" onClick={() => setConfirming(false)}>Keep them</Button>
+            <Button size="xs" variant="destructive" onClick={() => { setConfirming(false); sweep(runs); }}>Cancel {runs.length} run{runs.length === 1 ? "" : "s"}</Button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 export function Queue({ m, now }: { m: Model; now: number }) {
   if (m.loading) return <Empty title="Loading the queue…" note="Waiting for GitHub's first answer." />;
-  if (!m.queueCount) return <Empty title="Nothing waiting" note="New jobs start as soon as a bay is free." />;
+  if (!m.queueCount && !m.stale.runs.length) return <Empty title="Nothing waiting" note="New jobs start as soon as a bay is free." />;
   return (
+    <>
+    <Sweeper m={m} />
     <div className="border-t">
       {m.targets.filter((T) => T.queue.length).map((T) => (
         <div key={T.id}>
@@ -69,5 +105,6 @@ export function Queue({ m, now }: { m: Model; now: number }) {
         </div>
       ))}
     </div>
+    </>
   );
 }

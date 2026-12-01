@@ -181,7 +181,7 @@ function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?
 export function App() {
   const s = useStore();
   const now = useNow(s.skew);
-  const m = useMemo(() => (s.data ? (buildModel(s.data, now, WINDOWS[s.windowKey]) as unknown as Model) : null), [s.data, now, s.windowKey]);
+  const m = useMemo(() => (s.data ? (buildModel(s.data, now, WINDOWS[s.windowKey], s.history as never[]) as unknown as Model) : null), [s.data, now, s.windowKey, s.history]);
   const wide = useMedia("(min-width: 1180px)");
 
   useEffect(() => { if (m) updateChrome(m); }, [m]);
