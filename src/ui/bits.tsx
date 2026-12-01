@@ -1,6 +1,7 @@
 // Small pieces every screen uses: status badges, external links, job action buttons.
 
 import type { ComponentProps, ReactNode } from "react";
+import { CircleStop, RotateCw, ScrollText } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -46,16 +47,25 @@ export function ExtLink({ href, className, children, ...rest }: ComponentProps<"
 
 const ACT_LABEL = { rerunJob: "Re-run", rerunFailed: "Re-run failed", cancelRun: "Cancel run", log: "Log" };
 
-export function ActionButton({ action, job, className }: { action: keyof typeof ACT_LABEL; job: Job; className?: string }) {
+const ACT_ICON = { log: ScrollText, cancelRun: CircleStop, rerunJob: RotateCw, rerunFailed: RotateCw };
+
+/** icon: draw it as a quiet icon button (its name is in the tooltip); a cancel waiting for its second click still spells itself out. */
+export function ActionButton({ action, job, className, icon }: { action: keyof typeof ACT_LABEL; job: Job; className?: string; icon?: boolean }) {
   const { pending, armed } = useStore();
   const id = action === "cancelRun" || action === "rerunFailed" ? job.runId : job.id; // these two act on the whole run
   const key = `${action}:${id}`;
   if (pending[key]) return <span className="text-xs whitespace-nowrap text-muted-foreground">{pending[key]}</span>;
   const isArmed = armed === key;
+  const text = isArmed ? "Really cancel?" : action === "log" && job.kind === "running" ? "Live log" : ACT_LABEL[action];
+  const run = (e: React.MouseEvent) => { e.stopPropagation(); if (action === "log") openLog(job); else act(action, job.repoFull, id); };
+  if (icon && !isArmed) {
+    const Icon = ACT_ICON[action];
+    return <Button size="icon-sm" variant="ghost" className={cn("text-muted-foreground", className)} aria-label={text} title={text} data-log={action === "log" || undefined} onClick={run}><Icon /></Button>;
+  }
   return (
     <Button size="xs" variant={isArmed ? "destructive" : "outline"} className={className} data-armed={isArmed || undefined} data-log={action === "log" || undefined}
-      onClick={(e) => { e.stopPropagation(); if (action === "log") openLog(job); else act(action, job.repoFull, id); }}>
-      {isArmed ? "Really cancel?" : action === "log" && job.kind === "running" ? "Live log" : ACT_LABEL[action]}
+      onClick={run}>
+      {text}
     </Button>
   );
 }

@@ -1,6 +1,6 @@
 // Runners: each node with its vitals, and a card for every bay that has a runner in it.
 
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,61 +42,78 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
   );
 }
 
+/** One of the three facts along the bottom of a bay card. */
+function Fact({ label, value, note, tone }: { label: string; value: React.ReactNode; note?: React.ReactNode; tone?: string }) {
+  return (
+    <div className="min-w-0 px-5 py-3">
+      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className={cn("mt-0.5 truncate text-[15px] leading-tight font-semibold tabular-nums", tone)}>{value}</div>
+      {note && <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums">{note}</div>}
+    </div>
+  );
+}
+
+/**
+ * A bay with a runner in it. It reads top to bottom as three answers: whose job this is,
+ * how far along it is, and when the bay will be free.
+ */
 function BayCard({ b, i, loading, now }: { b: Bay; i: number; loading: boolean; now: number }) {
   const j = b.job;
   const st = j ? stepInfo(j) : null;
   const elapsed = now - b.since;
   const known = Number.isFinite(b.expected) && b.expected > 0;
   const over = known && elapsed > b.expected;
+  const left = b.expected - elapsed;
   const u = b.pod?.usage;
   return (
-    <Card className="gap-4 py-4">
-      <CardHeader className="gap-1 px-5">
-        <CardDescription className="flex items-center gap-2 text-xs">
-          <span className="font-semibold tracking-wider uppercase">Bay {i + 1}</span>
-          <span className="inline-flex items-center gap-1.5 text-run-ink"><i className="size-1.5 animate-pulse rounded-full bg-run" />{j ? "Running" : "Starting"}</span>
-        </CardDescription>
-        <CardTitle className="truncate text-lg leading-snug">
-          {j ? <ExtLink href={j.url}>{j.name}</ExtLink> : <span className="text-muted-foreground">{loading ? "Loading job…" : "Starting runner…"}</span>}
-        </CardTitle>
-        <CardAction className="font-mono text-2xl leading-none font-medium text-run-ink tabular-nums">{clock(elapsed)}</CardAction>
-      </CardHeader>
-      <CardContent className="grid gap-3 px-5">
-        <div className="flex min-w-0 gap-2 text-xs whitespace-nowrap text-muted-foreground">
-          <span className="font-medium text-foreground">{b.repo}</span>
-          {j ? <ChangeChip job={j} className="-mx-1 max-w-[55%] shrink-0" /> : <span className="max-w-[55%] shrink-0 truncate font-mono">{b.pod?.name}</span>}
-          {j?.pr && <span className="max-w-[40%] shrink-0 truncate font-mono">{j.branch}</span>}
-          {j && <span className="truncate">{j.title}</span>}
+    <Card className="gap-0 overflow-hidden py-0">
+      <div className="grid gap-3.5 px-5 pt-4 pb-5">
+        {/* Whose: bay, repo, pull request; the two actions sit quietly on the right. */}
+        <div className="flex h-6 items-center gap-2 text-xs text-muted-foreground">
+          <i className="size-1.5 shrink-0 animate-pulse rounded-full bg-run" aria-hidden="true" />
+          <span className="shrink-0 font-semibold tracking-wider uppercase">Bay {i + 1}</span>
+          <span className="shrink-0 font-medium text-foreground">{b.repo}</span>
+          {j && <ChangeChip job={j} className="-mx-1" />}
+          {j && (
+            <span className="-mr-2 ml-auto flex shrink-0 items-center has-[[data-armed]]:mr-0">
+              {j.runner && <ActionButton action="log" job={j} icon />}
+              <ActionButton action="cancelRun" job={j} icon />
+            </span>
+          )}
         </div>
-        {st?.current && (
-          <div className="flex min-w-0 items-baseline gap-2 text-sm whitespace-nowrap">
-            <span className="text-xs text-run-ink tabular-nums">{st.currentIndex + 1}/{st.total}</span>
-            <span className="truncate">{st.current}</span>
+        <div className="min-w-0">
+          <h3 className="truncate text-xl leading-tight font-semibold tracking-tight">
+            {j ? <ExtLink href={j.url}>{j.name}</ExtLink> : <span className="text-muted-foreground">{loading ? "Loading job…" : "Starting runner…"}</span>}
+          </h3>
+          <p className={cn("mt-1 truncate text-[13px] text-muted-foreground", !j && "font-mono text-xs")}>{j ? j.title : b.pod?.name}</p>
+        </div>
+        {/* How far: steps are the truest progress; without them, elapsed against the typical run. */}
+        <div className="grid gap-2">
+          {st ? (
+            <div className="flex h-1.5 gap-[3px]" role="img" aria-label={`Step ${st.currentIndex + 1} of ${st.total}`}>
+              {st.steps.map((s: { name: string; status: string; conclusion: string | null }, k: number) => (
+                <i key={k} title={s.name} className={cn("flex-1 rounded-sm",
+                  s.status === "in_progress" ? "animate-pulse bg-run" : s.conclusion === "failure" ? "bg-fail" : s.status === "completed" ? "bg-run/70" : "bg-run/15")} />
+              ))}
+            </div>
+          ) : (
+            <Progress value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0} className={cn("h-1.5 bg-run/15 [&>div]:bg-run", !known && "animate-pulse")} />
+          )}
+          <div className="flex min-w-0 items-baseline gap-2 text-[13px] whitespace-nowrap">
+            {st?.current
+              ? <><span className="shrink-0 text-run-ink tabular-nums">Step {st.currentIndex + 1} of {st.total}</span><span className="truncate">{st.current}</span></>
+              : <span className="text-muted-foreground">{j ? "Waiting for its first step" : "Picking up a job"}</span>}
           </div>
-        )}
-        {st ? (
-          // Steps are the truest progress; without them, fall back to elapsed against the typical run.
-          <div className="flex h-1.5 gap-[3px]" role="img" aria-label={`Step ${st.currentIndex + 1} of ${st.total}`}>
-            {st.steps.map((s: { name: string; status: string; conclusion: string | null }, k: number) => (
-              <i key={k} title={s.name} className={cn("flex-1 rounded-sm",
-                s.status === "in_progress" ? "animate-pulse bg-run" : s.conclusion === "failure" ? "bg-fail" : s.status === "completed" ? "bg-run/70" : "bg-run/15")} />
-            ))}
-          </div>
-        ) : (
-          <Progress value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0} className={cn("h-1.5 bg-run/15 [&>div]:bg-run", !known && "animate-pulse")} />
-        )}
-      </CardContent>
-      <CardFooter className="justify-between gap-3 px-5 text-xs text-muted-foreground">
-        <span className="truncate tabular-nums" title="This runner pod's CPU and memory right now">
-          {u ? `${(u.cpuM / 1000).toFixed(2)} cores · ${(u.mem / 2 ** 30).toFixed(1)} GB` : ""}
-        </span>
-        <span className="flex items-center gap-3 whitespace-nowrap">
-          <span className={cn("tabular-nums", over && "text-fail-ink")}>
-            {!known ? "no history yet" : over ? `${approx(elapsed - b.expected)} over typical` : `${b.expected - elapsed < 60e3 ? "" : "~"}${approx(b.expected - elapsed)} left`}
-          </span>
-          {j && <span className="flex gap-1.5">{j.runner && <ActionButton action="log" job={j} />}<ActionButton action="cancelRun" job={j} /></span>}
-        </span>
-      </CardFooter>
+        </div>
+      </div>
+      {/* When: how long it has run, how long it should still take, and what it is using. */}
+      <div className="grid grid-cols-3 divide-x border-t bg-muted/40">
+        <Fact label="Running for" value={<span className="font-mono font-medium">{clock(elapsed)}</span>} tone="text-run-ink" />
+        <Fact label={over ? "Over typical by" : "Time left"} tone={over ? "text-fail-ink" : undefined}
+          value={!known ? "—" : over ? approx(elapsed - b.expected) : left < 60e3 ? "under a minute" : `~${approx(left)}`}
+          note={known ? `typically ${approx(b.expected)}` : "no history yet"} />
+        <Fact label="Using now" value={u ? `${(u.cpuM / 1000).toFixed(2)} cores` : "—"} note={u ? `${(u.mem / 2 ** 30).toFixed(1)} GB memory` : undefined} />
+      </div>
     </Card>
   );
 }
