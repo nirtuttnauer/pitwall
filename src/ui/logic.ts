@@ -8,7 +8,7 @@ import * as log from "../log.js";
 import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as whatif from "../whatif.js";
-import type { HealthSample, HistoryRecord, Insights, LogSection, Model, RawState, Step } from "./types";
+import type { Config, HealthSample, HistoryRecord, Insights, LogSection, Model, RawState, Step } from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
 export const REASON_LABEL = reasons.REASON_LABEL as Record<Reason, string>;
@@ -58,3 +58,34 @@ export const replay = whatif.replay as unknown as (
 export const parseHealth = health.parseHealth as unknown as (text: string) => HealthSample[];
 export const healthLines = health.healthLines as unknown as (samples: HealthSample[]) => string[];
 export const pruneHealth = health.pruneHealth as unknown as (samples: HealthSample[], now: number) => HealthSample[];
+
+/** What the poller (poller.js) needs from whoever runs it: here, the desktop app. */
+export interface PollerOptions {
+  piSnapshot: (hosts: string[], opts?: { full?: boolean }) => Promise<unknown>;
+  ghToken: () => Promise<string>;
+  getConfig: () => Config;
+  getHistory: () => HistoryRecord[];
+  /** Ids of the jobs already in history, so none is recorded twice. */
+  recorded: number[];
+  onHistory: (records: HistoryRecord[]) => void;
+  onHealth: (samples: HealthSample[]) => void;
+}
+/** A running poller: its state is what the screens draw. */
+export interface Poller {
+  state: Omit<RawState, "now">;
+  start: () => void;
+  /** The targets changed: read them again now. */
+  reload: () => void;
+  /** Ask GitHub again now, without waiting for the next tick. */
+  refresh: () => Promise<unknown>;
+  /** One GitHub API call with the poller's token. */
+  request: (method: string, path: string) => Promise<unknown>;
+}
+export type CreatePoller = (options: PollerOptions) => Poller;
+
+/** The line-per-record history file (history.js). */
+export interface HistoryFile {
+  parseLines: (text: string) => HistoryRecord[];
+  toLines: (records: HistoryRecord[]) => string[];
+  prune: (records: HistoryRecord[], now: number) => HistoryRecord[];
+}

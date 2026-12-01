@@ -2,7 +2,7 @@
 // pushed to without one. Shared by the Pull requests screen, the menu bar and notifications.
 
 import { approx } from "../format.js";
-import type { Job, Kind, QueueItem } from "./types";
+import type { Job, Kind, Model, QueueItem } from "./types";
 
 export type RunKind = "running" | "queued" | "failure" | "success" | "cancelled";
 /** One workflow run: the jobs a single push started. */
@@ -81,4 +81,23 @@ export function startsIn(
   const time =
     high - low < 5 * 60e3 || approx(low) === approx(high) ? `~${approx(d)}` : `${approx(low)}–${approx(high)}`;
   return short ? time : `in ${time}`;
+}
+
+/** The followed pull request with its latest run, if it still has jobs GitHub lists. */
+export function followedChange(m: Model, followed: string | null): Change | null {
+  if (!followed) return null;
+  return groupChanges(m.activeRepos.flatMap((r) => r.jobs)).find((c) => c.key === followed) ?? null;
+}
+
+/** Where the followed pull request stands, in a few words: for the menu bar and the panel. */
+export function followedStatus(m: Model, c: Change, now: number): string {
+  const run = c.runs[0];
+  if (run.kind === "running") return "running";
+  if (run.kind !== "queued") return { failure: "failed", success: "passed", cancelled: "cancelled" }[run.kind];
+  // Its place among the waiting pushes, and when its first job should start.
+  const queue = m.targets.flatMap((T) => T.queue.map((q) => ({ q, busy: T.runningCount >= T.slots })));
+  const pushes = [...new Set(queue.map((x) => x.q.job.runId))];
+  const first = queue.filter((x) => x.q.job.runId === run.id).sort((a, b) => a.q.startsAt - b.q.startsAt)[0];
+  const place = pushes.indexOf(run.id) + 1;
+  return first ? `${place} of ${pushes.length} · ${startsIn(first.q, now, first.busy)}` : "waiting";
 }

@@ -1,4 +1,5 @@
 // shadcn switches themes with a .dark class; Pitwall follows the system unless told otherwise.
+import { tauri } from "./tauri";
 import type { Theme } from "./types";
 
 const KEY = "pitwall:theme";
@@ -32,4 +33,4 @@ system.addEventListener("change", () => applyTheme());
 window.addEventListener("storage", (e) => {
   if (e.key === KEY) applyTheme();
 });
-if (window.__TAURI__) document.documentElement.classList.add("tauri");
+if (tauri) document.documentElement.classList.add("tauri");

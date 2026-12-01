@@ -277,10 +277,3 @@ export interface HealthSample {
   under?: boolean;
   restarts?: number;
 }
-
-declare global {
-  interface Window {
-    // Tauri's global API (withGlobalTauri); absent in a browser.
-    __TAURI__?: any;
-  }
-}

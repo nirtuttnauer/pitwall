@@ -10,11 +10,13 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Timeline, WINDOWS } from "./activity";
 import { useNow } from "./app";
 import { Legend } from "./bits";
-import { changeName } from "./changes";
+import { changeName, followedChange, followedStatus } from "./changes";
 import { buildModel } from "./logic";
-import { followedChange, followedStatus, type PanelPayload } from "./store";
+import type { PanelPayload } from "./store";
+import { type Tauri, tauri } from "./tauri";
 
-const { event, core, window: win, dpi } = window.__TAURI__;
+// This page only ever runs inside the desktop app.
+const { event, core, window: win, dpi } = tauri as Tauri;
 const WIDTH = 420;
 
 function Panel() {
@@ -23,14 +25,14 @@ function Panel() {
   const root = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const stop = event.listen("pitwall:panel", (e: { payload: PanelPayload }) => setFeed(e.payload));
+    const stop = event.listen<PanelPayload>("pitwall:panel", (e) => setFeed(e.payload));
     event.emit("pitwall:panel-ready"); // ask the main window for what it has now
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") win.getCurrentWindow().hide();
     };
     document.addEventListener("keydown", onKey);
     return () => {
-      stop.then((off: () => void) => off());
+      stop.then((off) => off());
       document.removeEventListener("keydown", onKey);
     };
   }, []);

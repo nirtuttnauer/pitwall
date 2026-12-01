@@ -1,0 +1,56 @@
+// What is on screen and how: the screen, the time window, the queue, the appearance, and the
+// Pull requests screen's own state. The lasting ones are saved between visits.
+
+import { changeKey } from "../changes";
+import { saveTheme } from "../theme";
+import type { Notify, Screen, Theme, WindowKey } from "../types";
+import { resetChrome, sendPanel } from "./chrome";
+import { demo } from "./source";
+import { type State, saved, set, state } from "./state";
+
+export function setWindow(windowKey: WindowKey) {
+  saved.set("pitwall:window", windowKey);
+  set({ windowKey });
+  sendPanel(true);
+}
+export function setScreen(screen: Screen) {
+  if (demo !== "insights" && screen !== "settings") saved.set("pitwall:screen", screen);
+  set({ screen });
+}
+export function setQueueOpen(queueOpen: boolean, remember = true) {
+  if (remember) saved.set("pitwall:rail", queueOpen ? "open" : "closed");
+  set({ queueOpen });
+}
+export const setShortcutsOpen = (shortcutsOpen: boolean) => set({ shortcutsOpen });
+export const setTargetDialog = (targetDialog: State["targetDialog"]) => set({ targetDialog });
+/** Go to Settings, optionally straight into adding a target. */
+export const openSettings = (addTarget = false) =>
+  set({ screen: "settings", ...(addTarget ? { targetDialog: "new" as const } : {}) });
+export function setTheme(theme: Theme) {
+  saveTheme(theme);
+  set({ theme });
+}
+export function setNotify(notify: Notify) {
+  saved.set("pitwall:notify", notify);
+  set({ notify });
+}
+
+export const setQueuePush = (runId: number, open: boolean) =>
+  set({ queuePushes: { ...state.queuePushes, [runId]: open } });
+export const setPrs = (patch: Partial<State["prs"]>) => set({ prs: { ...state.prs, ...patch } });
+export function togglePr(key: string) {
+  const open = state.prs.open.includes(key) ? state.prs.open.filter((k) => k !== key) : [...state.prs.open, key];
+  setPrs({ open });
+}
+/** Jump to a pull request from anywhere: its row is shown, opened and scrolled to. */
+export function openPullRequest(job: { repoFull: string; pr?: number | null; branch: string }) {
+  const key = changeKey(job);
+  set({ screen: "prs", prs: { filter: "all", search: "", open: [...new Set([...state.prs.open, key])], focus: key } });
+}
+
+export function setFollowed(followed: string | null) {
+  saved.set("pitwall:followed", followed ?? "");
+  set({ followed });
+  resetChrome();
+  sendPanel(true);
+}

@@ -1,0 +1,129 @@
+// The app's state, outside React: one object, replaced on every change. Components read it
+// with useStore(); the other files in this folder change it with set().
+
+import { useSyncExternalStore } from "react";
+import { emptyConfig } from "../../config.js";
+import type { Reason } from "../logic";
+import { savedTheme } from "../theme";
+import type {
+  Config,
+  HealthSample,
+  HistoryRecord,
+  LogView,
+  Notify,
+  RawState,
+  Screen,
+  Theme,
+  WindowKey,
+} from "../types";
+
+/** Preferences kept in the browser's storage; unavailable storage (private mode) just means defaults. */
+export const saved = {
+  get: (k: string, d: string) => {
+    try {
+      return localStorage.getItem(k) ?? d;
+    } catch {
+      return d;
+    }
+  },
+  set: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* private mode */
+    }
+  },
+};
+
+export interface State {
+  data: RawState | null;
+  /** The data source's clock minus ours (the demo shifts time). */
+  skew: number;
+  config: Config;
+  serverDown: boolean;
+  /** Why the saved targets could not be read, if they could not. */
+  configError: string | null;
+  error: string | null;
+  /** "action:id" -> label while GitHub catches up. */
+  pending: Record<string, string>;
+  /** The cancel waiting for its second click. */
+  armed: string | null;
+  windowKey: WindowKey;
+  screen: Screen;
+  queueOpen: boolean;
+  /** The target being edited on the Settings screen: its index, or "new". */
+  targetDialog: number | "new" | null;
+  theme: Theme;
+  notify: Notify;
+  log: LogView | null;
+  /** Finished-job records, for estimates; refreshed every few minutes. */
+  history: HistoryRecord[];
+  /** The hosts' health samples, refreshed with history. */
+  health: HealthSample[];
+  /** Why failed jobs failed, where history and health can tell: job id -> "starved" | "flaky" | "broken". */
+  reasons: Record<number, Reason>;
+  /** The Pull requests screen: its filter, search and opened rows, kept while you are elsewhere. */
+  prs: { filter: string; search: string; open: string[]; focus: string | null };
+  /** Queue pushes opened or closed by hand, by run id. Untouched ones follow the default: only the head is open. */
+  queuePushes: Record<number, boolean>;
+  /** The pull request (or branch) being followed: a key from changeKey(), or null. */
+  followed: string | null;
+  /** Outdated runs are being cancelled. */
+  sweeping: boolean;
+  shortcutsOpen: boolean;
+  update: { version: string; busy: boolean; failed: boolean } | null;
+  /** The last manual "check for updates". */
+  updateCheck: "idle" | "checking" | "current" | "failed";
+  demo: boolean;
+}
+
+export let state: State = {
+  data: null,
+  skew: 0,
+  config: emptyConfig() as Config,
+  serverDown: false,
+  configError: null,
+  error: null,
+  pending: {},
+  armed: null,
+  windowKey: saved.get("pitwall:window", "6h") === "24h" ? "24h" : "6h",
+  screen: ((v) => (v === "insights" || v === "prs" ? v : "now"))(saved.get("pitwall:screen", "now")),
+  queueOpen: saved.get("pitwall:rail", "open") === "open",
+  targetDialog: null,
+  theme: savedTheme(),
+  notify: ((n) => (n === "failures" || n === "off" ? n : "all"))(saved.get("pitwall:notify", "all")),
+  log: null,
+  history: [],
+  health: [],
+  reasons: {},
+  prs: { filter: "all", search: "", open: [], focus: null },
+  queuePushes: {},
+  followed: saved.get("pitwall:followed", "") || null,
+  sweeping: false,
+  shortcutsOpen: false,
+  update: null,
+  updateCheck: "idle",
+  demo: false,
+};
+
+const listeners = new Set<() => void>();
+export function set(patch: Partial<State>) {
+  state = { ...state, ...patch };
+  for (const f of listeners) f();
+}
+const subscribe = (f: () => void) => {
+  listeners.add(f);
+  return () => {
+    listeners.delete(f);
+  };
+};
+export const useStore = () => useSyncExternalStore(subscribe, () => state);
+export const now = () => Date.now() + state.skew;
+
+/** Show an error at the top of the screen for a few seconds. */
+export function showError(error: string) {
+  set({ error });
+  setTimeout(() => {
+    if (state.error === error) set({ error: null });
+  }, 10_000);
+}
