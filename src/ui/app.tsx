@@ -21,7 +21,6 @@ import { Stats, Timeline, WINDOWS } from "./activity";
 import { Helmet, Legend, Section } from "./bits";
 import { groupChanges } from "./changes";
 import { LogDialog, ShortcutsDialog } from "./dialogs";
-import { StatusLine } from "./headline";
 import { Insights } from "./insights";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
@@ -155,7 +154,6 @@ function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
   const nodeCount = m.targets.reduce((n, T) => n + T.nodes.length, 0);
   return (
     <>
-      <StatusLine m={m} now={now} />
       <Section title="Runners" note={nodeCount > 1 ? `${nodeCount} nodes` : undefined}><Fleet m={m} now={now} /></Section>
       <Section title="Activity" action={<>
         <Legend className="hidden @2xl/main:flex" />
