@@ -117,16 +117,16 @@ function TargetRow({ t, index, m, onError }: { t: TargetConfig; index: number; m
   return (
     <li className="grid gap-2 border-t px-5 py-4 first:border-t-0">
       <div className="flex items-center gap-3">
-        <i aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", status.dot)} />
+        <i aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 self-start rounded-full", status.dot)} />
         <div className={cn("min-w-0 flex-1", !t.enabled && "opacity-60")}>
           <div className="flex items-baseline gap-2">
             <b className="truncate text-sm font-semibold">{t.name}</b>
             <span className={cn("truncate text-xs", status.tone)}>{status.text}</span>
           </div>
-          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {t.hosts.map((h) => <Badge key={h} variant="outline" className="font-mono font-normal">{h}</Badge>)}
-            <span className="ml-1 whitespace-nowrap">runs-on <span className="font-mono text-foreground/80">{t.label}</span> · {t.slotsPerNode ? `${t.slotsPerNode} bays per node` : "bays sized automatically"}</span>
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {t.hosts.map((h) => <Badge key={h} variant="outline" className="font-mono font-normal text-muted-foreground">{h}</Badge>)}
           </div>
+          <div className="mt-1.5 text-xs text-muted-foreground">runs-on <span className="font-mono text-foreground/80">{t.label}</span> · {t.slotsPerNode ? `${t.slotsPerNode} bays per node` : "bays sized automatically"}</div>
         </div>
         <Switch checked={t.enabled} aria-label={`Watch ${t.name}`} onCheckedChange={(enabled) => save(config.targets.map((x, k) => (k === index ? { ...x, enabled } : x)))} />
         <Button variant="ghost" size="icon-sm" aria-label={`Edit ${t.name}`} onClick={() => setTargetDialog(index)}><Pencil /></Button>

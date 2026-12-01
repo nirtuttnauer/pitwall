@@ -92,6 +92,12 @@ export function Reason({ job }: { job: Job }) {
   return <span title={TITLE[why]} className="shrink-0 rounded-md border px-1.5 text-[11px] leading-[18px] text-muted-foreground">{REASON_LABEL[why]}</span>;
 }
 
+/** The key that focuses a search field, shown inside it while it is empty. */
+export function KeyHint({ show, className }: { show: boolean; className?: string }) {
+  if (!show) return null;
+  return <kbd aria-hidden="true" className={cn("pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border bg-muted px-1 font-mono text-[10px] leading-4 text-muted-foreground", className)}>/</kbd>;
+}
+
 /** A job's pull request (or branch) as a small link that opens its row on the Pull requests screen. */
 export function ChangeChip({ job, className }: { job: Job; className?: string }) {
   return (

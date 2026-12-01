@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
-import { ActionButton, ExtLink, KIND_FILL, StatusBadge, label } from "./bits";
+import { ActionButton, ExtLink, KeyHint, KIND_FILL, StatusBadge, label } from "./bits";
 import { JobRow } from "./repos";
 import { groupChanges, type Change, type Run } from "./changes";
 import { setFollowed, setPrs, togglePr, useStore } from "./store";
@@ -135,7 +135,8 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} placeholder="Search titles, repos, branches ( / )" aria-label="Search pull requests" data-search className="h-8 w-64 bg-card pl-8 text-[13px]" spellCheck={false} />
+          <Input value={search} onChange={(e) => { setSearch(e.target.value); setLimit(PAGE); }} placeholder="Search titles, repos, branches" aria-label="Search pull requests" data-search className="h-8 w-64 bg-card pr-7 pl-8 text-[13px]" spellCheck={false} />
+          <KeyHint show={!search} />
         </div>
         <ToggleGroup type="single" variant="outline" size="sm" value={filter} aria-label="Status of the latest run" onValueChange={(v) => { if (v) { setFilter(v as Filter); setLimit(PAGE); } }}>
           {FILTERS.map(([k, text]) => (

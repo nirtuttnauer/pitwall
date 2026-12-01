@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { dur } from "../format.js";
-import { ExtLink } from "./bits";
+import { ExtLink, KeyHint } from "./bits";
 import { closeLog, setShortcutsOpen, useStore } from "./store";
 import type { LogLine, LogSection } from "./types";
 
@@ -106,6 +106,8 @@ export function LogDialog() {
   const live = !!log?.live;
   const loaded = !!sections;
   const lastWithLines = sections?.findLastIndex((s) => s.lines.length) ?? -1;
+  // GitHub's own cleanup prints last, but the last thing the job itself did is what a reader wants.
+  const lastStep = sections?.findLastIndex((s) => s.lines.length && s.name !== "Clean up") ?? -1;
 
   // A fresh log opens at what went wrong: the steps with errors, or else the last one that printed.
   useEffect(() => {
@@ -113,7 +115,7 @@ export function LogDialog() {
     setAway(false);
     if (!sections) return setOpen(new Set());
     const bad = sections.flatMap((s, i) => (s.errors > 0 || s.conclusion === "failure" ? [i] : []));
-    setOpen(new Set(bad.length ? bad : [lastWithLines]));
+    setOpen(new Set(bad.length ? bad : [live ? lastWithLines : lastStep >= 0 ? lastStep : lastWithLines]));
     if (bad.length && !live) requestAnimationFrame(() => body.current?.querySelector("[data-error]")?.scrollIntoView({ block: "center" }));
   }, [log?.jobId, live, loaded]);
 
@@ -166,7 +168,8 @@ export function LogDialog() {
           </div>
           <div className="relative hidden items-center gap-1 sm:flex">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input ref={searchBox} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search the log ( / )" aria-label="Search the log" className="h-8 w-52 pr-16 pl-8 text-[13px]" spellCheck={false} />
+            <Input ref={searchBox} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search the log" aria-label="Search the log" className="h-8 w-52 pr-16 pl-8 text-[13px]" spellCheck={false} />
+            <KeyHint show={!search} className="right-[3.75rem]" />
             {query && <span className="pointer-events-none absolute right-[3.75rem] text-[11px] text-muted-foreground tabular-nums">{matchCount ? `${current + 1}/${matchCount}` : "0"}</span>}
             <Button variant="ghost" size="icon-xs" disabled={!matchCount} aria-label="Previous match" title="Previous match (Shift+Enter)" onClick={() => step(-1)}><ChevronUp /></Button>
             <Button variant="ghost" size="icon-xs" disabled={!matchCount} aria-label="Next match" title="Next match (Enter)" onClick={() => step(1)}><ChevronDown /></Button>
