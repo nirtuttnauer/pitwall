@@ -10,6 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
 import { ActionButton, ChangeChip, ExtLink } from "./bits";
+import { startsIn } from "./changes";
 import { openSettings } from "./store";
 import type { Bay, Model, NodeInfo, Step, Target } from "./types";
 
@@ -179,6 +180,41 @@ function BayCard({ b, i, loading, now, reservedM }: { b: Bay; i: number; loading
   );
 }
 
+/**
+ * A node with nothing running. One calm card that confirms it at a glance: the bays are
+ * free, how the last job went, and what is next.
+ */
+function IdleCard({ bays, nodes = 1, T, m, now, blocked }: { bays: number; nodes?: number; T: Target; m: Model; now: number; blocked: boolean }) {
+  const last = m.lastFinished;
+  const next = T.queue.length ? T.queue.reduce((a, b) => (b.startsAt < a.startsAt ? b : a)) : null;
+  const waitingJobs = next ? T.queue.filter((q) => q.job.runId === next.job.runId).length : 0;
+  const free = bays === 1 ? "The bay is free" : bays === 2 ? "Both bays are free" : `All ${bays} bays are free`;
+  return (
+    <Card className="gap-0 overflow-hidden py-0">
+      <div className="grid gap-1 px-5 py-5">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <i className={cn("size-1.5 shrink-0 rounded-full", blocked ? "animate-pulse bg-run" : "bg-idle/60")} aria-hidden="true" />
+          <span className="font-semibold tracking-wider uppercase">{nodes > 1 ? `${bays} bays on ${nodes} nodes` : bays === 1 ? "Bay 1" : `Bays 1 to ${bays}`}</span>
+        </div>
+        <h3 className="text-xl leading-tight font-semibold tracking-tight">{blocked ? "Waiting for CPU" : free}</h3>
+        <p className="text-[13px] text-muted-foreground">
+          {blocked ? "A runner is queued and starts once the node has its reserved CPU to give."
+            : m.loading ? "Checking GitHub for what is waiting…"
+            : next ? "A job is waiting and should be picked up in a moment." : "New jobs start as soon as they are queued."}
+        </p>
+      </div>
+      <div className="grid grid-cols-2 divide-x border-t bg-muted/40">
+        <Fact label="Last finished"
+          value={last ? <span className={last.kind === "success" ? "text-pass-ink" : last.kind === "failure" ? "text-fail-ink" : undefined}>{{ success: "Passed", failure: "Failed", cancelled: "Cancelled", skipped: "Skipped", running: "", queued: "" }[last.kind]}</span> : "—"}
+          note={last ? `${last.repo} · ${last.name}, ${ago(Date.parse(last.completedAt!), now)}` : m.loading ? "loading…" : "nothing yet"} />
+        <Fact label="Next"
+          value={next ? startsIn(next, now, false) : "Nothing waiting"}
+          note={next ? `${next.job.repo} ${next.job.pr ? `#${next.job.pr}` : next.job.branch} · ${waitingJobs} job${waitingJobs === 1 ? "" : "s"}` : undefined} />
+      </div>
+    </Card>
+  );
+}
+
 /** Busy bays are cards; free ones are a quiet row of chips, so running work dominates. */
 function NodeBays({ n, T, m, now }: { n: NodeInfo; T: Target; m: Model; now: number }) {
   if (!n.bays.length) return <p className="py-3 text-sm text-muted-foreground">No bays: this node isn't taking runner pods.</p>;
@@ -187,6 +223,7 @@ function NodeBays({ n, T, m, now }: { n: NodeInfo; T: Target; m: Model; now: num
   // A runner pod the scheduler can't place yet means a "free" bay is really waiting for CPU.
   const blocked = T.waiting.length > 0;
   const lastDone = free[0]?.b.lastDone;
+  if (!busy.length) return <IdleCard bays={n.bays.length} T={T} m={m} now={now} blocked={blocked} />;
   return (
     <>
       {busy.length > 0 && (
@@ -238,7 +275,10 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
             )
           ) : (
             <>
-              {T.nodes.map((n, k) => (
+              {/* With every node idle, one card speaks for the whole target; the last job and the next are the same for all of them. */}
+              {T.nodes.length > 1 && T.slots > 0 && T.nodes.every((n) => n.bays.every((b) => b.idle))
+                ? <IdleCard bays={T.slots} nodes={T.nodes.filter((n) => n.bays.length).length} T={T} m={m} now={now} blocked={T.waiting.length > 0} />
+                : T.nodes.map((n, k) => (
                 <div key={n.name} className={cn("grid gap-3", k > 0 && "border-t border-dashed pt-4")}>
                   {/* Vitals live in the sidebar; here a node only needs its name, and only when there are several. */}
                   {T.nodes.length > 1 && <div className="font-mono text-xs font-semibold">{n.name}</div>}

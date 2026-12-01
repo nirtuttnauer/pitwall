@@ -50,6 +50,8 @@ export interface State {
   reasons: Record<number, Reason>;
   /** The Pull requests screen: its filter, search and opened rows, kept while you are elsewhere. */
   prs: { filter: string; search: string; open: string[]; focus: string | null };
+  /** Queue pushes opened or closed by hand, by run id. Untouched ones follow the default: only the head is open. */
+  queuePushes: Record<number, boolean>;
   /** The pull request (or branch) being followed: a key from changeKey(), or null. */
   followed: string | null;
   /** Outdated runs are being cancelled. */
@@ -81,6 +83,7 @@ let state: State = {
   health: [],
   reasons: {},
   prs: { filter: "all", search: "", open: [], focus: null },
+  queuePushes: {},
   followed: saved.get("pitwall:followed", "") || null,
   sweeping: false,
   shortcutsOpen: false,
@@ -197,6 +200,13 @@ async function tauriSource(): Promise<Source> {
 
 function serverSource(): Source {
   const json = { "Content-Type": "application/json", "X-Pitwall": "1" };
+  // A list endpoint that answers with anything but a list is an error, not data.
+  const list = async (path: string) => {
+    const res = await fetch(path, { cache: "no-store" });
+    const body = res.ok ? await res.json() : null;
+    if (!Array.isArray(body)) throw new Error(`server ${res.status} on ${path}`);
+    return body;
+  };
   const fail = async (res: Response) => new Error((await res.json().catch(() => ({}))).error ?? `server ${res.status}`);
   return {
     readState: async () => {
@@ -204,8 +214,8 @@ function serverSource(): Source {
       if (!res.ok) throw new Error(`server ${res.status}`);
       return res.json();
     },
-    readHistory: async () => (await fetch("/api/history", { cache: "no-store" })).json(),
-    readHealth: async () => (await fetch("/api/health", { cache: "no-store" })).json(),
+    readHistory: () => list("/api/history"),
+    readHealth: () => list("/api/health"),
     loadConfig: async () => (await fetch("/api/config", { cache: "no-store" })).json(),
     saveConfig: async (next) => {
       const res = await fetch("/api/config", { method: "PUT", headers: json, body: JSON.stringify(next) });
@@ -387,6 +397,7 @@ export async function sweep(runs: { repoFull: string; runId: number }[]) {
   if (failed) showError(`Couldn't cancel ${failed} of ${runs.length} outdated runs: ${reason}`);
 }
 
+export const setQueuePush = (runId: number, open: boolean) => set({ queuePushes: { ...state.queuePushes, [runId]: open } });
 export const setPrs = (patch: Partial<State["prs"]>) => set({ prs: { ...state.prs, ...patch } });
 export function togglePr(key: string) {
   const open = state.prs.open.includes(key) ? state.prs.open.filter((k) => k !== key) : [...state.prs.open, key];

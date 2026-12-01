@@ -150,6 +150,21 @@
   }
 }
 
+/* Things that appear ease in: a screen fades, an opened row settles into place. Both are
+   switched off with every other animation under "reduce motion", below. */
+@keyframes screen-in {
+  from { opacity: 0; }
+}
+@keyframes reveal {
+  from { opacity: 0; transform: translateY(-4px); }
+}
+.screen-in {
+  animation: screen-in 0.14s ease-out;
+}
+.reveal {
+  animation: reveal 0.16s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

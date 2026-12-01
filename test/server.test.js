@@ -101,3 +101,21 @@ test("actions and logs are refused for other sites and unknown repos", async () 
   assert.equal(await status("/api/log?repo=acme/app&job=1"), 400);
   assert.equal(await status("/api/log?repo=acme/app&job=1;id"), 400);
 });
+
+test("the demo answers every list the page reads with a list", async () => {
+  const { spawn } = await import("node:child_process");
+  const demo = spawn(process.execPath, ["server.js", "--demo"], { env: { ...process.env, PORT: "0" }, cwd: new URL("..", import.meta.url) });
+  try {
+    const url = await new Promise((resolve, reject) => {
+      demo.stdout.on("data", (d) => { const m = String(d).match(/http:\/\/localhost:\d+/); if (m) resolve(m[0]); });
+      demo.on("exit", (code) => reject(new Error(`demo server exited ${code}`)));
+    });
+    for (const path of ["/api/history", "/api/health"]) {
+      const res = await fetch(url + path);
+      assert.equal(res.status, 200, path);
+      assert.ok(Array.isArray(await res.json()), path);
+    }
+  } finally {
+    demo.kill();
+  }
+});

@@ -178,7 +178,7 @@ function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?
         <span className="text-xs text-muted-foreground">{m ? queueSummary(m) : ""}</span>
         {onClose && <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Hide the queue" onClick={onClose}><X /></Button>}
       </div>
-      <p className="px-5 py-3 text-xs text-muted-foreground">Oldest first. The time beside each job is when it should start, estimated from how long the jobs ahead of it usually take.</p>
+      <p className="px-5 py-3 text-xs text-muted-foreground">Oldest first. The time beside each push is when its first job should start, estimated from how long the jobs ahead usually take.</p>
       {m && <Queue m={m} now={now} />}
     </>
   );
@@ -253,12 +253,17 @@ export function App() {
           <Header s={s} m={m} now={now} />
           <div className="flex min-h-0 flex-1">
             <div id="content" className="@container/main min-w-0 flex-1 overflow-y-auto">
-              <div className="mx-auto grid w-full max-w-[1160px] grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6">
+              <div key={s.screen} className="screen-in mx-auto grid w-full max-w-[1160px] grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6">
                 {alerts.map((text, i) => <Alert key={i} variant="destructive"><AlertDescription>{text}</AlertDescription></Alert>)}
                 {s.screen === "settings" ? <SettingsScreen m={m} /> : s.screen === "insights" ? <Insights bays={m?.targets.some((T) => T.ok) ? m.totalSlots : 0} nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))} /> : s.screen === "prs" ? m && <PullRequestsScreen m={m} now={now} /> : m && <NowScreen s={s} m={m} now={now} />}
               </div>
             </div>
-            {wide && s.queueOpen && <aside aria-label="Queue" className="flex w-[330px] shrink-0 flex-col overflow-y-auto border-l"><QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} /></aside>}
+            {/* The rail slides: its width eases while what is inside keeps its own width, so nothing reflows mid-way. */}
+            {wide && (
+              <aside aria-label="Queue" inert={!s.queueOpen} className={cn("shrink-0 overflow-hidden transition-[width,opacity] duration-200 ease-out", s.queueOpen ? "w-[330px] border-l opacity-100" : "w-0 opacity-0")}>
+                <div className="flex h-full w-[330px] flex-col overflow-y-auto"><QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} /></div>
+              </aside>
+            )}
           </div>
         </SidebarInset>
         {!wide && (

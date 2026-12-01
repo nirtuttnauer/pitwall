@@ -78,7 +78,7 @@ function RepoRows({ r, now }: { r: Repo; now: number }) {
         <TableCell className="hidden pr-4 text-right text-muted-foreground @2xl/main:table-cell">{ago(r.lastAt, now)}</TableCell>
       </TableRow>
       {open && (
-        <TableRow className="bg-muted/40 hover:bg-muted/40">
+        <TableRow className="reveal bg-muted/40 hover:bg-muted/40">
           <TableCell colSpan={6} className="p-0 py-2">
             {/* Waiting jobs are listed once, in the queue; this list is what ran. */}
             {r.queued > 0 && <Button variant="link" size="sm" className="h-7 pl-10 text-xs text-muted-foreground" onClick={() => setQueueOpen(true)}>{r.queued} waiting in the queue</Button>}

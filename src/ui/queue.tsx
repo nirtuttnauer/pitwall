@@ -1,15 +1,21 @@
-// The queue: waiting jobs grouped by the push that queued them, oldest first.
+// The queue: waiting jobs grouped by the push that queued them, oldest first, one row per push.
 
 import { cn } from "@/lib/utils";
 import { approx } from "../format.js";
 import { useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ActionButton, ChangeChip, ExtLink } from "./bits";
 import { startsIn } from "./changes";
-import { sweep, useStore } from "./store";
+import { setQueuePush, sweep, useStore } from "./store";
 import type { Model, QueueItem } from "./types";
 
+/**
+ * One row per push: who it is, how many jobs, and when its first job should start. A row
+ * opens to its jobs; the push at the head of the queue starts open.
+ */
 function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now: number }) {
+  const { queuePushes } = useStore();
   const groups: QueueItem[][] = [];
   for (const item of q) {
     const last = groups.at(-1);
@@ -21,22 +27,34 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
       {groups.map((items, i) => {
         const j = items[0].job;
         const waited = now - items[0].since;
+        const first = items.reduce((a, b) => (b.startsAt < a.startsAt ? b : a));
+        const open = queuePushes[j.runId] ?? i === 0;
+        const toggle = () => setQueuePush(j.runId, !open);
         return (
-          <li key={j.runId} className="group/push grid grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 border-b px-5 py-3.5">
-            <span className={cn("grid size-[22px] place-items-center rounded-full border text-[11px] text-muted-foreground tabular-nums", i === 0 && "border-run/60 text-run-ink")}>{i + 1}</span>
-            <div className="min-w-0">
-              <div className="flex min-w-0 items-baseline gap-2 whitespace-nowrap">
-                <span className="text-sm font-semibold">{j.repo}</span>
-                <ChangeChip job={j} className="-mx-1" />
-                {/* Only the push at the head of the queue turns red; a column of red says nothing. */}
-                <span className={cn("ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums", i === 0 && waited > 3600e3 && "text-fail-ink")}>waiting {approx(waited)}</span>
+          <li key={j.runId} className="group/push border-b">
+            <div role="button" tabIndex={0} aria-expanded={open} onClick={toggle}
+              onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(); } }}
+              className="grid cursor-pointer grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 px-5 py-2.5 hover:bg-muted/50">
+              <span className={cn("mt-px grid size-[22px] place-items-center rounded-full border text-[11px] text-muted-foreground tabular-nums", i === 0 && "border-run/60 text-run-ink")}>{i + 1}</span>
+              <div className="min-w-0">
+                <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+                  <span className="text-sm font-semibold">{j.repo}</span>
+                  <ChangeChip job={j} className="-mx-1" />
+                  <span className="shrink-0 text-xs text-muted-foreground">{items.length} job{items.length === 1 ? "" : "s"}</span>
+                  <span className="ml-auto shrink-0 pl-2 text-xs text-foreground/80 tabular-nums">{startsIn(first, now, allBusy, true)}</span>
+                  <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")} />
+                </div>
+                {/* Cancel lies over the end of the line on hover, so it takes no room the rest of the time. */}
+                <div className="relative mt-0.5 flex items-baseline gap-2 text-xs text-muted-foreground">
+                  <span className="min-w-0 flex-1 truncate" title={j.event.replace("_", " ")}>{j.title}</span>
+                  {/* Only the push at the head of the queue turns red; a column of red says nothing. */}
+                  <span className={cn("shrink-0 tabular-nums", i === 0 && waited > 3600e3 && "text-fail-ink")}>waiting {approx(waited)}</span>
+                  <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center bg-background pl-2 opacity-0 transition-opacity group-focus-within/push:pointer-events-auto group-focus-within/push:opacity-100 group-hover/push:pointer-events-auto group-hover/push:opacity-100 has-[[data-armed]]:pointer-events-auto has-[[data-armed]]:opacity-100"><ActionButton action="cancelRun" job={j} /></span>
+                </div>
               </div>
-              {/* Cancel lies over the end of the title on hover, so it takes no room the rest of the time. */}
-              <div className="relative mt-0.5 text-xs text-muted-foreground">
-                <div className="truncate" title={j.event.replace("_", " ")}>{j.title}</div>
-                <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center bg-background pl-2 opacity-0 transition-opacity group-focus-within/push:pointer-events-auto group-focus-within/push:opacity-100 group-hover/push:pointer-events-auto group-hover/push:opacity-100 has-[[data-armed]]:pointer-events-auto has-[[data-armed]]:opacity-100"><ActionButton action="cancelRun" job={j} /></span>
-              </div>
-              <ul className="mt-2 grid gap-1 border-t border-dashed pt-2">
+            </div>
+            {open && (
+              <ul className="reveal mx-5 mb-3 ml-14 grid gap-1 border-t border-dashed pt-2">
                 {items.map((item) => (
                   <li key={item.job.id} className="flex justify-between gap-3 text-xs whitespace-nowrap">
                     <ExtLink href={item.job.url} className="min-w-0 truncate">{item.job.name}</ExtLink>
@@ -44,7 +62,7 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                   </li>
                 ))}
               </ul>
-            </div>
+            )}
           </li>
         );
       })}

@@ -159,6 +159,7 @@ const server = createServer(async (req, res) => {
   if (DEMO) {
     if (path === "/api/state") return json(res, 200, demoState(Date.now()));
     if (path === "/api/history") return json(res, 200, demoHistory(Date.now()));
+    if (path === "/api/health") return json(res, 200, []);
     if (path === "/api/config" && req.method === "GET") return json(res, 200, demoConfig());
     if (path === "/api/log") { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end(demoLog()); }
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });

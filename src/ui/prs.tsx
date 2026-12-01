@@ -12,7 +12,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
-import { ActionButton, ExtLink, KeyHint, KIND_FILL, StatusBadge, label } from "./bits";
+import { ActionButton, ExtLink, KeyHint, KIND_FILL, label } from "./bits";
 import { JobRow } from "./repos";
 import { groupChanges, type Change, type Run } from "./changes";
 import { setFollowed, setPrs, togglePr, useStore } from "./store";
@@ -21,6 +21,9 @@ import type { Job, Model } from "./types";
 type Filter = "all" | Run["kind"];
 const FILTERS: [Filter, string][] = [["all", "All"], ["running", "Running"], ["queued", "Queued"], ["failure", "Failed"], ["success", "Passed"], ["cancelled", "Cancelled"]];
 const PAGE = 30;
+/** A row's glyph and state word, coloured by its latest run. Waiting and cancelled stay neutral. */
+const STATE_ICON: Record<Run["kind"], string> = { running: "text-run", failure: "text-fail", success: "text-pass", queued: "text-muted-foreground", cancelled: "text-muted-foreground/60" };
+const STATE_WORD: Record<Run["kind"], string> = { running: "text-run-ink", failure: "text-fail-ink", success: "text-pass-ink", queued: "text-foreground/80", cancelled: "text-muted-foreground" };
 
 /** One square per job in a run, so its shape is readable before opening it. */
 function JobDots({ jobs }: { jobs: Job[] }) {
@@ -56,21 +59,20 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
         <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
-            <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-label={c.pr ? "Pull request" : "Branch"} />
+            {/* The row leads with its state: the glyph takes the latest run's colour, and the word is on the line below. */}
+            <Icon className={cn("size-4 shrink-0", STATE_ICON[latest.kind])} aria-label={`${c.pr ? "Pull request" : "Branch"}, ${label(latest.kind).toLowerCase()}`} />
             <ExtLink href={href} className="truncate text-sm font-semibold">{latest.title}</ExtLink>
             {c.pr && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">#{c.pr}</span>}
             {followed && <span className="shrink-0 rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">Following</span>}
           </div>
           <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+            <span className={cn("shrink-0 font-medium", STATE_WORD[latest.kind])}>{label(latest.kind)}</span>
             <span className="shrink-0 font-medium text-foreground/80">{c.repo}</span>
             <span className="truncate font-mono">{c.branch}</span>
             {c.runs.length > 1 && <span className="shrink-0">· {c.runs.length} runs</span>}
           </div>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden @xl/main:block"><JobDots jobs={latest.jobs} /></span>
-          <StatusBadge kind={latest.kind} />
-        </div>
+        <JobDots jobs={latest.jobs} />
         <span className="hidden text-right text-xs text-muted-foreground @2xl/main:block">{ago(latest.at, now)}</span>
         {/* Following a pull request puts it in the menu bar and sends one notification when its run ends. */}
         <Button variant="ghost" size="icon-xs" aria-pressed={followed} aria-label={followed ? "Stop following" : "Follow in the menu bar"} title={followed ? "Stop following" : "Follow in the menu bar"}
@@ -80,7 +82,7 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
         <span className="hidden min-w-[6.5rem] justify-end opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-armed]]:opacity-100 @2xl/main:flex">{active ? <ActionButton action="cancelRun" job={latest.jobs[0]} /> : latest.kind === "failure" ? <ActionButton action="rerunFailed" job={latest.jobs[0]} /> : null}</span>
       </div>
       {open && (
-        <div className="border-t bg-muted/40 py-2">
+        <div className="reveal border-t bg-muted/40 py-2">
           <RunJobs run={latest} now={now} />
           {c.runs.slice(1).map((r) => (
             <Fragment key={r.id}>
