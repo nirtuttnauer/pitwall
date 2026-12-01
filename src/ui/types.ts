@@ -80,6 +80,8 @@ export interface Target {
   error?: string;
   checkedAt?: number;
   nodes: NodeInfo[];
+  /** The CPU one runner pod reserves, in millicores (NaN when unknown). */
+  runnerCpuM: number;
   waiting: unknown[];
   queue: QueueItem[];
   lanes: Span[][];

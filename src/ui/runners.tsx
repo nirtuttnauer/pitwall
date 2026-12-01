@@ -42,10 +42,14 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
   );
 }
 
-/** One of the three facts along the bottom of a bay card. */
-function Fact({ label, value, note, tone }: { label: string; value: React.ReactNode; note?: React.ReactNode; tone?: string }) {
+/**
+ * One of the three facts along the bottom of a bay card. fill (0 to 1) draws a hairline
+ * meter along the cell's lower edge: how much of something has been used.
+ */
+function Fact({ label, value, note, tone, fill, fillTone = "bg-run" }: { label: string; value: React.ReactNode; note?: React.ReactNode; tone?: string; fill?: number; fillTone?: string }) {
   return (
-    <div className="min-w-0 px-5 py-3">
+    <div className="relative min-w-0 px-5 py-3">
+      {Number.isFinite(fill) && <i aria-hidden="true" className={cn("absolute bottom-0 left-0 h-0.5 transition-[width] duration-1000 ease-linear", fillTone)} style={{ width: `${Math.round(Math.min(1, Math.max(0, fill!)) * 100)}%` }} />}
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className={cn("mt-0.5 truncate text-[15px] leading-tight font-semibold tabular-nums", tone)}>{value}</div>
       {note && <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums">{note}</div>}
@@ -57,7 +61,7 @@ function Fact({ label, value, note, tone }: { label: string; value: React.ReactN
  * A bay with a runner in it. It reads top to bottom as three answers: whose job this is,
  * how far along it is, and when the bay will be free.
  */
-function BayCard({ b, i, loading, now }: { b: Bay; i: number; loading: boolean; now: number }) {
+function BayCard({ b, i, loading, now, reservedM }: { b: Bay; i: number; loading: boolean; now: number; reservedM: number }) {
   const j = b.job;
   const st = j ? stepInfo(j) : null;
   const elapsed = now - b.since;
@@ -65,6 +69,9 @@ function BayCard({ b, i, loading, now }: { b: Bay; i: number; loading: boolean; 
   const over = known && elapsed > b.expected;
   const left = b.expected - elapsed;
   const u = b.pod?.usage;
+  // How long the step in progress has been going, when GitHub says when it began.
+  const stepAt = st && st.currentIndex >= 0 ? Date.parse(st.steps[st.currentIndex].at ?? "") : NaN;
+  const started = new Date(b.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   return (
     <Card className="gap-0 overflow-hidden py-0">
       <div className="grid gap-3.5 px-5 pt-4 pb-5">
@@ -101,18 +108,25 @@ function BayCard({ b, i, loading, now }: { b: Bay; i: number; loading: boolean; 
           )}
           <div className="flex min-w-0 items-baseline gap-2 text-[13px] whitespace-nowrap">
             {st?.current
-              ? <><span className="shrink-0 text-run-ink tabular-nums">Step {st.currentIndex + 1} of {st.total}</span><span className="truncate">{st.current}</span></>
+              ? <>
+                  <span className="shrink-0 text-run-ink tabular-nums">Step {st.currentIndex + 1} of {st.total}</span>
+                  <span className="truncate">{st.current}</span>
+                  {Number.isFinite(stepAt) && <span className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums" title="How long this step has been running">{clock(now - stepAt)}</span>}
+                </>
               : <span className="text-muted-foreground">{j ? "Waiting for its first step" : "Picking up a job"}</span>}
           </div>
         </div>
       </div>
       {/* When: how long it has run, how long it should still take, and what it is using. */}
       <div className="grid grid-cols-3 divide-x border-t bg-muted/40">
-        <Fact label="Running for" value={<span className="font-mono font-medium">{clock(elapsed)}</span>} tone="text-run-ink" />
+        <Fact label="Running for" value={<span className="font-mono font-medium">{clock(elapsed)}</span>} tone="text-run-ink" note={`since ${started}`} />
         <Fact label={over ? "Over typical by" : "Time left"} tone={over ? "text-fail-ink" : undefined}
+          fill={known ? elapsed / b.expected : undefined} fillTone={over ? "bg-fail" : "bg-run"}
           value={!known ? "—" : over ? approx(elapsed - b.expected) : left < 60e3 ? "under a minute" : `~${approx(left)}`}
           note={known ? `typically ${approx(b.expected)}` : "no history yet"} />
-        <Fact label="Using now" value={u ? `${(u.cpuM / 1000).toFixed(2)} cores` : "—"} note={u ? `${(u.mem / 2 ** 30).toFixed(1)} GB memory` : undefined} />
+        <Fact label="Using now" value={u ? `${(u.cpuM / 1000).toFixed(2)} cores` : "—"}
+          note={u ? `${(u.mem / 2 ** 30).toFixed(1)} GB${reservedM > 0 ? ` · ${(reservedM / 1000).toFixed(1)} cores reserved` : ""}` : undefined}
+          fill={u && reservedM > 0 ? u.cpuM / reservedM : undefined} fillTone="bg-idle" />
       </div>
     </Card>
   );
@@ -130,7 +144,7 @@ function NodeBays({ n, T, m, now }: { n: NodeInfo; T: Target; m: Model; now: num
     <>
       {busy.length > 0 && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
-          {busy.map((x) => <BayCard key={x.i} b={x.b} i={x.i} loading={m.loading} now={now} />)}
+          {busy.map((x) => <BayCard key={x.i} b={x.b} i={x.i} loading={m.loading} now={now} reservedM={T.runnerCpuM} />)}
         </div>
       )}
       {free.length > 0 && (
