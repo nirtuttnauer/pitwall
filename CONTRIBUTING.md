@@ -1,13 +1,14 @@
 # Contributing
 
-Thanks for looking. Pitwall is small on purpose: no framework, no bundler, and no runtime
-packages in the page or the browser server.
+Thanks for looking. Pitwall is small on purpose: the logic is plain JavaScript with no
+runtime packages (the browser server included), and the interface is one React page.
 
 ## Working on it
 
 ```bash
 npm run demo    # the dashboard with fictional data, at http://localhost:4377
-npm test        # JavaScript tests (Node's runner) and Rust tests
+npm test        # lint, type-check, JavaScript tests (Node's runner) and Rust tests
+npm run format  # fix formatting and import order (Biome); npm run lint only checks
 npm run dev     # the desktop app (needs Rust; run npm install first)
 ```
 
@@ -17,13 +18,21 @@ npm run dev     # the desktop app (needs Rust; run npm install first)
 
 - Data in, numbers out: `src/poller.js` fetches; `src/model.js`, `src/insights.js`, `src/reasons.js`, `src/whatif.js` and `src/health.js`
   compute. They are plain functions with tests in `test/`. Add a test with any change there.
-- The interface is React and TypeScript in `src/ui/`, built with Vite: `store.ts` holds
-  state and side effects, `app.tsx` is the shell, and each screen part has its own file.
-  Components come from shadcn/ui (`src/components/ui/`, added with `npx shadcn add`);
+- The interface is React and TypeScript in `src/ui/`, built with Vite: `app.tsx` is the
+  shell and each screen part has its own file. State and side effects live outside React
+  in `store/`, one file per concern (`state`, `source`, `view`, `actions`, `chrome`,
+  `notify`, `updates`); screens import them through `store.ts`. Logic that needs no
+  screen (like `changes.ts`) is tested in `test/` too. The plain-JavaScript logic is
+  reached through `logic.ts`, where its shapes are declared, and the desktop bridge
+  through `tauri.ts`. Components come from shadcn/ui (`src/components/ui/`, added with `npx shadcn add`);
   colours and radii are tokens in `src/ui/index.css`. `npm run dev:web` serves it with
   hot reload against a running `npm start`.
-- The Rust side (`src-tauri/src/main.rs`) exposes a few narrow commands. Anything that
-  ends up in a command line is validated there as well as in JavaScript.
+- The Rust side (`src-tauri/src/`) exposes a few narrow commands, grouped by file
+  (`ssh.rs`, `github.rs`, `config.rs`, `records.rs`, `tray.rs`, `updates.rs`); `main.rs`
+  only wires them up. Anything that ends up in a command line is validated there as well
+  as in JavaScript.
+- Lint findings are fixed in code. Where a rule is wrong for one line, suppress that line
+  with the reason beside it, not the rule.
 
 ## Ground rules
 

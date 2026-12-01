@@ -120,18 +120,34 @@ Run only one of the two at a time against the same folder.
 npm test
 ```
 
-Type-checks and builds the page, then runs the JavaScript tests (`test/`, Node's built-in runner) and the Rust tests.
-CI runs the same on every push.
+Lints, type-checks and builds the page, then runs the JavaScript tests (`test/`, Node's
+built-in runner) and the Rust tests. CI runs the same on every push.
+
+```bash
+npm run lint      # formatting, import order and lint rules (Biome), without changing anything
+npm run format    # the same, fixing what it can
+```
+
+One commit reformatted every file. To keep `git blame` pointing at the change that wrote
+each line, tell git to skip it:
+
+```bash
+git config blame.ignoreRevsFile .git-blame-ignore-revs
+```
 
 ## Layout
 
 - `src/` — the logic, in plain JavaScript with tests: `poller.js` (shared by both versions),
   `model.js` (bays, ETAs, timeline, metrics), `insights.js`, `history.js` (stored history),
-  `actions.js`, `log.js`, `config.js` (target format and validation), `format.js`
-- `src/ui/` — the interface (Now, Pull requests, Insights and Settings screens), in React and TypeScript with shadcn/ui components
-  (`src/components/ui/`) and Tailwind: `store.ts` (state, data sources, actions), `app.tsx`
-  (the shell), one file per screen part, and `panel.tsx` (the menu bar panel). Vite builds
-  it into `dist/`
+  `health.js` (the hosts' vitals over time), `reasons.js` (why a job failed), `whatif.js`,
+  `actions.js`, `log.js`, `livelog.js`, `config.js` (target format and validation), `format.js`
+- `src/ui/` — the interface (Now, Pull requests, Insights and Settings screens), in React
+  and TypeScript with shadcn/ui components (`src/components/ui/`) and Tailwind. `app.tsx`
+  is the shell, each screen part has its own file, and `panel.tsx` is the menu bar panel.
+  `store.ts` is the state and everything that changes it, with its parts in `store/`
+  (`state`, `source`, `view`, `actions`, `chrome`, `notify`, `updates`); `logic.ts` is the
+  typed doorway to `src/*.js`, and `tauri.ts` the typed bridge to the Rust side. Vite
+  builds it into `dist/`
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
 - `pi-livelog.sh` — reads a running job's log from its runner pod, for live logs
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
@@ -139,9 +155,12 @@ CI runs the same on every push.
 - `.github/workflows/` — `ci.yml` (tests and a build on every push) and `release.yml`
   (push a `v*` tag to build the apps and draft a release)
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
-- `src-tauri/` — the desktop app. Rust exposes only narrow commands (`pi_snapshot`,
-  `gh_token`, `load_config`, `save_config`, `job_log`, `update_tray`) and re-checks every host before running
-  `ssh`; the page calls GitHub directly
+- `src-tauri/` — the desktop app. Rust exposes only narrow commands and re-checks every
+  host and name before running `ssh`; the page calls GitHub directly. `src/main.rs` is the
+  wiring, and the commands are grouped by file: `ssh.rs` (`pi_snapshot`, `live_log`),
+  `github.rs` (`gh_token`, `job_log`), `config.rs` (`load_config`, `save_config`),
+  `records.rs` (`log_load`, `log_append`, `log_save`), `tray.rs` (`update_tray`,
+  `open_main`, the menu bar panel) and `updates.rs` (`check_update`, `install_update`)
 - `server.js` — the browser version: runs the same poller, serves `dist/`, and saves
   targets and runs actions through `/api/config` and `/api/action` (accepted only from
   this page)
