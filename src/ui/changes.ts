@@ -40,19 +40,10 @@ export function groupChanges(jobs: Job[]): Change[] {
   for (const j of jobs) {
     const key = changeKey(j);
     let c = changes.get(key);
-    if (!c)
-      changes.set(
-        key,
-        (c = {
-          key,
-          repo: j.repo,
-          repoFull: j.repoFull,
-          branch: j.branch,
-          pr: j.pr ?? null,
-          runs: [],
-          byRun: new Map(),
-        }),
-      );
+    if (!c) {
+      c = { key, repo: j.repo, repoFull: j.repoFull, branch: j.branch, pr: j.pr ?? null, runs: [], byRun: new Map() };
+      changes.set(key, c);
+    }
     let run = c.byRun.get(j.runId);
     if (!run) {
       run = { id: j.runId, title: j.title, at: Date.parse(j.createdAt), jobs: [], kind: "cancelled" };

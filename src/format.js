@@ -30,7 +30,7 @@ export function clock(ms) {
   const s = Math.floor(ms / 1000),
     h = Math.floor(s / 3600),
     m = Math.floor((s % 3600) / 60);
-  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(s % 60).padStart(2, "0")}`;
+  return `${h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`}:${String(s % 60).padStart(2, "0")}`;
 }
 
 export function ago(ms, now) {

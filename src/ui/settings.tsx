@@ -1,7 +1,7 @@
 // Settings: the runner targets Pitwall watches, and how the app looks and notifies.
 
-import { useEffect, useState } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,7 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { cn } from "@/lib/utils";
+import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
 import { ExtLink, Section } from "./bits";
 import { checkNow, installUpdate, saveConfig, setNotify, setTargetDialog, setTheme, tauri, useStore } from "./store";
@@ -38,7 +38,6 @@ const fromDraft = (d: Draft): TargetConfig => ({
   label: d.label.trim(),
   slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
 });
-const message = (e: unknown) => String((e as { message?: string })?.message ?? e);
 
 function Field({
   id,
@@ -65,6 +64,7 @@ function TargetDialog() {
   const isNew = targetDialog === "new";
   const index = isNew ? config.targets.length : (targetDialog ?? 0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the form is filled once when the dialog opens; a poll must not overwrite what is being typed
   useEffect(() => {
     if (targetDialog === null) return;
     setDraft(toDraft(isNew ? (newTarget() as TargetConfig) : config.targets[targetDialog as number]));
@@ -91,7 +91,7 @@ function TargetDialog() {
       await saveConfig(checked.config as Config);
       setTargetDialog(null);
     } catch (err) {
-      setErrors({ _: message(err) });
+      setErrors({ _: errorText(err) });
     } finally {
       setSaving(false);
     }
@@ -193,11 +193,11 @@ function TargetRow({
   const { config } = useStore();
   const [confirm, setConfirm] = useState(false);
   const live = m?.targets.find((T) => T.id === t.id);
-  const save = (targets: TargetConfig[]) => saveConfig({ targets }).catch((e) => onError(message(e)));
+  const save = (targets: TargetConfig[]) => saveConfig({ targets }).catch((e) => onError(errorText(e)));
   const nodes = live?.nodes.length ?? 0;
   const status = !t.enabled
     ? { text: "Not watched", tone: "text-muted-foreground", dot: "bg-idle/50" }
-    : !live || !live.checkedAt
+    : !live?.checkedAt
       ? { text: "Connecting…", tone: "text-muted-foreground", dot: "bg-idle/50" }
       : live.ok
         ? {

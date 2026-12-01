@@ -1,11 +1,22 @@
 {
   "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
-  "files": { "includes": ["**", "!!**/dist", "!package-lock.json", "!src-tauri/gen", "!src-tauri/target", "!**/*.md", "!**/*.yaml", "!**/*.yml"] },
+  "files": {
+    "includes": [
+      "**",
+      "!!**/dist",
+      "!package-lock.json",
+      "!src-tauri/gen",
+      "!src-tauri/target",
+      "!**/*.md",
+      "!**/*.yaml",
+      "!**/*.yml"
+    ]
+  },
   "formatter": { "enabled": true, "indentStyle": "space", "indentWidth": 2, "lineWidth": 120 },
   "javascript": { "formatter": { "quoteStyle": "double" } },
   "css": { "parser": { "tailwindDirectives": true } },
-  "linter": { "enabled": true, "rules": { "preset": "recommended" } },
+  "linter": { "enabled": true, "rules": { "preset": "recommended", "suspicious": { "noArrayIndexKey": "off" } } },
   "assist": { "enabled": true, "actions": { "source": { "organizeImports": "on" } } },
   "overrides": [
     {

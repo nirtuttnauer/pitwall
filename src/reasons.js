@@ -25,18 +25,24 @@ export function failureReasons(history, samples = []) {
   for (const records of byJob.values()) {
     records.sort((a, b) => (a.completed ?? 0) - (b.completed ?? 0));
     const passedOn = new Set(records.filter((r) => r.result === "success" && r.sha).map((r) => r.sha));
-    records.forEach((r, i) => {
-      if (!failed(r)) return;
+    for (const [i, r] of records.entries()) {
+      if (!failed(r)) continue;
       const host = r.started && r.completed ? during(samples, r.target, r.started, r.completed) : null;
-      if (host && (host.restarted || host.maxLoad > STARVED_LOAD)) return reasons.set(r.id, "starved");
-      if (r.sha && passedOn.has(r.sha)) return reasons.set(r.id, "flaky");
+      if (host && (host.restarted || host.maxLoad > STARVED_LOAD)) {
+        reasons.set(r.id, "starved");
+        continue;
+      }
+      if (r.sha && passedOn.has(r.sha)) {
+        reasons.set(r.id, "flaky");
+        continue;
+      }
       // The run before it on a different commit of the same branch.
       const before = records
         .slice(0, i)
         .reverse()
         .find((p) => p.branch === r.branch && p.sha !== r.sha && p.result !== "cancelled");
       if (before && failed(before) && before.failed && before.failed === r.failed) reasons.set(r.id, "broken");
-    });
+    }
   }
   return reasons;
 }

@@ -1,6 +1,6 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { validateConfig, isValidHost, newTarget } from "../src/config.js";
+import { test } from "node:test";
+import { isValidHost, newTarget, validateConfig } from "../src/config.js";
 
 test("accepts a normal target and tidies it", () => {
   const { config, errors } = validateConfig({

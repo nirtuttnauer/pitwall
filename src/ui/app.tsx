@@ -1,7 +1,7 @@
 // The app shell: sidebar, header, the current screen, and the queue beside it.
 
-import { useEffect, useMemo, useState } from "react";
 import { ChartColumn, Download, Gauge, GitPullRequest, Keyboard, ListOrdered, Settings, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,12 +30,12 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
-import { buildModel } from "./logic";
 import { Stats, Timeline, WINDOWS } from "./activity";
 import { Helmet, Legend, Section } from "./bits";
 import { groupChanges } from "./changes";
 import { LogDialog, ShortcutsDialog } from "./dialogs";
 import { Insights } from "./insights";
+import { buildModel } from "./logic";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
 import { Repos } from "./repos";
@@ -44,6 +44,7 @@ import { SettingsScreen } from "./settings";
 import {
   installUpdate,
   openSettings,
+  type State,
   setQueueOpen,
   setScreen,
   setShortcutsOpen,
@@ -51,7 +52,6 @@ import {
   tauri,
   updateChrome,
   useStore,
-  type State,
 } from "./store";
 import type { Model, WindowKey } from "./types";
 
@@ -98,10 +98,13 @@ const isStale = (checkedAt: number | undefined, now: number) => !!checkedAt && n
 function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
   const github = s.data?.github;
   // Pull requests whose latest run failed: the ones that want attention.
+  const activeRepos = m?.activeRepos;
   const failedChanges = useMemo(
     () =>
-      m ? groupChanges(m.activeRepos.flatMap((r) => r.jobs)).filter((c) => c.runs[0].kind === "failure").length : 0,
-    [m?.activeRepos],
+      activeRepos
+        ? groupChanges(activeRepos.flatMap((r) => r.jobs)).filter((c) => c.runs[0].kind === "failure").length
+        : 0,
+    [activeRepos],
   );
   const links = [
     ...(m?.targets ?? []).map((T) => {
@@ -111,7 +114,7 @@ function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
         nodes: T.ok ? T.nodes : [],
         state: stale ? ("wait" as const) : T.ok ? ("ok" as const) : T.checkedAt ? ("bad" as const) : ("wait" as const),
         title: stale
-          ? `No answer since ${ago(T.checkedAt!, now)}`
+          ? `No answer since ${ago(T.checkedAt ?? now, now)}`
           : T.ok
             ? `Reached over ${T.host}`
             : (T.error ?? "Connecting…"),
@@ -413,7 +416,8 @@ export function App() {
           if (!row) return;
           const logButton = () =>
             (row.closest("li") ?? row.nextElementSibling)?.querySelector<HTMLElement>("[data-log]");
-          if (logButton()) return logButton()!.click();
+          const ready = logButton();
+          if (ready) return ready.click();
           if (row.getAttribute("aria-expanded") === "false") {
             row.click();
             requestAnimationFrame(() => logButton()?.click());
@@ -437,7 +441,7 @@ export function App() {
     s.error,
     ...(m?.targets ?? [])
       .filter((T) => isStale(T.checkedAt, now))
-      .map((T) => `${T.name} last answered ${ago(T.checkedAt!, now)}. What you see is from then.`),
+      .map((T) => `${T.name} last answered ${ago(T.checkedAt ?? now, now)}. What you see is from then.`),
     github && (!github.ok && github.checkedAt ? github.error : github.warning),
   ].filter(Boolean);
 

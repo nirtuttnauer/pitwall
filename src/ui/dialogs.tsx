@@ -2,8 +2,8 @@
 // A running job's log is live: it refreshes and follows the newest output.
 // Also here: the list of keyboard shortcuts.
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Minus, Search, WrapText, X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -175,6 +175,7 @@ export function LogDialog() {
   const lastStep = sections?.findLastIndex((s) => s.lines.length && s.name !== "Clean up") ?? -1;
 
   // A fresh log opens at what went wrong: the steps with errors, or else the last one that printed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a different log opens or finishes loading, not on every refresh of a live one
   useEffect(() => {
     setSearch("");
     setAway(false);
@@ -189,6 +190,7 @@ export function LogDialog() {
   const toTail = () => {
     if (body.current) body.current.scrollTop = body.current.scrollHeight;
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: new output (sections) is the trigger; scrolling away must not pull the view back
   useEffect(() => {
     if (live && !away) toTail();
   }, [sections, live]);
@@ -204,9 +206,11 @@ export function LogDialog() {
         : 0,
     [sections, query],
   );
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new search starts from its first match
   useEffect(() => {
     setCurrent(0);
   }, [query]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the marks are read from the page, which changes with the search and the log
   useEffect(() => {
     const marks = body.current?.querySelectorAll<HTMLElement>("mark[data-match]") ?? [];
     marks.forEach((m, i) => {

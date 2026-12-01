@@ -1,6 +1,6 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { dur, approx, clock, ago, pct, esc } from "../src/format.js";
+import { test } from "node:test";
+import { ago, approx, clock, dur, esc, pct } from "../src/format.js";
 
 test("dur", () => {
   assert.equal(dur(42_000), "42s");

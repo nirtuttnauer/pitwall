@@ -3,20 +3,20 @@
 
 import { memo, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis } from "recharts";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn, errorText } from "@/lib/utils";
 import { ago, dur, pct } from "../format.js";
 import { Section } from "./bits";
 import { StatCard } from "./headline";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
-import { buildInsights, failureReasons, fixFirst, REASON_LABEL, replay, type Fix } from "./logic";
-import { latestJob, now as storeNow, openLog, readHealth, readHistory } from "./store";
-import type { HealthSample, HistoryRecord, Insights as Data, Summary } from "./types";
+import { buildInsights, type Fix, failureReasons, fixFirst, REASON_LABEL, replay } from "./logic";
+import { latestJob, openLog, readHealth, readHistory, now as storeNow } from "./store";
+import type { Insights as Data, HealthSample, HistoryRecord, Summary } from "./types";
 
 const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
 const repoName = (full: string) => full.split("/")[1] ?? full;
@@ -263,6 +263,8 @@ function Hours({ ins }: { ins: Data }) {
             <Tooltip key={h.hour}>
               <TooltipTrigger asChild>
                 <i
+                  role="img"
+                  // biome-ignore lint/a11y/noNoninteractiveTabindex: focus is how the keyboard reaches each hour's tooltip
                   tabIndex={0}
                   aria-label={`${text}, ${h.jobs ? `typical wait ${dur(h.waitP50)}` : "no jobs"}`}
                   className="h-7 rounded-[3px] ring-inset data-[empty=true]:ring-1 data-[empty=true]:ring-border"
@@ -472,7 +474,7 @@ function MoreBays({
               </TableCell>
               <TableCell className="text-right">{dur(r.waitP50)}</TableCell>
               <TableCell className="text-right">{dur(r.waitP90)}</TableCell>
-              <TableCell className={"pr-4 text-right " + (r.memOver > 0.05 ? "text-fail-ink" : "")}>
+              <TableCell className={`pr-4 text-right ${r.memOver > 0.05 ? "text-fail-ink" : ""}`}>
                 {pct(r.memOver)}
               </TableCell>
             </TableRow>
@@ -603,6 +605,7 @@ export function Insights({ bays, nodeMem }: { bays: number; nodeMem: number }) {
     { ins: Data; now: number; history: HistoryRecord[]; samples: Sample[] } | { failed: string } | null
   >(null);
   const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry button: bumping it loads again
   useEffect(() => {
     let live = true;
     const load = () =>
@@ -611,7 +614,7 @@ export function Insights({ bays, nodeMem }: { bays: number; nodeMem: number }) {
           if (live) setView({ ins: buildInsights(history, storeNow()), now: storeNow(), history, samples });
         })
         .catch((e) => {
-          if (live) setView({ failed: String(e?.message ?? e) });
+          if (live) setView({ failed: errorText(e) });
         });
     load();
     const timer = setInterval(load, 60_000);

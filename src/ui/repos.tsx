@@ -1,7 +1,7 @@
 // Repos: one row per repo with its recent results; a row opens to the jobs that ran.
 
-import { Fragment, useState } from "react";
 import { ChevronRight } from "lucide-react";
+import { Fragment, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ago, dur, pct } from "../format.js";
 import { runMs, stepInfo, waitMs } from "../model.js";
-import { ExtLink, JobActions, KIND_FILL, Reason, StatusBadge, label } from "./bits";
+import { ExtLink, JobActions, KIND_FILL, label, Reason, StatusBadge } from "./bits";
 import { setQueueOpen } from "./store";
 import type { Job, Model, Repo } from "./types";
 

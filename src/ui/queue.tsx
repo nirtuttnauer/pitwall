@@ -1,10 +1,10 @@
 // The queue: waiting jobs grouped by the push that queued them, oldest first, one row per push.
 
+import { ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { approx } from "../format.js";
-import { useState } from "react";
-import { ChevronRight } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { ActionButton, ChangeChip, ExtLink } from "./bits";
 import { startsIn } from "./changes";
 import { setQueuePush, sweep, useStore } from "./store";
@@ -32,6 +32,7 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
         const toggle = () => setQueuePush(j.runId, !open);
         return (
           <li key={j.runId} className="group/push border-b">
+            {/* biome-ignore lint/a11y/useSemanticElements: the row holds buttons of its own, which a real button cannot contain */}
             <div
               role="button"
               tabIndex={0}

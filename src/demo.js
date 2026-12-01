@@ -9,7 +9,10 @@ const iso = (ms) => new Date(ms).toISOString();
 
 function rng(seed) {
   let s = seed >>> 0;
-  return () => (s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32;
+  return () => {
+    s = (s * 1664525 + 1013904223) >>> 0;
+    return s / 2 ** 32;
+  };
 }
 
 const REPOS = ["acme/webshop", "acme/api", "acme/docs"];

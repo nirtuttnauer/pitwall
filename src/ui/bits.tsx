@@ -1,7 +1,7 @@
 // Small pieces every screen uses: status badges, external links, job action buttons.
 
-import type { ComponentProps, ReactNode } from "react";
 import { CircleStop, RotateCw, ScrollText } from "lucide-react";
+import type { ComponentProps, ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -160,6 +160,7 @@ export function Reason({ job }: { job: Job }) {
 export function KeyHint({ show, className }: { show: boolean; className?: string }) {
   if (!show) return null;
   return (
+    // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a kbd takes no focus; the hint is decoration beside a labelled field
     <kbd
       aria-hidden="true"
       className={cn(

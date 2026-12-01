@@ -1,0 +1,5 @@
+# Commits that only reformat code. Tell git to skip them in blame with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# Format everything with Biome and rustfmt
+cb1ed96ff09a64d70ed19f87efc3086e053f0fba

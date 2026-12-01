@@ -1,7 +1,7 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
+import { test } from "node:test";
 import { buildModel, kind, stepInfo } from "../src/model.js";
-import { T0, iso, MIN } from "./helpers.js";
+import { iso, MIN, T0 } from "./helpers.js";
 
 const NOW = T0 + 60 * MIN;
 const HOUR6 = 6 * 60 * MIN;

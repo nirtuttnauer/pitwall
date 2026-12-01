@@ -7,13 +7,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { buildModel } from "./logic";
 import { Timeline, WINDOWS } from "./activity";
 import { useNow } from "./app";
 import { Legend } from "./bits";
 import { changeName } from "./changes";
+import { buildModel } from "./logic";
 import { followedChange, followedStatus, type PanelPayload } from "./store";
-import type { Model } from "./types";
 
 const { event, core, window: win, dpi } = window.__TAURI__;
 const WIDTH = 420;
@@ -88,4 +87,4 @@ function Panel() {
   );
 }
 
-createRoot(document.getElementById("root")!).render(<Panel />);
+createRoot(document.getElementById("root") as HTMLElement).render(<Panel />);

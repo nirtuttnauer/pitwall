@@ -2,19 +2,19 @@
 // branch, for pushes without a pull request) with its latest run; it opens to that run's
 // jobs and to the runs before it.
 
-import { Fragment, useEffect, useMemo, useState } from "react";
 import { ChevronRight, GitBranch, GitPullRequest, Pin, Search } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
 import { ActionButton, ExtLink, KeyHint, KIND_FILL, label } from "./bits";
+import { type Change, groupChanges, type Run } from "./changes";
 import { JobRow } from "./repos";
-import { groupChanges, type Change, type Run } from "./changes";
 import { setFollowed, setPrs, togglePr, useStore } from "./store";
 import type { Job, Model } from "./types";
 
@@ -52,6 +52,7 @@ function JobDots({ jobs }: { jobs: Job[] }) {
         <Tooltip key={j.id}>
           <TooltipTrigger asChild>
             <i
+              role="img"
               className={cn("size-3 rounded-[3px]", KIND_FILL[j.kind], j.kind === "running" && "animate-pulse")}
               aria-label={`${j.name}: ${label(j.kind)}`}
             />
@@ -87,6 +88,7 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
   const Icon = c.pr ? GitPullRequest : GitBranch;
   return (
     <li className="border-t first:border-t-0" data-change={c.key}>
+      {/* biome-ignore lint/a11y/useSemanticElements: the row holds links and buttons of its own, which a real button cannot contain */}
       <div
         role="button"
         tabIndex={0}
@@ -192,6 +194,7 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
   const [limit, setLimit] = useState(PAGE);
 
   // Arriving from a bay, the queue or the timeline: bring that row into view, then forget the request.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when a row is asked for, and once more after the list grows to include it
   useEffect(() => {
     if (!prs.focus) return;
     const row = document.querySelector(`[data-change="${CSS.escape(prs.focus)}"]`);

@@ -1,10 +1,11 @@
 // Starts the real server on a free port with an empty data folder (so it never runs ssh or gh).
-import { test, before, after } from "node:test";
+
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, rm, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,8 +38,8 @@ const status = async (path, init) => (await fetch(base + path, init)).status;
 
 test("serves the page and its files with the right types", async () => {
   // The built page names its files with a content hash, so read them from the page itself.
-  const html = await (await fetch(base + "/")).text();
-  const asset = (ext) => "/" + html.match(new RegExp(`assets/[\\w.-]+\\.${ext}`))[0];
+  const html = await (await fetch(`${base}/`)).text();
+  const asset = (ext) => `/${html.match(new RegExp(`assets/[\\w.-]+\\.${ext}`))[0]}`;
   for (const [path, type] of [
     ["/", "text/html"],
     [asset("js"), "text/javascript"],

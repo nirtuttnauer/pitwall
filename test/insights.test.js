@@ -1,8 +1,8 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
+import { test } from "node:test";
+import { KEEP_MS, parseLines, prune, toLines } from "../src/history.js";
 import { buildInsights } from "../src/insights.js";
 import { historyRecord } from "../src/poller.js";
-import { parseLines, toLines, prune, KEEP_MS } from "../src/history.js";
 
 const MIN = 60_000,
   DAY = 864e5;

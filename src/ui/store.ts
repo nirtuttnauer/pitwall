@@ -3,15 +3,16 @@
 // Components read it with useStore().
 
 import { useSyncExternalStore } from "react";
-import { emptyConfig, validateConfig } from "../config.js";
+import { errorText } from "@/lib/utils";
 import { runAction } from "../actions.js";
-import { runnerPodFor } from "../livelog.js";
-import { failureReasons, healthLines, logSections, parseHealth, pruneHealth, REASON_LABEL } from "./logic";
-import { kind, stepInfo, runMs } from "../model.js";
+import { emptyConfig, validateConfig } from "../config.js";
 import { dur } from "../format.js";
-import { saveTheme, savedTheme } from "./theme";
+import { runnerPodFor } from "../livelog.js";
+import { kind, runMs, stepInfo } from "../model.js";
+import { type Change, changeKey, changeName, groupChanges, startsIn } from "./changes";
 import type { Reason } from "./logic";
-import { changeKey, changeName, groupChanges, startsIn, type Change } from "./changes";
+import { failureReasons, healthLines, logSections, parseHealth, pruneHealth, REASON_LABEL } from "./logic";
+import { savedTheme, saveTheme } from "./theme";
 import type {
   Config,
   HealthSample,
@@ -286,7 +287,7 @@ export async function start() {
   sourceChosen();
   // If the saved targets can't be read, say so: starting empty in silence would invite saving over them.
   const config = await source.loadConfig().catch((e) => {
-    set({ configError: String(e?.message ?? e) });
+    set({ configError: errorText(e) });
     return emptyConfig() as Config;
   });
   // With nothing to watch yet, start on Settings with a blank target open.
@@ -389,9 +390,9 @@ export async function act(action: Action, repo: string, id: number) {
   try {
     await source.doAction({ action, repo, id });
     setTimeout(() => dropPending(key), 20_000); // by then the poll shows the real state
-  } catch (e: any) {
+  } catch (e) {
     dropPending(key);
-    showError(`Couldn't ${FAILED_TO[action]}: ${String(e?.message ?? e)}`);
+    showError(`Couldn't ${FAILED_TO[action]}: ${errorText(e)}`);
   }
 }
 
@@ -445,8 +446,8 @@ export async function openLog(job: Job) {
       set({ log: { ...view, sections: logSections(text, fresh?.steps ?? job.steps ?? []) } });
       await sleep(LIVE_EVERY);
     }
-  } catch (e: any) {
-    if (showing()) set({ log: { ...view, sections: state.log?.sections ?? null, error: String(e?.message ?? e) } });
+  } catch (e) {
+    if (showing()) set({ log: { ...view, sections: state.log?.sections ?? null, error: errorText(e) } });
   }
 }
 export const closeLog = () => set({ log: null });
@@ -459,9 +460,9 @@ export async function sweep(runs: { repoFull: string; runId: number }[]) {
   for (const r of runs) {
     try {
       await source.doAction({ action: "cancelRun", repo: r.repoFull, id: r.runId });
-    } catch (e: any) {
+    } catch (e) {
       failed++;
-      reason = String(e?.message ?? e);
+      reason = errorText(e);
     }
   }
   set({ sweeping: false });
@@ -693,8 +694,8 @@ export async function installUpdate() {
   set({ update: { ...state.update, busy: true, failed: false } });
   try {
     await tauri.core.invoke("install_update"); // restarts the app when done
-  } catch (e: any) {
+  } catch (e) {
     set({ update: { ...state.update, busy: false, failed: true } });
-    showError(`Couldn't update: ${String(e?.message ?? e)}`);
+    showError(`Couldn't update: ${errorText(e)}`);
   }
 }

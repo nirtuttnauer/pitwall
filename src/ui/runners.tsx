@@ -1,12 +1,12 @@
 // Runners: each node with its vitals, and a card for every bay that has a runner in it.
 
-import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { cn } from "@/lib/utils";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
 import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
 import { ActionButton, ChangeChip, ExtLink } from "./bits";
@@ -24,7 +24,7 @@ const TONE: Record<string, string> = { hot: "text-fail-ink", warm: "text-run-ink
 export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
   const u = n.usage,
     v = n.vitals;
-  const temp = v && Number.isFinite(v.tempMilliC) ? v.tempMilliC! / 1000 : NaN;
+  const temp = Number.isFinite(v?.tempMilliC) ? (v?.tempMilliC ?? NaN) / 1000 : NaN;
   const facts = [
     n.arch,
     `${Math.round(n.cpuM / 1000)} cores`,
@@ -152,7 +152,7 @@ function Fact({
         <i
           aria-hidden="true"
           className={cn("absolute bottom-0 left-0 h-0.5 transition-[width] duration-1000 ease-linear", fillTone)}
-          style={{ width: `${Math.round(Math.min(1, Math.max(0, fill!)) * 100)}%` }}
+          style={{ width: `${Math.round(Math.min(1, Math.max(0, fill ?? 0)) * 100)}%` }}
         />
       )}
       <div className="text-[11px] text-muted-foreground">{label}</div>
@@ -410,7 +410,7 @@ function IdleCard({
           }
           note={
             last
-              ? `${last.repo} · ${last.name}, ${ago(Date.parse(last.completedAt!), now)}`
+              ? `${last.repo} · ${last.name}, ${ago(Date.parse(last.completedAt ?? ""), now)}`
               : m.loading
                 ? "loading…"
                 : "nothing yet"

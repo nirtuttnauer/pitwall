@@ -155,6 +155,7 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
                     return (
                       <Tooltip key={s.job.id}>
                         <TooltipTrigger asChild>
+                          {/* biome-ignore lint/a11y/useAnchorContent: the bar is the content; aria-label names it */}
                           <a
                             href={s.job.url}
                             target="_blank"

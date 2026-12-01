@@ -70,7 +70,7 @@ fn valid_host(h: &str) -> bool {
             && s.chars()
                 .all(|c| c.is_ascii_alphanumeric() || extra.contains(&c))
     };
-    user.map_or(true, |u| part_ok(u, &['.', '_', '-'], 63)) && part_ok(host, &['.', '-'], 253)
+    user.is_none_or(|u| part_ok(u, &['.', '_', '-'], 63)) && part_ok(host, &['.', '-'], 253)
 }
 
 fn valid_label(l: &str) -> bool {

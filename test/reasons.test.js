@@ -1,7 +1,7 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
+import { test } from "node:test";
+import { during, healthLines, healthSample, KEEP_MS, parseHealth, pruneHealth } from "../src/health.js";
 import { failureReasons, fixFirst } from "../src/reasons.js";
-import { healthSample, during, parseHealth, healthLines, pruneHealth, KEEP_MS } from "../src/health.js";
 import { replay } from "../src/whatif.js";
 
 const MIN = 60_000;
@@ -65,7 +65,7 @@ test("a health sample keeps load per core, memory in use, temperature and power 
     { t: T, target: "t1", load: 1 },
     { t: T - KEEP_MS - 1, target: "t1", load: 1 },
   ]);
-  assert.equal(pruneHealth(parseHealth(lines.join("\n") + "\nnot json\n"), T).length, 1, "old and damaged lines go");
+  assert.equal(pruneHealth(parseHealth(`${lines.join("\n")}\nnot json\n`), T).length, 1, "old and damaged lines go");
 });
 
 test("what the host went through while a job ran", () => {

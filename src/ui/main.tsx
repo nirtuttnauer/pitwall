@@ -5,4 +5,4 @@ import { App } from "./app";
 import { start } from "./store";
 
 start();
-createRoot(document.getElementById("root")!).render(<App />);
+createRoot(document.getElementById("root") as HTMLElement).render(<App />);

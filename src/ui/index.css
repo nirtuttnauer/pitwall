@@ -174,7 +174,9 @@
   *,
   *::before,
   *::after {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion has to win over every component's own rule */
     animation: none !important;
+    /* biome-ignore lint/complexity/noImportantStyles: as above */
     transition: none !important;
   }
 }

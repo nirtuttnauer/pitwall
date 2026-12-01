@@ -1,6 +1,6 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkAction, runAction, ACTIONS } from "../src/actions.js";
+import { test } from "node:test";
+import { ACTIONS, checkAction, runAction } from "../src/actions.js";
 import { sections } from "../src/log.js";
 
 const state = { repos: [{ owner: "acme", name: "app" }] };

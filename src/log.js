@@ -25,7 +25,9 @@ const classify = (t) =>
 export function sections(raw, steps = []) {
   // Drop color codes and other control characters (tabs stay).
   const clean = String(raw ?? "")
-    .replace(/\x1b\[[0-9;?]*[ -\/]*[@-~]/g, "")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: the escape character is what starts a color code
+    .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "")
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this removes
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
   const all = clean.split("\n");
   while (all.length && !all.at(-1).trim()) all.pop();

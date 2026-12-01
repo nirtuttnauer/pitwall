@@ -6,8 +6,8 @@
 //   ghToken()         -> string            a GitHub token (from `gh auth token`)
 //   getConfig()       -> { targets }       the targets to watch (see config.js)
 
+import { EVERY_MS as HEALTH_EVERY_MS, healthSample } from "./health.js";
 import { buildModel } from "./model.js";
-import { healthSample, EVERY_MS as HEALTH_EVERY_MS } from "./health.js";
 
 /** "Run actions/checkout@3d3c…" -> "actions/checkout" */
 const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").replace(/^Run (\S+?)@v[\d.]+$/, "$1");
@@ -378,7 +378,7 @@ export function createPoller({
     const perRun = await limit(runs, 4, async (r) => {
       const hit = jobCache.get(r.id);
       // Finished runs never change, unless re-run: that bumps run_attempt.
-      if (hit && hit.done && r.status === "completed" && hit.attempt === r.run_attempt) return hit.jobs;
+      if (hit?.done && r.status === "completed" && hit.attempt === r.run_attempt) return hit.jobs;
       const { jobs } = await gh(`/repos/${owner}/${name}/actions/runs/${r.id}/jobs?per_page=100`);
       const mapped = jobs.map((j) => ({
         id: j.id,

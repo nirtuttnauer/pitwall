@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // Pitwall — browser version. Polls each configured target and GitHub in the background
 // (src/poller.js) and serves the dashboard on localhost. The Tauri app in src-tauri/ runs
 // the same page and poller without this server.
@@ -6,19 +7,19 @@
 // Usage:  node server.js        then open http://localhost:4377
 // Targets are edited in the page's settings and saved to config.json (git-ignored).
 
-import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { readFile, writeFile, rename, appendFile, copyFile } from "node:fs/promises";
-import { promisify } from "node:util";
-import { join, dirname, extname } from "node:path";
+import { appendFile, copyFile, readFile, rename, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPoller } from "./src/poller.js";
-import { validateConfig, isValidHost, emptyConfig } from "./src/config.js";
+import { promisify } from "node:util";
 import { runAction } from "./src/actions.js";
-import { parseLines, toLines, prune } from "./src/history.js";
-import { runnerPodFor, liveLogCommand } from "./src/livelog.js";
-import { parseHealth, healthLines, pruneHealth } from "./src/health.js";
-import { demoState, demoHistory, demoConfig, demoLog } from "./src/demo.js";
+import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
+import { demoConfig, demoHistory, demoLog, demoState } from "./src/demo.js";
+import { healthLines, parseHealth, pruneHealth } from "./src/health.js";
+import { parseLines, prune, toLines } from "./src/history.js";
+import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
+import { createPoller } from "./src/poller.js";
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -108,7 +109,7 @@ const poller = createPoller({
   piSnapshot,
   onHealth: (samples) => {
     health.push(...samples);
-    appendFile(HEALTH, healthLines(samples).join("\n") + "\n").catch(() => {});
+    appendFile(HEALTH, `${healthLines(samples).join("\n")}\n`).catch(() => {});
   },
   ghToken: async () => (await run("gh", ["auth", "token"])).stdout,
   getConfig: () => config,
@@ -119,7 +120,7 @@ const poller = createPoller({
   recorded: history.map((r) => r.id),
   onHistory: (records) => {
     history.push(...records);
-    appendFile(HISTORY, toLines(records).join("\n") + "\n").catch(() => {});
+    appendFile(HISTORY, `${toLines(records).join("\n")}\n`).catch(() => {});
   },
 });
 if (!DEMO) poller.start();

@@ -13,7 +13,7 @@
     "build:web": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:js && cargo test --quiet --manifest-path src-tauri/Cargo.toml",
-    "test:js": "npm run typecheck && npm run build:web && node --test test/",
+    "test:js": "npm run lint && npm run typecheck && npm run build:web && node --test test/",
     "lint": "biome check",
     "format": "biome check --write"
   },
