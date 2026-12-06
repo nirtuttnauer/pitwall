@@ -216,7 +216,7 @@ npm run lint      # formatting, import order and lint rules (Biome), without cha
 npm run format    # the same, fixing what it can
 ```
 
-CI runs `npm test` on every push. One commit reformatted every file; to keep `git blame`
+CI runs `npm test` on every push, on the self-hosted Raspberry Pi runner (`runs-on: pi-k3s`, see [`runner-setup/`](runner-setup/)); the macOS build runs when started by hand. One commit reformatted every file; to keep `git blame`
 pointing at the change that wrote each line, tell git to skip it:
 
 ```bash
