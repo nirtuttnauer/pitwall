@@ -104,46 +104,63 @@ async function tauriSource({ core: { invoke } }: NonNullable<typeof tauri>): Pro
   };
 }
 
+// A request that hangs (a sleeping laptop, a stuck server) must not stall polling forever.
+const TIMEOUT_MS = 15_000;
+const get = (path: string) => fetch(path, { cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+
 function serverSource(): Source {
   const json = { "Content-Type": "application/json", "X-Pitwall": "1" };
+  const send = (path: string, method: string, body: unknown) =>
+    fetch(path, { method, headers: json, body: JSON.stringify(body), signal: AbortSignal.timeout(TIMEOUT_MS) });
   // A list endpoint that answers with anything but a list is an error, not data.
   const list = async (path: string) => {
-    const res = await fetch(path, { cache: "no-store" });
+    const res = await get(path);
     const body = res.ok ? await res.json() : null;
     if (!Array.isArray(body)) throw new Error(`server ${res.status} on ${path}`);
     return body;
   };
   const fail = async (res: Response) => new Error((await res.json().catch(() => ({}))).error ?? `server ${res.status}`);
+  const text = async (path: string) => {
+    const res = await get(path);
+    if (!res.ok) throw await fail(res);
+    return res.text();
+  };
   return {
     readState: async () => {
-      const res = await fetch("/api/state", { cache: "no-store" });
+      const res = await get("/api/state");
       if (!res.ok) throw new Error(`server ${res.status}`);
       return res.json();
     },
     readHistory: () => list("/api/history"),
     readHealth: () => list("/api/health"),
-    loadConfig: async () => (await fetch("/api/config", { cache: "no-store" })).json(),
+    loadConfig: async () => {
+      const res = await get("/api/config");
+      if (!res.ok) throw await fail(res);
+      return res.json();
+    },
     saveConfig: async (next) => {
-      const res = await fetch("/api/config", { method: "PUT", headers: json, body: JSON.stringify(next) });
+      const res = await send("/api/config", "PUT", next);
       const body = await res.json();
       if (!res.ok) throw body.errors ? { errors: body.errors } : new Error(body.error ?? `server ${res.status}`);
       set({ config: body });
     },
     doAction: async (req) => {
-      const res = await fetch("/api/action", { method: "POST", headers: json, body: JSON.stringify(req) });
+      const res = await send("/api/action", "POST", req);
       if (!res.ok) throw await fail(res);
     },
-    fetchLog: async (repo, jobId) => {
-      const res = await fetch(`/api/log?repo=${encodeURIComponent(repo)}&job=${jobId}`, { cache: "no-store" });
-      if (!res.ok) throw await fail(res);
-      return res.text();
-    },
-    fetchLiveLog: async (jobId) => {
-      const res = await fetch(`/api/live-log?job=${jobId}`, { cache: "no-store" });
-      if (!res.ok) throw await fail(res);
-      return res.text();
-    },
+    fetchLog: (repo, jobId) => text(`/api/log?repo=${encodeURIComponent(repo)}&job=${jobId}`),
+    fetchLiveLog: (jobId) => text(`/api/live-log?job=${jobId}`),
   };
+}
+
+/** Whether the browser version's server is showing fictional data (`npm run demo`). */
+async function serverDemo(): Promise<string | null> {
+  try {
+    const res = await get("/api/info");
+    return res.ok && (await res.json()).demo ? "1" : null;
+  } catch {
+    return null; // an older server, or none yet: the first poll will say so
+  }
 }
 
 /** "1" or a screen name when PITWALL_DEMO asks for fictional data, else null. */
@@ -158,8 +175,9 @@ const ready = new Promise<void>((resolve) => {
 
 /** Decide where the data comes from. Called once, at start. */
 export async function chooseSource() {
-  demo = tauri ? await tauri.core.invoke<string | null>("demo_mode").catch(() => null) : null;
-  source = demo ? await demoSource() : tauri ? await tauriSource(tauri) : serverSource();
+  demo = tauri ? await tauri.core.invoke<string | null>("demo_mode").catch(() => null) : await serverDemo();
+  // The server's demo answers its own API with fictional data, so the page keeps talking to it.
+  source = !tauri ? serverSource() : demo ? await demoSource() : await tauriSource(tauri);
   sourceChosen();
 }
 

@@ -1,5 +1,6 @@
-// Notifications (desktop app only): one per job that finishes while the app watches it run,
-// and one per run for the followed pull request. History never notifies.
+// Notifications: one per job that finishes while Pitwall watches it run, and one per run for
+// the followed pull request. History never notifies. The desktop app sends them through the
+// system; the browser version through the page's Notification API, while its tab is open.
 
 import { dur } from "../../format.js";
 import { KIND_LABEL, kind, runMs, stepInfo } from "../../model.js";
@@ -7,30 +8,69 @@ import { changeName, groupChanges } from "../changes";
 import { failureReasons, REASON_LABEL } from "../logic";
 import { tauri } from "../tauri";
 import type { HistoryRecord, Job, RawState } from "../types";
-import { state } from "./state";
+import { set, state } from "./state";
 
 const lastKind = new Map<number, string>(); // job id -> kind at the previous poll
 let notifyReady = false;
 
-export async function setupNotifications() {
-  if (!tauri) return;
+/** What the browser allows: "granted", "default" (not asked yet), "denied", or "unsupported". */
+export type NotifyPermission = NotificationPermission | "unsupported";
+const web = !tauri && typeof Notification !== "undefined";
+const browserPermission = (): NotifyPermission => (web ? Notification.permission : "unsupported");
+
+/**
+ * Get ready to notify. The desktop app asks the system at start. A browser only shows its
+ * prompt in answer to a click, so there `ask` is true only from one (Settings, Follow).
+ */
+export async function setupNotifications(ask = false) {
+  if (tauri) {
+    try {
+      let granted = await tauri.core.invoke("plugin:notification|is_permission_granted");
+      if (!granted) granted = (await tauri.core.invoke("plugin:notification|request_permission")) === "granted";
+      notifyReady = !!granted;
+    } catch {
+      notifyReady = false;
+    }
+    set({ notifyPermission: notifyReady ? "granted" : "denied" });
+    return;
+  }
+  if (web && ask && Notification.permission === "default") {
+    try {
+      await Notification.requestPermission();
+    } catch {
+      /* an old browser without the promise form; the permission below says how it went */
+    }
+  }
+  notifyReady = browserPermission() === "granted";
+  set({ notifyPermission: browserPermission() });
+}
+
+const icon = () => document.querySelector<HTMLLinkElement>("link[rel=icon]")?.dataset.base;
+
+function send(title: string, body: string) {
+  if (tauri) {
+    tauri.core.invoke("plugin:notification|notify", { options: { title, body } }).catch(() => {});
+    return;
+  }
+  if (!web) return;
   try {
-    let granted = await tauri.core.invoke("plugin:notification|is_permission_granted");
-    if (!granted) granted = (await tauri.core.invoke("plugin:notification|request_permission")) === "granted";
-    notifyReady = !!granted;
+    // A tag per title means a repeat replaces the last one instead of piling up.
+    const n = new Notification(title, { body, icon: icon(), tag: title });
+    n.onclick = () => {
+      window.focus();
+      n.close();
+    };
   } catch {
-    notifyReady = false;
+    /* some mobile browsers only notify from a service worker */
   }
 }
 
 let followedWas: string | null = null; // "<run id>:<state>" of the followed pull request at the previous poll
 
 export function notifyFinished(data: RawState) {
-  if (!tauri || !data.github.checkedAt) return;
+  if (!data.github.checkedAt) return;
   const first = lastKind.size === 0;
-  const { invoke } = tauri.core;
-  const notify = (title: string, body: string) =>
-    invoke("plugin:notification|notify", { options: { title, body } }).catch(() => {});
+  const notify = send;
 
   // The followed pull request gets one notification for its whole run, not one per job.
   const all = Object.entries(data.jobs).flatMap(([full, jobs]) =>

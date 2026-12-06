@@ -75,6 +75,8 @@ export interface State {
   /** The last manual "check for updates". */
   updateCheck: "idle" | "checking" | "current" | "failed";
   demo: boolean;
+  /** Whether notifications can be shown (see notify.ts). */
+  notifyPermission: NotificationPermission | "unsupported";
 }
 
 export let state: State = {
@@ -104,6 +106,7 @@ export let state: State = {
   update: null,
   updateCheck: "idle",
   demo: false,
+  notifyPermission: typeof Notification !== "undefined" ? Notification.permission : "unsupported",
 };
 
 const listeners = new Set<() => void>();

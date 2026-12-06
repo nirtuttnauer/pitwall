@@ -5,6 +5,7 @@ import { changeKey } from "../changes";
 import { saveTheme } from "../theme";
 import type { Notify, Screen, Theme, WindowKey } from "../types";
 import { resetChrome, sendPanel } from "./chrome";
+import { setupNotifications } from "./notify";
 import { demo } from "./source";
 import { type State, saved, set, state } from "./state";
 
@@ -33,6 +34,8 @@ export function setTheme(theme: Theme) {
 export function setNotify(notify: Notify) {
   saved.set("pitwall:notify", notify);
   set({ notify });
+  // In a browser, turning them on is the moment to ask for permission.
+  if (notify !== "off") setupNotifications(true);
 }
 
 export const setQueuePush = (runId: number, open: boolean) =>
@@ -51,6 +54,8 @@ export function openPullRequest(job: { repoFull: string; pr?: number | null; bra
 export function setFollowed(followed: string | null) {
   saved.set("pitwall:followed", followed ?? "");
   set({ followed });
+  // Following means a notification when the run ends, so ask now, from the click.
+  if (followed) setupNotifications(true);
   resetChrome();
   sendPanel(true);
 }

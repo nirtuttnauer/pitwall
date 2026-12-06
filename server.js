@@ -8,11 +8,13 @@
 // Targets are edited in the page's settings and saved to config.json (git-ignored).
 
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { appendFile, copyFile, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { gzipSync } from "node:zlib";
 import { runAction } from "./src/actions.js";
 import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
 import { demoConfig, demoHistory, demoLog, demoState } from "./src/demo.js";
@@ -147,10 +149,43 @@ const TYPES = {
   ".js": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".webmanifest": "application/manifest+json",
+};
+// Text compresses well; images are compressed already.
+const COMPRESS = new Set([".html", ".js", ".css", ".svg", ".webmanifest"]);
+const { version: VERSION } = JSON.parse(await readFile(join(HERE, "package.json"), "utf8"));
+
+// Every answer carries these: no sniffing types, no framing by another site (the page has
+// buttons that cancel runs), and no Referer leaking local URLs to github.com.
+const SECURITY = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
 };
 
+// Files from dist/, read once and kept with their gzip and an ETag. Files in assets/ have a
+// content hash in their name, so the browser may keep them for good; the pages it rechecks.
+const files = new Map();
+async function staticFile(name) {
+  const hit = files.get(name);
+  if (hit) return hit;
+  const body = await readFile(join(DIST, name));
+  const ext = extname(name);
+  const file = {
+    body,
+    gzip: COMPRESS.has(ext) && body.length > 1024 ? gzipSync(body) : null,
+    etag: `"${body.length.toString(36)}-${createHash("sha1").update(body).digest("base64url").slice(0, 16)}"`,
+    cache: name.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+  };
+  // The page itself can change under a running server (`npm run build:web`): keep only hashed files.
+  if (name.startsWith("assets/")) files.set(name, file);
+  return file;
+}
+
 const json = (res, status, body) => {
-  res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+  res.writeHead(status, { ...SECURITY, "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(body));
 };
 
@@ -183,14 +218,16 @@ const server = createServer(async (req, res) => {
     if (path === "/api/history") return json(res, 200, demoHistory(Date.now()));
     if (path === "/api/health") return json(res, 200, []);
     if (path === "/api/config" && req.method === "GET") return json(res, 200, demoConfig());
-    if (path === "/api/log") {
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+    if (path === "/api/info") return json(res, 200, { demo: true, version: VERSION });
+    if (path === "/api/log" || path === "/api/live-log") {
+      res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(demoLog());
     }
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
   }
 
   if (path === "/api/state") return json(res, 200, { ...poller.state, now: Date.now() });
+  if (path === "/api/info") return json(res, 200, { demo: false, version: VERSION });
 
   if (path === "/api/config" && req.method === "GET") return json(res, 200, config);
   if (path === "/api/history" && req.method === "GET") return json(res, 200, history);
@@ -205,7 +242,7 @@ const server = createServer(async (req, res) => {
       return json(res, 400, { error: "Unknown repo or job." });
     try {
       const stdout = await ghLog(`repos/${repo}/actions/jobs/${job}/logs`);
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(stdout.slice(-LOG_TAIL));
     } catch (e) {
       return json(res, 502, { error: logError(e.stderr || e.message) });
@@ -225,7 +262,7 @@ const server = createServer(async (req, res) => {
         timeout: 20_000,
         maxBuffer: 8 << 20,
       });
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+      res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(stdout);
     } catch (e) {
       return json(res, 502, {
@@ -275,17 +312,26 @@ const server = createServer(async (req, res) => {
   }
 
   // Static files from dist/ only: a flat name with a known type, at the top or in assets/, never "..".
-  if (req.method !== "GET") return res.writeHead(405).end();
+  if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
   const name = path === "/" ? "index.html" : path.slice(1);
   const type = TYPES[extname(name)];
-  if (!type || !/^(assets\/)?[\w-][\w.-]*$/.test(name) || name.includes("..")) return res.writeHead(404).end();
+  if (!type || !/^(assets\/)?[\w-][\w.-]*$/.test(name) || name.includes(".."))
+    return res.writeHead(404, SECURITY).end();
+  let file;
   try {
-    const body = await readFile(join(DIST, name));
-    res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" });
-    res.end(body);
+    file = await staticFile(name);
   } catch {
-    res.writeHead(404).end();
+    return res.writeHead(404, SECURITY).end();
   }
+  const headers = { ...SECURITY, "Content-Type": type, "Cache-Control": file.cache, ETag: file.etag };
+  if (file.gzip) headers.Vary = "Accept-Encoding";
+  if (req.headers["if-none-match"] === file.etag) return res.writeHead(304, headers).end();
+  const gzip = file.gzip && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "");
+  const body = gzip ? file.gzip : file.body;
+  if (gzip) headers["Content-Encoding"] = "gzip";
+  headers["Content-Length"] = body.length;
+  res.writeHead(200, headers);
+  res.end(req.method === "HEAD" ? undefined : body);
 }).listen(PORT, "127.0.0.1", () =>
   console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`),
 );

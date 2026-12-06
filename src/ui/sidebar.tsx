@@ -24,6 +24,7 @@ import { Helmet } from "./bits";
 import { groupChanges } from "./changes";
 import { isStale } from "./clock";
 import { NodeVitals } from "./runners";
+import { MOD } from "./shortcuts";
 import { installUpdate, openSettings, type State, setScreen, setShortcutsOpen, tauri } from "./store";
 import type { Model } from "./types";
 
@@ -161,7 +162,11 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
             </SidebarMenuItem>
           )}
           <SidebarMenuItem>
-            <SidebarMenuButton isActive={s.screen === "settings"} onClick={() => openSettings()} title="Settings (⌘,)">
+            <SidebarMenuButton
+              isActive={s.screen === "settings"}
+              onClick={() => openSettings()}
+              title={`Settings (${MOD},)`}
+            >
               <Settings />
               Settings
             </SidebarMenuButton>

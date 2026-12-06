@@ -71,8 +71,8 @@ From a row you can:
 - **Re-run** a failed or cancelled job, or **cancel** a run, without opening GitHub.
 - **Read the log** from where it went wrong. Running jobs stream theirs live from the
   runner pod. Search it, and jump between errors with `N` and `P`.
-- **Follow** a pull request: it moves into the menu bar and you get one notification when
-  its run ends.
+- **Follow** a pull request: it moves into the menu bar (in a browser, the tab's title) and
+  you get one notification when its run ends.
 
 ### Insights: where the time goes
 
@@ -107,7 +107,7 @@ Ninety days of history, kept on your machine:
 | `J` `K` | Next and previous row |
 | `Enter` | Open or close the selected row |
 | `L` | Open the log of the selected row's first job |
-| `⌘ ,` | Settings |
+| `⌘ ,` (`Ctrl ,` off a Mac) | Settings |
 
 ## Set up
 
@@ -185,6 +185,11 @@ npm start
 
 Then open http://localhost:4377 and add a target in Settings.
 
+The browser version does what the app does, with the browser standing in for the desktop:
+the tab's title and icon show what is running and queued, notifications come from the
+browser once you allow them in Settings (while the tab is open), and Chrome or Edge can
+install it as an app of its own from the install icon in the address bar.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.
@@ -211,7 +216,7 @@ npm run lint      # formatting, import order and lint rules (Biome), without cha
 npm run format    # the same, fixing what it can
 ```
 
-CI runs `npm test` on every push. One commit reformatted every file; to keep `git blame`
+CI runs `npm test` on every push, on the self-hosted Raspberry Pi runner (`runs-on: pi-k3s`, see [`runner-setup/`](runner-setup/)); the macOS build runs when started by hand. One commit reformatted every file; to keep `git blame`
 pointing at the change that wrote each line, tell git to skip it:
 
 ```bash
@@ -240,7 +245,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - `pi-livelog.sh` — reads a running job's log from its runner pod, for live logs
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
-- `.github/workflows/` — `ci.yml` (tests and a build on every push) and `release.yml`
+- `.github/workflows/` — `ci.yml` (tests on the Pi on every push, and a macOS build on request) and `release.yml`
   (push a `v*` tag to build the apps and draft a release)
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands and re-checks every

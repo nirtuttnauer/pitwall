@@ -20,7 +20,18 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
 import { ExtLink, Section } from "./bits";
-import { checkNow, installUpdate, saveConfig, setNotify, setTargetDialog, setTheme, tauri, useStore } from "./store";
+import {
+  checkNow,
+  installUpdate,
+  type State,
+  saveConfig,
+  setNotify,
+  setTargetDialog,
+  setTheme,
+  setupNotifications,
+  tauri,
+  useStore,
+} from "./store";
 import type { Config, Model, Notify, TargetConfig, Theme } from "./types";
 
 type Draft = Omit<TargetConfig, "hosts" | "slotsPerNode"> & { hosts: string; slotsPerNode: string };
@@ -301,6 +312,31 @@ function Choice<T extends string>({
   );
 }
 
+/** What notifications do here, and what stands in their way in a browser. */
+function NotifyNote({ permission, off }: { permission: State["notifyPermission"]; off: boolean }) {
+  if (tauri || off || permission === "granted")
+    return <>When a job Pitwall watched run finishes{tauri ? "" : ", while this tab is open"}.</>;
+  if (permission === "denied")
+    return (
+      <span className="text-run-ink">
+        Your browser blocks notifications from this page. Allow them in the site settings (the icon left of the
+        address).
+      </span>
+    );
+  return (
+    <>
+      When a job Pitwall watched run finishes.{" "}
+      <button
+        type="button"
+        className="text-foreground/80 underline underline-offset-4"
+        onClick={() => setupNotifications(true)}
+      >
+        Allow notifications
+      </button>
+    </>
+  );
+}
+
 const CHECK_NOTE = {
   idle: "",
   checking: "Checking…",
@@ -355,8 +391,11 @@ export function SettingsScreen({ m }: { m: Model | null }) {
               ]}
             />
           </Setting>
-          {tauri && (
-            <Setting name="Notifications" note="When a job Pitwall watched run finishes.">
+          {s.notifyPermission !== "unsupported" && (
+            <Setting
+              name="Notifications"
+              note={<NotifyNote permission={s.notifyPermission} off={s.notify === "off"} />}
+            >
               <Choice<Notify>
                 label="Notifications"
                 value={s.notify}

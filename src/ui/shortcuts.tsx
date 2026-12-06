@@ -4,9 +4,13 @@ import { Fragment, useEffect } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { openSettings, setQueueOpen, setScreen, setShortcutsOpen, useStore } from "./store";
 
+/** The modifier key for shortcuts: ⌘ on a Mac, Ctrl elsewhere (the browser version runs anywhere). */
+export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export const MOD = isMac ? "⌘" : "Ctrl";
+
 const SHORTCUTS: [string, string][] = [
   ["1 2 3", "Now, Pull requests, Insights"],
-  ["⌘ ,", "Settings"],
+  [`${MOD} ,`, "Settings"],
   ["Q", "Show or hide the queue"],
   ["/", "Search (pull requests, or the open log)"],
   ["J K", "Next and previous row"],
@@ -15,7 +19,7 @@ const SHORTCUTS: [string, string][] = [
   ["Enter, Shift+Enter", "In a log search: next and previous match"],
   ["N P", "In a log: next and previous error"],
   ["W", "In a log: wrap long lines"],
-  ["⌘ B", "Show or hide the sidebar"],
+  [`${MOD} B`, "Show or hide the sidebar"],
   ["?", "This list"],
 ];
 
@@ -48,7 +52,7 @@ export function useShortcuts(queueOpen: boolean, wide: boolean) {
       // Shortcuts never fire while typing or inside a dialog (the log has its own).
       const el = e.target as HTMLElement;
       if (el.closest?.("input, textarea, select, [role=dialog]")) return;
-      if (e.key === "," && e.metaKey) {
+      if (e.key === "," && (isMac ? e.metaKey : e.ctrlKey)) {
         e.preventDefault();
         return openSettings();
       }
