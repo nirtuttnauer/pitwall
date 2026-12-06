@@ -171,7 +171,7 @@ mod tests {
 
     #[test]
     fn kube_names() {
-        for ok in ["arc-aftur", "pi-k3s-runner-f2l62", "a", "n1"] {
+        for ok in ["arc-my-repo", "pi-k3s-runner-x7k2p", "a", "n1"] {
             assert!(valid_kube_name(ok), "{ok}");
         }
         for bad in [
