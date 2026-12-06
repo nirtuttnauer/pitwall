@@ -245,7 +245,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - `pi-livelog.sh` — reads a running job's log from its runner pod, for live logs
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
-- `.github/workflows/` — `ci.yml` (tests and a build on every push) and `release.yml`
+- `.github/workflows/` — `ci.yml` (tests on the Pi on every push, and a macOS build on request) and `release.yml`
   (push a `v*` tag to build the apps and draft a release)
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands and re-checks every
