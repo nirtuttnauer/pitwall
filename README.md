@@ -198,6 +198,7 @@ The dashboard shows each target's error under its name. Common ones:
 | ----- | --- |
 | `Permission denied (publickey)` or `Host key verification failed` | Run `ssh my-pi` once by hand to accept the host key and check your key is loaded (`ssh-add -l`). |
 | `… can't read /etc/rancher/k3s/k3s.yaml` | Copy the kubeconfig to `~/.kube/config` (step 3 above). |
+| `No route to host` in the app, while `ssh` works in Terminal | macOS is blocking the app from the local network. Turn Pitwall on in System Settings › Privacy & Security › Local Network. |
 | `No runner scale sets … is Actions Runner Controller installed?` | Install ARC and a scale set, or point the target at the right cluster. |
 | A target works but shows no jobs | The runner label must match your workflows' `runs-on`, and `gh` needs access to those repos. |
 | No CPU or memory on nodes | metrics-server isn't running; everything else still works. |
