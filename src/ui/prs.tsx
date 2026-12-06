@@ -15,7 +15,7 @@ import { ago } from "../format.js";
 import { ActionButton, ExtLink, KeyHint, KIND_FILL, KIND_INK, label } from "./bits";
 import { type Change, groupChanges, type Run } from "./changes";
 import { JobRow } from "./repos";
-import { setFollowed, setPrs, togglePr, useStore } from "./store";
+import { setFollowed, setPrs, tauri, togglePr, useStore } from "./store";
 import type { Job, Model } from "./types";
 
 type Filter = "all" | Run["kind"];
@@ -68,6 +68,9 @@ function RunJobs({ run, now }: { run: Run; now: number }) {
     </>
   );
 }
+
+// The desktop app shows the followed pull request in the menu bar; a browser, in the tab's title.
+const FOLLOW = tauri ? "Follow in the menu bar" : "Follow: show it in the tab's title and notify when its run ends";
 
 function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale: Set<number>; followed: boolean }) {
   const [older, setOlder] = useState<number | null>(null);
@@ -128,8 +131,8 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
           variant="ghost"
           size="icon-xs"
           aria-pressed={followed}
-          aria-label={followed ? "Stop following" : "Follow in the menu bar"}
-          title={followed ? "Stop following" : "Follow in the menu bar"}
+          aria-label={followed ? "Stop following" : FOLLOW}
+          title={followed ? "Stop following" : FOLLOW}
           className={cn(
             followed
               ? "text-foreground"
@@ -216,7 +219,7 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
-        <div className="relative">
+        <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
@@ -227,31 +230,34 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
             placeholder="Search titles, repos, branches"
             aria-label="Search pull requests"
             data-search
-            className="h-8 w-64 bg-card pr-7 pl-8 text-[13px]"
+            className="h-8 w-full bg-card pr-8 pl-8 text-[13px]"
             spellCheck={false}
           />
           <KeyHint show={!search} />
         </div>
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          value={filter}
-          aria-label="Status of the latest run"
-          onValueChange={(v) => {
-            if (v) {
-              setFilter(v as Filter);
-              setLimit(PAGE);
-            }
-          }}
-        >
-          {FILTERS.map(([k, text]) => (
-            <ToggleGroupItem key={k} value={k} className="h-8 gap-1.5 px-2.5 text-xs">
-              {text}
-              <span className="text-muted-foreground tabular-nums">{counts[k] ?? 0}</span>
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        {/* On a narrow window the filters scroll sideways rather than spill off the edge. */}
+        <div className="max-w-full overflow-x-auto [scrollbar-width:none]">
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={filter}
+            aria-label="Status of the latest run"
+            onValueChange={(v) => {
+              if (v) {
+                setFilter(v as Filter);
+                setLimit(PAGE);
+              }
+            }}
+          >
+            {FILTERS.map(([k, text]) => (
+              <ToggleGroupItem key={k} value={k} className="h-8 gap-1.5 px-2.5 text-xs">
+                {text}
+                <span className="text-muted-foreground tabular-nums">{counts[k] ?? 0}</span>
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </div>
       </div>
       <Card className="gap-0 overflow-hidden py-0">
         {m.loading ? (

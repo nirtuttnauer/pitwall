@@ -52,6 +52,41 @@ test("serves the page and its files with the right types", async () => {
   }
 });
 
+test("hashed files are kept for good, compressed, and the page is rechecked", async () => {
+  const html = await fetch(`${base}/`);
+  assert.equal(html.headers.get("cache-control"), "no-cache");
+  assert.equal(html.headers.get("x-frame-options"), "DENY");
+  assert.equal(html.headers.get("x-content-type-options"), "nosniff");
+  const etag = html.headers.get("etag");
+  assert.ok(etag);
+  assert.equal(await status("/", { headers: { "If-None-Match": etag } }), 304);
+
+  const js = `/${(await html.text()).match(/assets\/[\w.-]+\.js/)[0]}`;
+  const res = await fetch(base + js, { headers: { "Accept-Encoding": "gzip" } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("cache-control"), /immutable/);
+  assert.equal(res.headers.get("content-encoding"), "gzip");
+  assert.ok((await res.text()).length > 1000, "fetch undoes the gzip");
+
+  const head = await fetch(base + js, { method: "HEAD" });
+  assert.equal(head.status, 200);
+  assert.equal((await head.text()).length, 0);
+});
+
+test("the page can be installed as an app", async () => {
+  const res = await fetch(`${base}/manifest.webmanifest`);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /manifest\+json/);
+  const manifest = await res.json();
+  for (const icon of manifest.icons) assert.equal(await status(`/${icon.src}`), 200, icon.src);
+});
+
+test("says whether it is the demo", async () => {
+  const info = await (await fetch(`${base}/api/info`)).json();
+  assert.equal(info.demo, false);
+  assert.match(info.version, /^\d+\.\d+\.\d+/);
+});
+
 test("the API answers only this machine's own page", async () => {
   const { request } = await import("node:http");
   // fetch can't set Host, so use http.request for that case.
@@ -164,6 +199,11 @@ test("the demo answers every list the page reads with a list", async () => {
       assert.equal(res.status, 200, path);
       assert.ok(Array.isArray(await res.json()), path);
     }
+    // The page learns it is the demo from the server, and live logs work there too.
+    assert.equal((await (await fetch(`${url}/api/info`)).json()).demo, true);
+    const live = await fetch(`${url}/api/live-log?job=1`);
+    assert.equal(live.status, 200);
+    assert.ok((await live.text()).length > 0);
   } finally {
     demo.kill();
   }

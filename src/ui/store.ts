@@ -15,6 +15,7 @@ import type { Config, Screen } from "./types";
 
 export { act, closeLog, latestJob, openExternal, openLog, sweep } from "./store/actions";
 export { type PanelPayload, updateChrome } from "./store/chrome";
+export { setupNotifications } from "./store/notify";
 export { type Action, readHealth, readHistory, saveConfig } from "./store/source";
 export { now, type State, useStore } from "./store/state";
 export { checkNow, installUpdate } from "./store/updates";
@@ -63,14 +64,36 @@ export async function start() {
   poll();
 }
 
+// How often to read the state. The desktop app reads its own memory, so it can afford every
+// second; the browser asks the server. A hidden tab still polls (notifications depend on it),
+// just less often, and catches up the moment it is shown again.
+const EVERY = tauri ? 1000 : 2000;
+const HIDDEN_EVERY = 10_000;
+let failures = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let polling = false;
+
 async function poll() {
+  if (polling) return;
+  polling = true;
+  clearTimeout(timer);
   try {
     const data = await source.readState();
+    failures = 0;
     set({ data, skew: data.now - Date.now(), serverDown: false });
     sendPanel();
     notifyFinished(data);
   } catch {
-    set({ serverDown: true });
+    // One missed answer is a blip (a restart, a busy machine); two in a row is news.
+    if (++failures >= 2) set({ serverDown: true });
+  } finally {
+    polling = false;
   }
-  setTimeout(poll, tauri ? 1000 : 3000);
+  timer = setTimeout(poll, document.hidden ? HIDDEN_EVERY : EVERY);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) poll();
+});
+// Back online (or the laptop woke up): don't wait out the timer.
+window.addEventListener("online", () => poll());

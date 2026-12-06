@@ -1,7 +1,9 @@
-// The app's chrome outside the page (desktop app only): the window title, the Dock badge,
-// the menu bar item with its right-click menu, and the feed for the menu bar panel.
+// The app's chrome outside the page: the window title, the Dock badge, the menu bar item
+// with its right-click menu, and the feed for the menu bar panel. In a browser, the tab's
+// title and icon stand in for the first two.
 
 import { changeName, followedChange, followedStatus } from "../changes";
+import { setFaviconBadge } from "../favicon";
 import { tauri } from "../tauri";
 import type { Model, RawState, WindowKey } from "../types";
 import { now, state } from "./state";
@@ -18,7 +20,7 @@ export const resetChrome = () => {
 };
 /** The window title, Dock badge and menu bar item follow the queue. */
 export function updateChrome(m: Model) {
-  if (!tauri) return;
+  if (!tauri) return updateTab(m);
   const runningJobs = m.targets
     .flatMap((T) => T.nodes.flatMap((n) => n.bays))
     .flatMap((b) => (b.job ? [`▶ ${b.job.repo} · ${b.job.name}`] : []));
@@ -42,6 +44,21 @@ export function updateChrome(m: Model) {
   const win = tauri.window.getCurrentWindow();
   win.setTitle(active ? `Pitwall · ${m.runningCount} running · ${m.queueCount} queued` : "Pitwall").catch(() => {});
   win.setBadgeCount(m.queueCount || undefined).catch(() => {});
+}
+
+function updateTab(m: Model) {
+  const follow = followedTitle(m);
+  const active = m.runningCount || m.queueCount;
+  const title = follow
+    ? `${follow} · Pitwall`
+    : active
+      ? `${m.runningCount} running · ${m.queueCount} queued · Pitwall`
+      : "Pitwall";
+  const key = `${title}/${m.queueCount}`;
+  if (key === lastChrome) return;
+  lastChrome = key;
+  document.title = state.demo ? `${title} (demo)` : title;
+  setFaviconBadge(m.queueCount);
 }
 
 export interface PanelPayload {

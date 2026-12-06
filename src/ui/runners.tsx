@@ -157,7 +157,15 @@ function Fact({
       )}
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className={cn("mt-0.5 truncate text-[15px] leading-tight font-semibold tabular-nums", tone)}>{value}</div>
-      {note && <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums">{note}</div>}
+      {/* A narrow card cuts the note short; the whole of it is a hover away. */}
+      {note && (
+        <div
+          className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums"
+          title={typeof note === "string" ? note : undefined}
+        >
+          {note}
+        </div>
+      )}
     </div>
   );
 }
@@ -332,7 +340,7 @@ function BayCard({
           value={u ? `${(u.cpuM / 1000).toFixed(2)} cores` : "—"}
           note={
             u
-              ? `${(u.mem / 2 ** 30).toFixed(1)} GB${reservedM > 0 ? ` · ${(reservedM / 1000).toFixed(1)} cores reserved` : ""}`
+              ? `${(u.mem / 2 ** 30).toFixed(1)} GB${reservedM > 0 ? ` · ${(reservedM / 1000).toFixed(1)} reserved` : ""}`
               : undefined
           }
           // Behind it: the pod's CPU since Pitwall first saw it, against what it reserves (or its own peak).
@@ -443,7 +451,7 @@ function NodeBays({ n, T, m, now }: { n: NodeInfo; T: Target; m: Model; now: num
   return (
     <>
       {busy.length > 0 && (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-4">
           {busy.map((x) => (
             <BayCard key={x.i} b={x.b} i={x.i} loading={m.loading} now={now} reservedM={T.runnerCpuM} />
           ))}
