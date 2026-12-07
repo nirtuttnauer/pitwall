@@ -3,6 +3,7 @@
 //! Always built:
 //!   ssh    — SSH to a target's hosts with a hard time limit: the cluster snapshot and live logs
 //!   gh     — GitHub through the `gh` CLI: the token, and a job's log
+//!   repos  — give a repo runners or take them away (pi-repo.sh), streaming its progress
 //!   config — the targets to watch, their checks, and the JSON file they live in
 //!
 //! With the `poll` feature (the terminal UI):
@@ -13,6 +14,7 @@
 
 pub mod config;
 pub mod gh;
+pub mod repos;
 pub mod ssh;
 
 #[cfg(feature = "poll")]

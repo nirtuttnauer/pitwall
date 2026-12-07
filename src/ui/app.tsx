@@ -22,6 +22,7 @@ import { MachineScreen } from "./machine";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
 import { Repos } from "./repos";
+import { RunnerRepos } from "./runner-repos";
 import { Fleet } from "./runners";
 import { SettingsScreen } from "./settings";
 import { ShortcutsDialog, useShortcuts } from "./shortcuts";
@@ -141,7 +142,7 @@ function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
           </CardContent>
         </Card>
       </Section>
-      <Section title="Repos">
+      <Section title="Repos" action={<RunnerRepos />}>
         <Repos m={m} now={now} />
       </Section>
     </>

@@ -29,6 +29,12 @@ They are a starting point, not a product: read them before running them.
    OWNER=your-github-name ./add-repo.sh my-repo another-repo
    ```
 
+   After the first repo, you can add and remove the others from Pitwall instead: **Add repo**
+   beside the Repos heading lists your GitHub repos, and gives the one you pick its own scale
+   set, copied from one already on the cluster (Helm values, chart version, token secret and
+   network policies), so `runner-values.yaml` changes made on the host carry over. That
+   needs `helm` and `python3` on the host, and an SSH user that can create namespaces.
+
 5. In those repos' workflows, use `runs-on: pi-k3s`.
 
 ## What to adjust

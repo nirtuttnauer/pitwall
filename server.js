@@ -7,7 +7,7 @@
 // Usage:  node server.js        then open http://localhost:4377
 // Targets are edited in the page's settings and saved to config.json (git-ignored).
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFile, copyFile, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -22,6 +22,7 @@ import { healthLines, healthSince, parseHealth, pruneHealth } from "./src/health
 import { parseLines, prune, toLines } from "./src/history.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
 import { createPoller } from "./src/poller.js";
+import { addableRepos, checkRepoChange, lineSplitter, REPO_CHANGE_TIMEOUT_MS, repoCommand } from "./src/registry.js";
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -52,6 +53,49 @@ const sshOpts = [
 ];
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
 const liveLogScript = await readFile(join(HERE, "pi-livelog.sh"), "utf8");
+const repoScript = await readFile(join(HERE, "pi-repo.sh"), "utf8");
+
+/**
+ * Give a repo runners or take them away (pi-repo.sh), on the first of the target's hosts that
+ * answers. Each progress line goes to onLine as it comes; resolves with the last one.
+ */
+function changeRepo({ hosts, ...change }, onLine) {
+  const command = repoCommand(repoScript, change);
+  const host = hosts.find(isValidHost);
+  if (!host) return Promise.reject(new Error("No valid SSH host for that target."));
+  return new Promise((resolve, reject) => {
+    const child = spawn("ssh", [...sshOpts, host, command], { stdio: ["ignore", "pipe", "pipe"] });
+    const timer = setTimeout(() => child.kill(), REPO_CHANGE_TIMEOUT_MS);
+    let last = "";
+    let err = "";
+    const lines = lineSplitter((l) => {
+      last = l;
+      onLine(l);
+    });
+    child.stdout.setEncoding("utf8").on("data", (c) => lines.push(c));
+    child.stderr.setEncoding("utf8").on("data", (c) => {
+      err += c;
+    });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(e);
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      lines.end();
+      if (code === 0) return resolve(last);
+      const why = err.trim().split("\n").pop();
+      reject(
+        new Error(
+          signal
+            ? `${host}: no answer within ${REPO_CHANGE_TIMEOUT_MS / 60_000} minutes`
+            : `${host}: ${why || `failed (${code})`}`,
+        ),
+      );
+    });
+  });
+}
+let changing = null; // the repo change running now: one at a time
 
 /**
  * The line worth showing from a failed ssh call. Never the message node builds on its own,
@@ -294,6 +338,16 @@ const server = createServer(async (req, res) => {
     }
   }
 
+  // The GitHub repos that could get runners on a target.
+  if (path === "/api/repos/addable" && req.method === "GET") {
+    try {
+      const target = new URL(req.url, "http://localhost").searchParams.get("target");
+      return json(res, 200, await addableRepos(poller.get, poller.state, target));
+    } catch (e) {
+      return json(res, 502, { error: String(e?.message ?? e) });
+    }
+  }
+
   // Everything below changes something, so only this page may call it: a custom header
   // forces a CORS preflight that other sites can't pass, and the Origin, when sent, must
   // be this server.
@@ -314,6 +368,32 @@ const server = createServer(async (req, res) => {
     } catch (e) {
       return json(res, 400, { error: String(e?.message ?? e) });
     }
+  }
+
+  // Give a repo runners or take them away. The answer streams one JSON object per line:
+  // { line } for each step, then { done: true, ok, message | error }.
+  if (path === "/api/repos/change" && req.method === "POST") {
+    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
+    let change;
+    try {
+      change = checkRepoChange(poller.state, config, JSON.parse(await readBody(req)));
+    } catch (e) {
+      return json(res, 400, { error: String(e?.message ?? e) });
+    }
+    if (changing) return json(res, 409, { error: `Still working on ${changing}.` });
+    changing = `${change.owner}/${change.repo}`;
+    res.writeHead(200, { ...SECURITY, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+    const send = (o) => res.write(`${JSON.stringify(o)}\n`);
+    try {
+      const message = await changeRepo(change, (line) => send({ line }));
+      send({ done: true, ok: true, message });
+    } catch (e) {
+      send({ done: true, ok: false, error: String(e?.message ?? e) });
+    } finally {
+      changing = null;
+      poller.rescan();
+    }
+    return res.end();
   }
 
   if (path === "/api/config" && req.method === "PUT") {

@@ -635,6 +635,13 @@ export function createPoller({
       targetsTick().then(githubTick);
     },
     request,
+    /** A GitHub API GET, for the odd question outside polling (the repos you could add). */
+    get: gh,
+    /** A repo was given runners or lost them: take full snapshots now, then ask GitHub. */
+    rescan() {
+      shapes.clear();
+      return targetsTick().then(githubTick);
+    },
     /**
      * The machine woke or came back online: ask any target that is overdue right away instead
      * of waiting out a timer (or a request that died with the old network).
