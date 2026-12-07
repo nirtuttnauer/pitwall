@@ -6,7 +6,7 @@ import { errorText } from "@/lib/utils";
 import { emptyConfig } from "../config.js";
 import { failureReasons } from "./logic";
 import { sendPanel } from "./store/chrome";
-import { notifyFinished, setupNotifications } from "./store/notify";
+import { notifyFinished, notifyTargets, setupNotifications } from "./store/notify";
 import { chooseSource, demo, source } from "./store/source";
 import { set } from "./store/state";
 import { checkForUpdate } from "./store/updates";
@@ -84,6 +84,7 @@ async function poll() {
     set({ data, skew: data.now - Date.now(), serverDown: false });
     sendPanel();
     notifyFinished(data);
+    notifyTargets(data);
   } catch {
     // One missed answer is a blip (a restart, a busy machine); two in a row is news.
     if (++failures >= 2) set({ serverDown: true });

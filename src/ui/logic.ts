@@ -79,6 +79,8 @@ export interface Poller {
   reload: () => void;
   /** Ask GitHub again now, without waiting for the next tick. */
   refresh: () => Promise<unknown>;
+  /** Ask overdue targets again now (after sleep or a network change). */
+  nudge: () => Promise<unknown> | undefined;
   /** One GitHub API call with the poller's token. */
   request: (method: string, path: string) => Promise<unknown>;
 }

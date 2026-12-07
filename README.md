@@ -211,6 +211,19 @@ the tab's title and icon show what is running and queued, notifications come fro
 browser once you allow them in Settings (while the tab is open), and Chrome or Edge can
 install it as an app of its own from the install icon in the address bar.
 
+**In a terminal.** `pitwall-tui` shows the bays, the queue, recent jobs and repos in any
+terminal, so it works over SSH and on the Pi itself. It runs on the same Rust core as the
+desktop app (`crates/core`) and reads the same `config.json`. Needs [Rust](https://rustup.rs):
+
+```bash
+cargo install --path crates/tui     # or download pitwall-tui-linux-arm64 from Releases
+pitwall-tui --demo                  # try it with fictional data
+pitwall-tui                         # your targets, from the desktop app's config
+```
+
+`pitwall-tui --print` draws the dashboard once as plain text (for scripts or a quick look),
+and `--help` lists the rest. [crates/tui/README.md](crates/tui/README.md) has the details.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.
@@ -233,6 +246,7 @@ The dashboard shows each target's error under its name. Common ones:
 
 ```bash
 npm test          # lint, type-check, build the page, then the JavaScript and Rust tests
+cargo test --manifest-path crates/Cargo.toml   # the shared core and the terminal UI
 npm run lint      # formatting, import order and lint rules (Biome), without changing anything
 npm run format    # the same, fixing what it can
 ```
@@ -270,11 +284,15 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   (push a `v*` tag to build the apps and draft a release)
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands and re-checks every
-  host and name before running `ssh`; the page calls GitHub directly. `src/main.rs` is the
+  host and name before running `ssh` (through `crates/core`); the page calls GitHub directly. `src/main.rs` is the
   wiring, and the commands are grouped by file: `ssh.rs` (`pi_snapshot`, `live_log`),
   `github.rs` (`gh_token`, `job_log`), `config.rs` (`load_config`, `save_config`),
   `records.rs` (`log_load`, `log_append`, `log_save`), `tray.rs` (`update_tray`,
   `open_main`, the menu bar panel) and `updates.rs` (`check_update`, `install_update`)
+- `crates/` — the shared Rust core and the terminal UI. `core/` holds SSH (`ssh.rs`),
+  `gh` (`gh.rs`) and the target format (`config.rs`) used by the desktop app, plus, behind
+  its `poll` feature, a Rust port of the poller, model and demo data for the terminal UI.
+  `tui/` is `pitwall-tui`, a ratatui frontend on that core
 - `server.js` — the browser version: runs the same poller, serves `dist/`, and saves
   targets and runs actions through `/api/config` and `/api/action` (accepted only from
   this page)

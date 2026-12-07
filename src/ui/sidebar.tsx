@@ -136,7 +136,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                 title={l.title}
                 className={cn(
                   "flex h-6 items-center gap-2.5 text-sidebar-foreground/80",
-                  l.state === "bad" && "text-fail-ink",
+                  l.state === "bad" && "text-sidebar-foreground/70",
                 )}
               >
                 <Dot state={l.state} />

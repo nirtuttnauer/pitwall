@@ -90,9 +90,12 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                     <ExtLink href={item.job.url} className="min-w-0 truncate">
                       {item.job.name}
                     </ExtLink>
-                    <span className="shrink-0 text-muted-foreground tabular-nums">
-                      {startsIn(item, now, allBusy, true)}
-                    </span>
+                    {/* Stalled says it once, on the push; repeating it per job is noise. */}
+                    {!item.stalled && (
+                      <span className="shrink-0 text-muted-foreground tabular-nums">
+                        {startsIn(item, now, allBusy, true)}
+                      </span>
+                    )}
                   </li>
                 ))}
               </ul>
