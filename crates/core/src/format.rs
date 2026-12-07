@@ -1,0 +1,101 @@
+//! Durations and times as the page writes them (src/format.js). All durations are milliseconds.
+
+/// 1m 05s, 2h 03m, 42s
+pub fn dur(ms: Option<f64>) -> String {
+    let Some(ms) = ms.filter(|m| m.is_finite() && *m >= 0.0) else {
+        return "—".into();
+    };
+    let s = (ms / 1000.0).round() as i64;
+    if s < 60 {
+        return format!("{s}s");
+    }
+    let m = s / 60;
+    if m < 60 {
+        return format!("{m}m {:02}s", s % 60);
+    }
+    format!("{}h {:02}m", m / 60, m % 60)
+}
+
+/// Coarse duration for estimates: 4m, 1h 10m, under a minute
+pub fn approx(ms: Option<f64>) -> String {
+    let Some(ms) = ms.filter(|m| m.is_finite()) else {
+        return "—".into();
+    };
+    if ms < 60e3 {
+        return "under a minute".into();
+    }
+    let m = (ms / 60e3).round() as i64;
+    match (m / 60, m % 60) {
+        (0, m) => format!("{m}m"),
+        (h, 0) => format!("{h}h"),
+        (h, m) => format!("{h}h {m}m"),
+    }
+}
+
+/// Stopwatch: 4:07, 1:02:33
+pub fn clock(ms: f64) -> String {
+    let s = if ms.is_finite() && ms > 0.0 {
+        (ms / 1000.0) as i64
+    } else {
+        0
+    };
+    let (h, m) = (s / 3600, (s % 3600) / 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{:02}", s % 60)
+    } else {
+        format!("{m}:{:02}", s % 60)
+    }
+}
+
+/// just now, 4m ago, 3h ago, 2d ago
+pub fn ago(ms: Option<i64>, now: i64) -> String {
+    let Some(ms) = ms else { return "—".into() };
+    let d = now - ms;
+    if d < 60_000 {
+        "just now".into()
+    } else if d < 3_600_000 {
+        format!("{}m ago", d / 60_000)
+    } else if d < 86_400_000 {
+        format!("{}h ago", d / 3_600_000)
+    } else {
+        format!("{}d ago", d / 86_400_000)
+    }
+}
+
+pub fn pct(x: Option<f64>) -> String {
+    x.filter(|x| x.is_finite())
+        .map_or("—".into(), |x| format!("{}%", (x * 100.0).round()))
+}
+
+/// 3.9 GiB, 820 MiB
+pub fn size(b: f64) -> String {
+    if !b.is_finite() {
+        return "—".into();
+    }
+    let gib = b / 1_073_741_824.0;
+    if gib >= 1.0 {
+        format!("{gib:.1} GiB")
+    } else {
+        format!("{:.0} MiB", b / 1_048_576.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn formats() {
+        assert_eq!(dur(Some(42_000.0)), "42s");
+        assert_eq!(dur(Some(65_000.0)), "1m 05s");
+        assert_eq!(dur(Some(7_380_000.0)), "2h 03m");
+        assert_eq!(dur(None), "—");
+        assert_eq!(approx(Some(30e3)), "under a minute");
+        assert_eq!(approx(Some(70.0 * 60e3)), "1h 10m");
+        assert_eq!(clock(247_000.0), "4:07");
+        assert_eq!(clock(3_753_000.0), "1:02:33");
+        assert_eq!(ago(Some(0), 5 * 60_000), "5m ago");
+        assert_eq!(pct(Some(0.876)), "88%");
+        assert_eq!(size(4.1 * 1_073_741_824.0), "4.1 GiB");
+    }
+}

@@ -1,0 +1,15 @@
+[package]
+name = "pitwall-tui"
+description = "Pitwall in the terminal: runners, bays, the queue and recent jobs, built for SSH sessions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "pitwall-tui"
+path = "src/main.rs"
+
+[dependencies]
+pitwall-core = { path = "../core", features = ["poll"] }
+ratatui = "0.30"
+serde_json = "1"

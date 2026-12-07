@@ -1,0 +1,231 @@
+//! pitwall-tui: Pitwall in the terminal. The same Rust core as the desktop app
+//! (crates/core), with a ratatui frontend that works well over SSH, on the Pi itself too.
+//!
+//!   pitwall-tui                 watch the targets in your Pitwall config
+//!   pitwall-tui --demo          fictional data, no cluster or GitHub login needed
+//!   pitwall-tui --print         draw the screen once as plain text and exit (scripts, cron, CI)
+//!   pitwall-tui --json          print the poller's state as JSON and exit
+
+mod app;
+mod ui;
+
+use app::{App, Source};
+use pitwall_core::{config, demo, now_ms, poller};
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::time::Duration;
+
+const HELP: &str = "\
+pitwall-tui — Pitwall's runners, queue and recent jobs in the terminal
+
+USAGE
+  pitwall-tui [options]
+
+OPTIONS
+  --demo              Show fictional data (also PITWALL_DEMO=1)
+  --config <file>     The targets to watch (default: see below)
+  --history <file>    Finished-job history used for start estimates (default: history.jsonl beside the config)
+  --print             Draw the dashboard once as plain text and exit
+  --json              Print the collected state as JSON and exit
+  --size <W>x<H>      Screen size for --print (default: the terminal's, else 120x40)
+  --tab <name>        Open on overview, repos or activity
+  -h, --help          Show this help
+  -V, --version       Show the version
+
+CONFIG
+  The same config.json the desktop app and browser version use. Looked for in order:
+  --config, $PITWALL_CONFIG, $PITWALL_DATA/config.json, the desktop app's config folder
+  (~/.config/dev.pitwall.desktop on Linux, ~/Library/Application Support/dev.pitwall.desktop
+  on macOS), then ./config.json.
+
+KEYS
+  1 2 3 / Tab   switch view          ↑ ↓ / j k   move
+  Enter         job details          l           job log
+  r             refresh now          Esc         close
+  q / Ctrl-C    quit
+";
+
+struct Args {
+    demo: bool,
+    config: Option<PathBuf>,
+    history: Option<PathBuf>,
+    print: bool,
+    json: bool,
+    size: Option<(u16, u16)>,
+    tab: usize,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut a = Args {
+        demo: std::env::var("PITWALL_DEMO").is_ok_and(|v| !v.is_empty() && v != "0"),
+        config: None,
+        history: None,
+        print: false,
+        json: false,
+        size: None,
+        tab: 0,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
+        match arg.as_str() {
+            "--demo" => a.demo = true,
+            "--config" => a.config = Some(value("--config")?.into()),
+            "--history" => a.history = Some(value("--history")?.into()),
+            "--print" => a.print = true,
+            "--json" => a.json = true,
+            "--size" => {
+                let v = value("--size")?;
+                let (w, h) = v.split_once('x').ok_or("--size looks like 120x40")?;
+                let parse =
+                    |s: &str, min: u16| s.parse::<u16>().ok().filter(|n| (min..=1000).contains(n));
+                a.size = Some((
+                    parse(w, 20).ok_or("bad width")?,
+                    parse(h, 8).ok_or("bad height")?,
+                ));
+            }
+            "--tab" => {
+                a.tab = match value("--tab")?.as_str() {
+                    "overview" => 0,
+                    "repos" => 1,
+                    "activity" => 2,
+                    other => return Err(format!("unknown tab {other:?}")),
+                }
+            }
+            "-h" | "--help" => {
+                print!("{HELP}");
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("pitwall-tui {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            other => return Err(format!("unknown option {other:?} (see --help)")),
+        }
+    }
+    Ok(a)
+}
+
+fn config_path(flag: Option<PathBuf>) -> PathBuf {
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    flag.or_else(|| env("PITWALL_CONFIG"))
+        .or_else(|| env("PITWALL_DATA").map(|d| d.join("config.json")))
+        .or_else(|| config::desktop_config_path().filter(|p| p.exists()))
+        .unwrap_or_else(|| PathBuf::from("config.json"))
+}
+
+fn main() {
+    let args = match parse_args() {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("pitwall-tui: {e}");
+            std::process::exit(2);
+        }
+    };
+
+    let source = if args.demo {
+        Source::Demo
+    } else {
+        let path = config_path(args.config);
+        let cfg = match config::load(&path) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("pitwall-tui: {e}");
+                std::process::exit(1);
+            }
+        };
+        if let Err(e) = config::validate(&cfg) {
+            eprintln!("pitwall-tui: {}: {e}", path.display());
+            std::process::exit(1);
+        }
+        if !cfg.targets.iter().any(|t| t.enabled) {
+            eprintln!(
+                "pitwall-tui: no targets in {}. Add one in the desktop app or the browser version's settings, \
+                 point --config at a config.json, or try --demo.",
+                path.display()
+            );
+            std::process::exit(1);
+        }
+        let history_path = args
+            .history
+            .unwrap_or_else(|| path.with_file_name("history.jsonl"));
+        let history = std::fs::read_to_string(&history_path)
+            .map(|t| poller::parse_history(&t))
+            .unwrap_or_default();
+        let refresh = Arc::new(AtomicBool::new(false));
+        let p = poller::Poller::new(cfg, poller::Settings::default());
+        if args.print || args.json {
+            // One pass, no thread: wait for both sources once.
+            let mut p = p;
+            p.poll_targets();
+            p.poll_github();
+            Source::Live {
+                state: p.state.clone(),
+                refresh,
+                history: Arc::new(history),
+            }
+        } else {
+            let state = p.spawn(refresh.clone());
+            Source::Live {
+                state,
+                refresh,
+                history: Arc::new(history),
+            }
+        }
+    };
+
+    if args.json {
+        let state = match &source {
+            Source::Demo => demo::state(now_ms()),
+            Source::Live { state, .. } => state.lock().unwrap().clone(),
+        };
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&state).expect("state serializes")
+        );
+        return;
+    }
+
+    let mut app = App::new(source, args.tab);
+    if args.print {
+        let (w, h) = args
+            .size
+            .or_else(|| {
+                ratatui::crossterm::terminal::size()
+                    .ok()
+                    .filter(|(w, h)| *w >= 20 && *h >= 10)
+            })
+            .unwrap_or((120, 40));
+        print!("{}", ui::render_text(&mut app, w, h));
+        return;
+    }
+
+    let mut terminal = ratatui::init();
+    let result = run(&mut terminal, &mut app);
+    ratatui::restore();
+    if let Err(e) = result {
+        eprintln!("pitwall-tui: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn run(terminal: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()> {
+    use ratatui::crossterm::event::{self, Event, KeyEventKind};
+    loop {
+        terminal.draw(|f| ui::draw(f, app))?;
+        // Redraw at least once a second, so the clocks on running jobs tick.
+        if event::poll(Duration::from_millis(1000))? {
+            match event::read()? {
+                Event::Key(k) if k.kind == KeyEventKind::Press && app.key(k) => {
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+    }
+}
