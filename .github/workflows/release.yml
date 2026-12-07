@@ -50,3 +50,34 @@ jobs:
           releaseName: Pitwall ${{ github.ref_name }}
           releaseDraft: true
           args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }}
+
+  # The terminal UI: one binary per platform, attached to the same draft release.
+  # linux-arm64 is the one to copy to a Raspberry Pi.
+  tui:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: pitwall-tui-linux-x86_64
+          - os: ubuntu-22.04-arm
+            name: pitwall-tui-linux-arm64
+          - os: macos-latest
+            name: pitwall-tui-macos-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: cargo test --manifest-path crates/Cargo.toml
+      - run: cargo build --release --manifest-path crates/Cargo.toml -p pitwall-tui
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp crates/target/release/pitwall-tui "${{ matrix.name }}"
+          tar czf "${{ matrix.name }}.tar.gz" "${{ matrix.name }}"
+          gh release upload "${{ github.ref_name }}" "${{ matrix.name }}.tar.gz" --clobber

@@ -1,0 +1,1164 @@
+//! The data layer for the terminal UI, ported from src/poller.js: each target's cluster
+//! snapshot over SSH, and the recent jobs of the repos its runner scale sets serve, from
+//! GitHub's API. The poller runs on its own thread and keeps a shared `State` current.
+
+use crate::config::Config;
+use crate::{gh, now_ms, ssh};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+// ---------- State ----------
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Usage {
+    pub cpu_m: f64,
+    pub mem: f64,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Node {
+    pub name: String,
+    /// Allocatable CPU (millicores) and memory (bytes).
+    pub cpu_m: f64,
+    pub mem: f64,
+    pub ready: bool,
+    pub control: bool,
+    pub arch: Option<String>,
+    pub schedulable: bool,
+    pub usage: Option<Usage>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Pod {
+    pub name: String,
+    pub namespace: String,
+    pub repo: String,
+    pub phase: String,
+    pub node: Option<String>,
+    pub started_at: Option<i64>,
+    pub usage: Option<Usage>,
+}
+
+/// The SSH host's own health, from pi-snapshot.sh.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Vitals {
+    pub hostname: String,
+    pub load: f64,
+    pub cpus: f64,
+    pub temp_milli_c: Option<f64>,
+    pub mem_total: f64,
+    pub mem_available: f64,
+    pub uptime: f64,
+    pub throttled: Option<String>,
+    pub k3s_restarts: Option<u64>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Repo {
+    pub owner: String,
+    pub name: String,
+    pub url: String,
+    pub target_ids: Vec<String>,
+}
+
+impl Repo {
+    pub fn full(&self) -> String {
+        format!("{}/{}", self.owner, self.name)
+    }
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetState {
+    pub id: String,
+    pub name: String,
+    pub label: String,
+    pub hosts: Vec<String>,
+    pub slots_per_node: Option<u32>,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub checked_at: Option<i64>,
+    /// The host that answered last.
+    pub host: Option<String>,
+    pub nodes: Vec<Node>,
+    pub pods: Vec<Pod>,
+    pub vitals: Option<Vitals>,
+    /// What one runner pod asks for, in millicores (0 when unknown).
+    pub runner_cpu_m: f64,
+    pub repos: Vec<Repo>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubState {
+    pub ok: bool,
+    pub error: Option<String>,
+    /// Some repos failed but others loaded.
+    pub warning: Option<String>,
+    pub checked_at: Option<i64>,
+    pub rate_remaining: Option<i64>,
+    /// Waiting out GitHub's rate limit until then.
+    pub paused_until: Option<i64>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub name: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub ms: Option<i64>,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub id: u64,
+    pub run_id: u64,
+    pub name: String,
+    pub workflow: String,
+    pub title: String,
+    pub pr: Option<u64>,
+    pub branch: String,
+    pub sha: Option<String>,
+    pub attempt: u64,
+    pub event: String,
+    pub actor: Option<String>,
+    pub labels: Vec<String>,
+    /// The label that matched a target, and that target.
+    pub label: String,
+    pub target_id: String,
+    pub status: String,
+    pub conclusion: Option<String>,
+    pub created_at: Option<i64>,
+    pub started_at: Option<i64>,
+    pub completed_at: Option<i64>,
+    pub runner: Option<String>,
+    pub url: String,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    /// One entry per enabled target, in config order.
+    pub targets: Vec<TargetState>,
+    pub github: GithubState,
+    /// Union across targets, sorted by name.
+    pub repos: Vec<Repo>,
+    /// "owner/name" -> its recent jobs, newest first.
+    pub jobs: BTreeMap<String, Vec<Job>>,
+}
+
+/// A finished job as stored in history.jsonl (only what the run-time estimates need).
+#[derive(Deserialize, Clone, Debug)]
+pub struct HistoryRecord {
+    pub id: u64,
+    pub repo: String,
+    pub name: String,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub started: Option<i64>,
+    #[serde(default)]
+    pub completed: Option<i64>,
+}
+
+/// Parse history.jsonl, skipping blank or damaged lines.
+pub fn parse_history(text: &str) -> Vec<HistoryRecord> {
+    text.lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
+// ---------- Small parsers ----------
+
+/// Kubernetes CPU quantity -> millicores.
+pub fn cpu_m(q: &Value) -> Option<f64> {
+    let s = match q {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return None,
+    };
+    let (num, mult) = match s.chars().last()? {
+        'n' => (&s[..s.len() - 1], 1e-6),
+        'u' => (&s[..s.len() - 1], 1e-3),
+        'm' => (&s[..s.len() - 1], 1.0),
+        _ => (&s[..], 1000.0),
+    };
+    num.parse::<f64>().ok().map(|n| n * mult)
+}
+
+/// Kubernetes memory quantity -> bytes.
+pub fn bytes(q: &Value) -> Option<f64> {
+    let s = match q {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        _ => return None,
+    };
+    let split = s
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .unwrap_or(s.len());
+    let (num, unit) = s.split_at(split);
+    let n: f64 = num.parse().ok()?;
+    if unit.is_empty() {
+        return Some(n);
+    }
+    let pow = match unit.chars().next()?.to_ascii_uppercase() {
+        'K' => 1,
+        'M' => 2,
+        'G' => 3,
+        'T' => 4,
+        'E' => 5,
+        _ => return None,
+    };
+    let base: f64 = match unit {
+        u if u.len() == 2 && u.ends_with('i') => 1024.0,
+        u if u.len() == 1 => 1000.0,
+        _ => return None,
+    };
+    Some(n * base.powi(pow))
+}
+
+/// "2026-12-07T00:29:14Z" (or with fractional seconds or an offset) -> ms since the epoch.
+pub fn parse_time(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
+        return None;
+    }
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    let mut rest = &s[19..];
+    let mut ms = 0;
+    if let Some(frac) = rest.strip_prefix('.') {
+        let digits: String = frac.chars().take_while(|c| c.is_ascii_digit()).collect();
+        ms = format!("{digits:0<3}")[..3].parse().ok()?;
+        rest = &frac[digits.len()..];
+    }
+    let offset_min = match rest {
+        "Z" | "z" | "" => 0,
+        o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) => {
+            let v = o[1..3].parse::<i64>().ok()? * 60 + o[4..6].parse::<i64>().ok()?;
+            if o.starts_with('-') {
+                -v
+            } else {
+                v
+            }
+        }
+        _ => return None,
+    };
+    // Days from the civil date (Howard Hinnant's algorithm).
+    let y2 = if mo <= 2 { y - 1 } else { y };
+    let era = y2.div_euclid(400);
+    let yoe = y2 - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    Some(((days * 86_400 + h * 3600 + mi * 60 + sec) - offset_min * 60) * 1000 + ms)
+}
+
+fn time_of(v: &Value) -> Option<i64> {
+    v.as_str().and_then(parse_time)
+}
+
+fn str_of(v: &Value) -> String {
+    v.as_str().unwrap_or_default().to_string()
+}
+
+/// "Run actions/checkout@3d3c…" -> "actions/checkout"
+pub fn step_name(name: &str) -> String {
+    if let Some(rest) = name.strip_prefix("Run ") {
+        if !rest.contains(' ') {
+            if let Some((action, version)) = rest.rsplit_once('@') {
+                let sha = version.len() >= 7 && version.chars().all(|c| c.is_ascii_hexdigit());
+                let tag = version.starts_with('v')
+                    && version[1..].chars().all(|c| c.is_ascii_digit() || c == '.');
+                if sha || tag {
+                    return action.to_string();
+                }
+            }
+        }
+    }
+    name.to_string()
+}
+
+// ---------- Targets ----------
+
+/// A snapshot from one target: the host that answered and the parsed JSON.
+type SnapshotResult = Result<(String, Value), String>;
+
+/// The slow-changing part of a full snapshot, reused by light ones.
+struct Shape {
+    ars: Value,
+    nodes: Value,
+    at: i64,
+}
+
+fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>) -> TargetState {
+    TargetState {
+        id: t.id.clone(),
+        name: t.name.clone(),
+        label: t.label.clone(),
+        hosts: t.hosts.clone(),
+        slots_per_node: t.slots_per_node,
+        ok: false,
+        error: None,
+        checked_at: None,
+        host: None,
+        nodes: vec![],
+        pods: vec![],
+        vitals: None,
+        runner_cpu_m: f64::NAN,
+        repos: cached.cloned().unwrap_or_default(),
+    }
+}
+
+/// Fill a target in from a snapshot (pi-snapshot.sh's JSON). Fails on a malformed one.
+pub fn apply_snapshot(
+    t: &mut TargetState,
+    host: &str,
+    data: &Value,
+    now: i64,
+) -> Result<(), String> {
+    let items = |v: &Value| {
+        v.get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let ars = items(&data["ars"]);
+    let repo_of = |s: &Value| -> Option<Repo> {
+        let url = s["spec"]["githubConfigUrl"].as_str()?;
+        let path = url.split("://").nth(1).unwrap_or(url);
+        let mut parts = path.split('/').skip(1).filter(|p| !p.is_empty());
+        Some(Repo {
+            owner: parts.next()?.to_string(),
+            name: parts.next()?.to_string(),
+            url: url.to_string(),
+            target_ids: vec![],
+        })
+    };
+    let mut repos: Vec<Repo> = ars.iter().filter_map(repo_of).collect();
+    repos.sort_by_key(|r| r.name.to_lowercase());
+    repos.dedup_by(|a, b| a.owner == b.owner && a.name == b.name);
+    let ns_to_repo: HashMap<String, String> = ars
+        .iter()
+        .filter_map(|s| Some((str_of(&s["metadata"]["namespace"]), repo_of(s)?.name)))
+        .collect();
+    // What one runner pod reserves: pod-level resources, else the sum of its containers.
+    let runner_cpu_m = ars
+        .iter()
+        .map(|s| {
+            let spec = &s["spec"]["template"]["spec"];
+            cpu_m(&spec["resources"]["requests"]["cpu"]).unwrap_or_else(|| {
+                spec["containers"]
+                    .as_array()
+                    .map(|cs| {
+                        cs.iter()
+                            .filter_map(|c| cpu_m(&c["resources"]["requests"]["cpu"]))
+                            .sum()
+                    })
+                    .unwrap_or(0.0)
+            })
+        })
+        .fold(0.0, f64::max);
+    let node_use: HashMap<String, Usage> = items(&data["nodeMetrics"])
+        .iter()
+        .map(|m| {
+            let u = Usage {
+                cpu_m: cpu_m(&m["usage"]["cpu"]).unwrap_or(f64::NAN),
+                mem: bytes(&m["usage"]["memory"]).unwrap_or(f64::NAN),
+            };
+            (str_of(&m["metadata"]["name"]), u)
+        })
+        .collect();
+    let mut nodes: Vec<Node> = items(&data["nodes"])
+        .iter()
+        .map(|n| {
+            let name = str_of(&n["metadata"]["name"]);
+            let labels = n["metadata"]["labels"].as_object();
+            Node {
+                cpu_m: cpu_m(&n["status"]["allocatable"]["cpu"]).unwrap_or(f64::NAN),
+                mem: bytes(&n["status"]["allocatable"]["memory"]).unwrap_or(f64::NAN),
+                ready: n["status"]["conditions"].as_array().is_some_and(|cs| {
+                    cs.iter()
+                        .any(|c| c["type"] == "Ready" && c["status"] == "True")
+                }),
+                control: labels.is_some_and(|l| {
+                    l.keys().any(|k| {
+                        k == "node-role.kubernetes.io/control-plane"
+                            || k == "node-role.kubernetes.io/master"
+                    })
+                }),
+                arch: labels
+                    .and_then(|l| l.get("kubernetes.io/arch"))
+                    .and_then(Value::as_str)
+                    .map(String::from),
+                schedulable: !n["spec"]["unschedulable"].as_bool().unwrap_or(false),
+                usage: node_use.get(&name).cloned(),
+                name,
+            }
+        })
+        .collect();
+    nodes.sort_by(|a, b| b.control.cmp(&a.control).then_with(|| a.name.cmp(&b.name)));
+    let pod_use: HashMap<String, Usage> = items(&data["podMetrics"])
+        .iter()
+        .map(|m| {
+            let cs = m["containers"].as_array().cloned().unwrap_or_default();
+            let u = Usage {
+                cpu_m: cs.iter().filter_map(|c| cpu_m(&c["usage"]["cpu"])).sum(),
+                mem: cs.iter().filter_map(|c| bytes(&c["usage"]["memory"])).sum(),
+            };
+            (str_of(&m["metadata"]["name"]), u)
+        })
+        .collect();
+    let pods = items(&data["pods"])
+        .iter()
+        .filter_map(|p| {
+            let namespace = str_of(&p["metadata"]["namespace"]);
+            let repo = ns_to_repo.get(&namespace)?.clone();
+            let name = str_of(&p["metadata"]["name"]);
+            Some(Pod {
+                usage: pod_use.get(&name).cloned(),
+                name,
+                namespace,
+                repo,
+                phase: str_of(&p["status"]["phase"]),
+                node: p["spec"]["nodeName"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(String::from),
+                started_at: time_of(&p["status"]["startTime"])
+                    .or_else(|| time_of(&p["metadata"]["creationTimestamp"])),
+            })
+        })
+        .collect();
+    let vitals = serde_json::from_value::<Vitals>(data["vitals"].clone())
+        .ok()
+        .filter(|_| data["vitals"].is_object());
+    *t = TargetState {
+        ok: true,
+        error: None,
+        checked_at: Some(now),
+        host: Some(host.to_string()),
+        nodes,
+        pods,
+        vitals,
+        runner_cpu_m,
+        repos,
+        ..t.clone()
+    };
+    Ok(())
+}
+
+// ---------- GitHub ----------
+
+enum GhError {
+    RateLimited(i64),
+    Other(String),
+}
+
+impl From<String> for GhError {
+    fn from(s: String) -> Self {
+        GhError::Other(s)
+    }
+}
+
+/// Talks to api.github.com with conditional requests, which don't spend rate limit.
+/// Shared by the threads that fetch runs' jobs in parallel, so its caches sit behind a lock.
+struct GitHub {
+    agent: ureq::Agent,
+    inner: Mutex<GhCache>,
+}
+
+#[derive(Default)]
+struct GhCache {
+    token: Option<String>,
+    etags: HashMap<String, (String, Value)>,
+    asked: HashSet<String>,
+    rate_remaining: Option<i64>,
+    rate_reset: i64,
+}
+
+impl GitHub {
+    fn new() -> Self {
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(20)))
+            .tls_config(tls)
+            .user_agent("pitwall")
+            .build()
+            .into();
+        GitHub {
+            agent,
+            inner: Mutex::new(GhCache::default()),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, GhCache> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn get(&self, path: &str) -> Result<Value, GhError> {
+        let cached_token = self.lock().token.clone();
+        let token = match cached_token {
+            Some(t) => t,
+            None => {
+                let t = gh::token()?;
+                self.lock().token = Some(t.clone());
+                t
+            }
+        };
+        let url = format!("https://api.github.com{path}");
+        let cached_etag = {
+            let mut c = self.lock();
+            c.asked.insert(url.clone());
+            c.etags.get(&url).map(|(e, _)| e.clone())
+        };
+        let mut req = self
+            .agent
+            .get(&url)
+            .header("Authorization", &format!("Bearer {token}"))
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(etag) = &cached_etag {
+            req = req.header("If-None-Match", etag);
+        }
+        let mut res = req.call().map_err(|e| format!("GitHub: {e}"))?;
+        let header = |name: &str| {
+            res.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(String::from)
+        };
+        let remaining = header("x-ratelimit-remaining");
+        if let Some(r) = remaining.as_deref().and_then(|r| r.parse().ok()) {
+            self.lock().rate_remaining = Some(r);
+        }
+        let reset = header("x-ratelimit-reset")
+            .and_then(|r| r.parse::<i64>().ok())
+            .unwrap_or(0)
+            * 1000;
+        if reset > 0 {
+            self.lock().rate_reset = reset;
+        }
+        let retry_after = header("retry-after")
+            .and_then(|r| r.parse::<i64>().ok())
+            .unwrap_or(0);
+        let etag = header("etag");
+        let status = res.status().as_u16();
+        if status == 304 {
+            if let Some((_, body)) = self.lock().etags.get(&url) {
+                return Ok(body.clone());
+            }
+        }
+        if status == 401 {
+            self.lock().token = None;
+        }
+        if (status == 403 || status == 429)
+            && (remaining.as_deref() == Some("0") || retry_after > 0)
+        {
+            let now = now_ms();
+            let until = if retry_after > 0 {
+                now + retry_after * 1000
+            } else if reset > now {
+                reset
+            } else {
+                now + 60_000
+            };
+            return Err(GhError::RateLimited(until));
+        }
+        if !(200..300).contains(&status) {
+            return Err(GhError::Other(format!("GitHub {status} on {path}")));
+        }
+        let body: Value = res
+            .body_mut()
+            .with_config()
+            .limit(32 << 20)
+            .read_json()
+            .map_err(|e| format!("GitHub: {e}"))?;
+        if let Some(etag) = etag {
+            self.lock().etags.insert(url, (etag, body.clone()));
+        }
+        Ok(body)
+    }
+}
+
+/// How often to ask, and how much.
+#[derive(Clone, Debug)]
+pub struct Settings {
+    pub runs_per_repo: u32,
+    pub pi_every: Duration,
+    pub full_every: Duration,
+    pub gh_every: Duration,
+    /// Stop asking GitHub when fewer requests than this are left this hour.
+    pub rate_floor: i64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            runs_per_repo: 30,
+            pi_every: Duration::from_secs(15),
+            full_every: Duration::from_secs(300),
+            gh_every: Duration::from_secs(15),
+            rate_floor: 50,
+        }
+    }
+}
+
+struct CachedRun {
+    done: bool,
+    attempt: u64,
+    jobs: Vec<Job>,
+}
+
+/// Polls targets and GitHub; `state` is what the screen reads.
+pub struct Poller {
+    pub state: Arc<Mutex<State>>,
+    config: Config,
+    settings: Settings,
+    shapes: HashMap<String, Shape>,
+    repo_cache: HashMap<String, Vec<Repo>>,
+    github: GitHub,
+    job_cache: HashMap<u64, CachedRun>,
+}
+
+fn paused_message(until: i64) -> String {
+    let mins = ((until - now_ms()) as f64 / 60_000.0).ceil().max(1.0);
+    format!("GitHub's hourly request limit is nearly used up. Pitwall will try again in {mins}m.")
+}
+
+impl Poller {
+    pub fn new(config: Config, settings: Settings) -> Self {
+        Poller {
+            state: Arc::new(Mutex::new(State::default())),
+            config,
+            settings,
+            shapes: HashMap::new(),
+            repo_cache: HashMap::new(),
+            github: GitHub::new(),
+            job_cache: HashMap::new(),
+        }
+    }
+
+    fn sync_targets(&self, state: &mut State) {
+        let enabled = self.config.targets.iter().filter(|t| t.enabled);
+        state.targets = enabled
+            .map(|t| {
+                match state
+                    .targets
+                    .iter()
+                    .find(|p| p.id == t.id && p.hosts == t.hosts)
+                {
+                    Some(prev) => TargetState {
+                        name: t.name.clone(),
+                        label: t.label.clone(),
+                        slots_per_node: t.slots_per_node,
+                        ..prev.clone()
+                    },
+                    None => blank_target(t, self.repo_cache.get(&t.id)),
+                }
+            })
+            .collect();
+    }
+
+    /// One snapshot from every target, in parallel.
+    pub fn poll_targets(&mut self) {
+        let mut targets = {
+            let mut state = self.state.lock().unwrap();
+            self.sync_targets(&mut state);
+            state.targets.clone()
+        };
+        let now = now_ms();
+        let full_every = self.settings.full_every.as_millis() as i64;
+        let results: Vec<(String, SnapshotResult)> = std::thread::scope(|s| {
+            let handles: Vec<_> = targets
+                .iter()
+                .map(|t| {
+                    let full = self
+                        .shapes
+                        .get(&t.id)
+                        .is_none_or(|sh| now - sh.at >= full_every);
+                    let hosts = t.hosts.clone();
+                    let id = t.id.clone();
+                    s.spawn(move || {
+                        let r = ssh::snapshot(&hosts, full).and_then(|(host, out)| {
+                            serde_json::from_str::<Value>(&out)
+                                .map(|v| (host, v))
+                                .map_err(|e| format!("The snapshot wasn't valid JSON ({e})"))
+                        });
+                        (id, r)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("snapshot thread"))
+                .collect()
+        });
+        for (id, result) in results {
+            let Some(t) = targets.iter_mut().find(|t| t.id == id) else {
+                continue;
+            };
+            let outcome = result.and_then(|(host, mut data)| {
+                // A light snapshot leaves out the scale sets and nodes: fill them in from the last full one.
+                if !data["ars"].is_null() && !data["nodes"].is_null() {
+                    self.shapes.insert(
+                        id.clone(),
+                        Shape {
+                            ars: data["ars"].clone(),
+                            nodes: data["nodes"].clone(),
+                            at: now_ms(),
+                        },
+                    );
+                } else if let Some(sh) = self.shapes.get(&id) {
+                    data["ars"] = sh.ars.clone();
+                    data["nodes"] = sh.nodes.clone();
+                }
+                apply_snapshot(t, &host, &data, now_ms())
+            });
+            match outcome {
+                Ok(()) => {
+                    self.repo_cache.insert(id, t.repos.clone());
+                }
+                Err(e) => {
+                    t.ok = false;
+                    t.error = Some(e);
+                    t.checked_at = Some(now_ms());
+                }
+            }
+        }
+        let repos = union_repos(&targets);
+        let mut state = self.state.lock().unwrap();
+        state.targets = targets;
+        state.repos = repos;
+    }
+
+    /// Every job of a repo's recent runs, with its labels; filtered by target label by the caller.
+    fn repo_jobs(&mut self, repo: &Repo, listed: &mut HashSet<u64>) -> Result<Vec<Job>, GhError> {
+        let (owner, name) = (&repo.owner, &repo.name);
+        let runs = self.github.get(&format!(
+            "/repos/{owner}/{name}/actions/runs?per_page={}",
+            self.settings.runs_per_repo
+        ))?;
+        let runs = runs["workflow_runs"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        // Pull requests by head branch: GitHub often leaves a run's own pull_requests list empty.
+        let mut pr_by_branch: HashMap<String, u64> = HashMap::new();
+        match self.github.get(&format!(
+            "/repos/{owner}/{name}/pulls?state=all&sort=updated&direction=desc&per_page=50"
+        )) {
+            Ok(pulls) => {
+                for p in pulls.as_array().into_iter().flatten().rev() {
+                    if p["head"]["repo"]["full_name"].as_str() == Some(&format!("{owner}/{name}")) {
+                        if let (Some(r), Some(n)) =
+                            (p["head"]["ref"].as_str(), p["number"].as_u64())
+                        {
+                            pr_by_branch.insert(r.to_string(), n);
+                        }
+                    }
+                }
+            }
+            Err(GhError::RateLimited(u)) => return Err(GhError::RateLimited(u)),
+            Err(_) => {} // the runs are listed by branch instead
+        }
+        let mut out = Vec::new();
+        let mut to_fetch = Vec::new();
+        for r in &runs {
+            let run_id = r["id"].as_u64().unwrap_or_default();
+            listed.insert(run_id);
+            let attempt = r["run_attempt"].as_u64().unwrap_or(1);
+            // Finished runs never change, unless re-run: that bumps run_attempt.
+            match self.job_cache.get(&run_id) {
+                Some(hit) if hit.done && r["status"] == "completed" && hit.attempt == attempt => {
+                    out.extend(hit.jobs.iter().cloned())
+                }
+                _ => to_fetch.push(r),
+            }
+        }
+        // The rest, four at a time, like the page does.
+        let github = &self.github;
+        for chunk in to_fetch.chunks(4) {
+            let fetched: Vec<Result<Value, GhError>> = std::thread::scope(|s| {
+                let handles: Vec<_> = chunk
+                    .iter()
+                    .map(|r| {
+                        let path = format!(
+                            "/repos/{owner}/{name}/actions/runs/{}/jobs?per_page=100",
+                            r["id"].as_u64().unwrap_or_default()
+                        );
+                        s.spawn(move || github.get(&path))
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|h| h.join().expect("jobs thread"))
+                    .collect()
+            });
+            for (r, jobs) in chunk.iter().zip(fetched) {
+                let jobs = jobs?;
+                let branch = str_of(&r["head_branch"]);
+                let mapped: Vec<Job> = jobs["jobs"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|j| map_job(j, r, pr_by_branch.get(&branch).copied()))
+                    .collect();
+                self.job_cache.insert(
+                    r["id"].as_u64().unwrap_or_default(),
+                    CachedRun {
+                        done: r["status"] == "completed",
+                        attempt: r["run_attempt"].as_u64().unwrap_or(1),
+                        jobs: mapped.clone(),
+                    },
+                );
+                out.extend(mapped);
+            }
+        }
+        out.sort_by_key(|j| std::cmp::Reverse(j.created_at));
+        Ok(out)
+    }
+
+    /// Recent jobs of every repo the targets serve.
+    pub fn poll_github(&mut self) {
+        let (repos, targets, old_jobs, paused) = {
+            let s = self.state.lock().unwrap();
+            (
+                s.repos.clone(),
+                s.targets.clone(),
+                s.jobs.clone(),
+                s.github.paused_until,
+            )
+        };
+        if repos.is_empty() {
+            self.state.lock().unwrap().jobs.clear();
+            return;
+        }
+        if paused.is_some_and(|p| now_ms() < p) {
+            return;
+        }
+        // Each repo stands alone: one that fails keeps its last good jobs and is named in a warning.
+        let mut failed: Vec<(String, String)> = vec![];
+        let mut limited: Option<i64> = None;
+        let mut listed = HashSet::new();
+        self.github.lock().asked.clear();
+        let mut jobs = BTreeMap::new();
+        for r in &repos {
+            let key = r.full();
+            if limited.is_some() {
+                jobs.insert(key.clone(), old_jobs.get(&key).cloned().unwrap_or_default());
+                continue;
+            }
+            let label_to_target: HashMap<&str, &str> = targets
+                .iter()
+                .filter(|t| r.target_ids.contains(&t.id))
+                .map(|t| (t.label.as_str(), t.id.as_str()))
+                .collect();
+            match self.repo_jobs(r, &mut listed) {
+                Ok(all) => {
+                    let mine = all
+                        .into_iter()
+                        .filter_map(|mut j| {
+                            let label = j
+                                .labels
+                                .iter()
+                                .find(|l| label_to_target.contains_key(l.as_str()))?
+                                .clone();
+                            j.target_id = label_to_target[label.as_str()].to_string();
+                            j.label = label;
+                            Some(j)
+                        })
+                        .collect();
+                    jobs.insert(key, mine);
+                }
+                Err(e) => {
+                    match e {
+                        GhError::RateLimited(u) => limited = Some(u),
+                        GhError::Other(m) => failed.push((r.name.clone(), m)),
+                    }
+                    jobs.insert(key.clone(), old_jobs.get(&key).cloned().unwrap_or_default());
+                }
+            }
+        }
+        // A clean pass saw everything still in use: forget runs GitHub no longer lists and URLs no longer asked for.
+        if limited.is_none() && failed.is_empty() {
+            self.job_cache.retain(|id, _| listed.contains(id));
+            let mut c = self.github.lock();
+            let asked = std::mem::take(&mut c.asked);
+            c.etags.retain(|url, _| asked.contains(url));
+        }
+        let mut state = self.state.lock().unwrap();
+        state.jobs = jobs;
+        let g = &mut state.github;
+        g.checked_at = Some(now_ms());
+        let (rate_remaining, rate_reset) = {
+            let c = self.github.lock();
+            (c.rate_remaining, c.rate_reset)
+        };
+        g.rate_remaining = rate_remaining;
+        g.paused_until = limited;
+        (g.ok, g.error, g.warning) = if let Some(until) = limited {
+            (false, Some(paused_message(until)), None)
+        } else if failed.len() == repos.len() {
+            (false, Some(failed[0].1.clone()), None)
+        } else if !failed.is_empty() {
+            let names: Vec<_> = failed.iter().map(|f| f.0.as_str()).collect();
+            let them = if failed.len() > 1 { "them" } else { "it" };
+            let warning = format!(
+                "Couldn't refresh {} ({}). Showing the last data for {them}.",
+                names.join(", "),
+                failed[0].1
+            );
+            (true, None, Some(warning))
+        } else {
+            (true, None, None)
+        };
+        // Nearly out of allowance: stop early and leave the rest for the user's own `gh` use.
+        if limited.is_none()
+            && g.rate_remaining
+                .is_some_and(|r| r < self.settings.rate_floor)
+            && rate_reset > now_ms()
+        {
+            g.paused_until = Some(rate_reset);
+            g.warning = Some(paused_message(rate_reset));
+        }
+    }
+
+    /// How long to wait before the next snapshot: twice as long when nothing is happening
+    /// or a host is overloaded, since each snapshot is a handful of kubectl processes.
+    fn pi_interval(&self) -> Duration {
+        let s = self.state.lock().unwrap();
+        let active = s.targets.iter().any(|t| !t.pods.is_empty())
+            || s.jobs.values().flatten().any(|j| j.status != "completed");
+        let strained = s.targets.iter().any(|t| {
+            t.vitals
+                .as_ref()
+                .is_some_and(|v| v.cpus > 0.0 && v.load / v.cpus > 2.0)
+        });
+        if active && !strained {
+            self.settings.pi_every
+        } else {
+            self.settings.pi_every * 2
+        }
+    }
+
+    /// Poll forever on a background thread. Set `refresh` to ask again right away.
+    pub fn spawn(mut self, refresh: Arc<AtomicBool>) -> Arc<Mutex<State>> {
+        let state = self.state.clone();
+        std::thread::spawn(move || {
+            let (mut next_pi, mut next_gh) = (std::time::Instant::now(), std::time::Instant::now());
+            loop {
+                let now = std::time::Instant::now();
+                let forced = refresh.swap(false, Ordering::Relaxed);
+                if forced || now >= next_pi {
+                    self.poll_targets();
+                    next_pi = std::time::Instant::now() + self.pi_interval();
+                }
+                if forced || now >= next_gh {
+                    if forced {
+                        self.state.lock().unwrap().github.paused_until = None;
+                    }
+                    self.poll_github();
+                    next_gh = std::time::Instant::now() + self.settings.gh_every;
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        state
+    }
+}
+
+fn union_repos(targets: &[TargetState]) -> Vec<Repo> {
+    let mut by_key: BTreeMap<String, Repo> = BTreeMap::new();
+    for t in targets {
+        for r in &t.repos {
+            by_key
+                .entry(r.full())
+                .or_insert_with(|| Repo {
+                    target_ids: vec![],
+                    ..r.clone()
+                })
+                .target_ids
+                .push(t.id.clone());
+        }
+    }
+    let mut repos: Vec<Repo> = by_key.into_values().collect();
+    repos.sort_by_key(|r| r.name.to_lowercase());
+    repos
+}
+
+/// One job from GitHub's API, with its run's details.
+fn map_job(j: &Value, r: &Value, pr_by_branch: Option<u64>) -> Job {
+    let status = str_of(&j["status"]);
+    let raw_steps = j["steps"].as_array().cloned().unwrap_or_default();
+    let runner = j["runner_name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    // GitHub stamps started_at on jobs that never got a runner (cancelled or skipped while
+    // queued: no runner, no steps). Those never started.
+    let never_started = status == "queued"
+        || status == "waiting"
+        || (status == "completed" && runner.is_none() && raw_steps.is_empty());
+    Job {
+        id: j["id"].as_u64().unwrap_or_default(),
+        run_id: r["id"].as_u64().unwrap_or_default(),
+        name: str_of(&j["name"]),
+        workflow: str_of(&r["name"]),
+        title: str_of(&r["display_title"]),
+        pr: r["pull_requests"][0]["number"].as_u64().or(pr_by_branch),
+        branch: str_of(&r["head_branch"]),
+        sha: r["head_sha"].as_str().map(String::from),
+        attempt: r["run_attempt"].as_u64().unwrap_or(1),
+        event: str_of(&r["event"]),
+        actor: r["actor"]["login"].as_str().map(String::from),
+        labels: j["labels"]
+            .as_array()
+            .map(|ls| {
+                ls.iter()
+                    .filter_map(|l| l.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        label: String::new(),
+        target_id: String::new(),
+        conclusion: j["conclusion"].as_str().map(String::from),
+        created_at: time_of(&j["created_at"]).or_else(|| time_of(&r["created_at"])),
+        started_at: if never_started {
+            None
+        } else {
+            time_of(&j["started_at"])
+        },
+        completed_at: time_of(&j["completed_at"]),
+        runner,
+        url: str_of(&j["html_url"]),
+        status,
+        // Cleanup steps ("Post …", "Complete job") would only pad the count.
+        steps: raw_steps
+            .iter()
+            .filter(|s| {
+                let n = s["name"].as_str().unwrap_or_default();
+                !n.starts_with("Post ") && !n.starts_with("Complete job")
+            })
+            .map(|s| Step {
+                name: step_name(s["name"].as_str().unwrap_or_default()),
+                status: str_of(&s["status"]),
+                conclusion: s["conclusion"].as_str().map(String::from),
+                ms: match (time_of(&s["started_at"]), time_of(&s["completed_at"])) {
+                    (Some(a), Some(b)) => Some(b - a),
+                    _ => None,
+                },
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn quantities() {
+        assert_eq!(cpu_m(&json!("250m")), Some(250.0));
+        assert_eq!(cpu_m(&json!("4")), Some(4000.0));
+        assert_eq!(cpu_m(&json!("1500000n")), Some(1.5));
+        assert_eq!(bytes(&json!("1Ki")), Some(1024.0));
+        assert_eq!(bytes(&json!("2G")), Some(2e9));
+        assert_eq!(bytes(&json!("123")), Some(123.0));
+        assert_eq!(bytes(&json!("nope")), None);
+    }
+
+    #[test]
+    fn times() {
+        assert_eq!(parse_time("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_time("2026-12-07T00:29:14Z"), Some(1_796_603_354_000));
+        assert_eq!(
+            parse_time("2026-12-07T02:29:14.5+02:00"),
+            Some(1_796_603_354_500)
+        );
+        assert_eq!(parse_time("yesterday"), None);
+    }
+
+    #[test]
+    fn step_names() {
+        assert_eq!(
+            step_name("Run actions/checkout@3d3c1a2b"),
+            "actions/checkout"
+        );
+        assert_eq!(step_name("Run actions/setup-node@v4"), "actions/setup-node");
+        assert_eq!(step_name("Run npm test"), "Run npm test");
+    }
+
+    #[test]
+    fn snapshot_parsing() {
+        let data = json!({
+            "ars": {"items": [{
+                "metadata": {"namespace": "arc-web"},
+                "spec": {"githubConfigUrl": "https://github.com/acme/web",
+                         "template": {"spec": {"containers": [{"resources": {"requests": {"cpu": "1200m"}}}]}}}
+            }]},
+            "nodes": {"items": [{
+                "metadata": {"name": "pi", "labels": {"node-role.kubernetes.io/control-plane": "true", "kubernetes.io/arch": "arm64"}},
+                "spec": {},
+                "status": {"allocatable": {"cpu": "4", "memory": "8Gi"}, "conditions": [{"type": "Ready", "status": "True"}]}
+            }]},
+            "pods": {"items": [
+                {"metadata": {"name": "r-1", "namespace": "arc-web"}, "spec": {"nodeName": "pi"},
+                 "status": {"phase": "Running", "startTime": "2026-12-07T00:00:00Z"}},
+                {"metadata": {"name": "other", "namespace": "kube-system"}, "spec": {}, "status": {"phase": "Running"}}
+            ]},
+            "nodeMetrics": null,
+            "podMetrics": {"items": [{"metadata": {"name": "r-1"}, "containers": [{"usage": {"cpu": "500m", "memory": "1Gi"}}]}]},
+            "vitals": {"hostname": "pi", "load": 1.5, "cpus": 4, "tempMilliC": 50000, "memTotal": 8, "memAvailable": 4, "uptime": 10, "throttled": null, "k3sRestarts": null}
+        });
+        let cfg = crate::config::Target {
+            id: "t".into(),
+            name: "garage".into(),
+            hosts: vec!["pi".into()],
+            label: "pi-k3s".into(),
+            slots_per_node: None,
+            enabled: true,
+        };
+        let mut t = blank_target(&cfg, None);
+        apply_snapshot(&mut t, "pi", &data, 1).unwrap();
+        assert!(t.ok);
+        assert_eq!(t.repos[0].full(), "acme/web");
+        assert_eq!(t.runner_cpu_m, 1200.0);
+        assert_eq!(t.nodes[0].cpu_m, 4000.0);
+        assert!(t.nodes[0].control && t.nodes[0].ready);
+        assert_eq!(t.pods.len(), 1);
+        assert_eq!(t.pods[0].usage.as_ref().unwrap().cpu_m, 500.0);
+        assert_eq!(t.vitals.unwrap().load, 1.5);
+    }
+
+    #[test]
+    fn jobs_from_github() {
+        let run = json!({"id": 7, "name": "CI", "display_title": "Fix it", "head_branch": "fix", "event": "pull_request",
+                         "run_attempt": 1, "pull_requests": [], "actor": {"login": "dev"}});
+        let job = json!({"id": 70, "name": "test", "status": "queued", "conclusion": null, "labels": ["pi-k3s"],
+                         "created_at": "2026-12-07T00:00:00Z", "started_at": "2026-12-07T00:00:00Z", "steps": []});
+        let j = map_job(&job, &run, Some(12));
+        assert_eq!(j.pr, Some(12));
+        assert_eq!(j.started_at, None, "a queued job hasn't started");
+        assert_eq!(j.labels, vec!["pi-k3s"]);
+    }
+}
