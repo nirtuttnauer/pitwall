@@ -2,7 +2,6 @@
 
 import { ListOrdered, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -14,7 +13,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
-import { Legend, Section } from "./bits";
+import { Legend, Notice, Section } from "./bits";
 import { isStale, STALE_MS, useNow } from "./clock";
 import { LogDialog } from "./dialogs";
 import { Insights } from "./insights";
@@ -42,9 +41,14 @@ function useMedia(query: string) {
 
 function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
   const { state, isMobile } = useSidebar();
-  const checked = s.data
-    ? Math.max(0, s.data.github.checkedAt || 0, ...s.data.targets.map((T) => T.checkedAt || 0))
-    : 0;
+  // As fresh as the stalest source: one target that stopped answering makes the whole screen old.
+  const sources = s.data
+    ? [
+        { name: "GitHub", at: s.data.github.checkedAt || 0 },
+        ...s.data.targets.map((T) => ({ name: T.name, at: T.lastOkAt || T.checkedAt || 0 })),
+      ].filter((x) => x.at > 0)
+    : [];
+  const checked = sources.length ? Math.min(...sources.map((x) => x.at)) : 0;
   return (
     // With the sidebar away, the title bar's traffic lights need the room on the left.
     <header
@@ -63,6 +67,7 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
         {/* How fresh the screen is: amber when a poll or two has been missed, red when it is plainly stale. */}
         {checked > 0 && (
           <span
+            title={sources.map((x) => `${x.name}: ${ago(x.at, now)}`).join("\n")}
             className={cn(
               "hidden text-xs sm:inline",
               now - checked > STALE_MS
@@ -178,19 +183,31 @@ export function App() {
   useShortcuts(s.queueOpen, wide);
 
   const github = s.data?.github;
+  // Calm notes, not alarms: red only for what stops Pitwall working, amber for the rest.
+  type Note = { text: React.ReactNode; tone: "warn" | "bad" };
   const alerts = [
-    s.serverDown && (
-      <>
-        The Pitwall server isn't running. Start it with <code className="font-mono">npm start</code>.
-      </>
-    ),
-    s.configError,
-    s.error,
+    s.serverDown && {
+      tone: "bad",
+      text: (
+        <>
+          The Pitwall server isn't running. Start it with <code className="font-mono">npm start</code>.
+        </>
+      ),
+    },
+    s.configError && { tone: "bad", text: s.configError },
+    s.error && { tone: "bad", text: s.error },
     ...(m?.targets ?? [])
-      .filter((T) => isStale(T.checkedAt, now))
-      .map((T) => `${T.name} last answered ${ago(T.checkedAt ?? now, now)}. What you see is from then.`),
-    github && (!github.ok && github.checkedAt ? github.error : github.warning),
-  ].filter(Boolean);
+      // Unreachable targets say so on their own card; this is for one whose answer is overdue.
+      .filter((T) => T.ok && isStale(T.checkedAt, now))
+      .map((T) => ({
+        tone: "warn",
+        text: `${T.name} last answered ${ago(T.lastOkAt ?? T.checkedAt ?? now, now)}, so its runners are from then.${
+          T.askedAt ? ` Asking again (${Math.max(0, Math.round((now - T.askedAt) / 1000))}s so far).` : ""
+        }`,
+      })),
+    github && !github.ok && github.checkedAt && github.error && { tone: "bad", text: github.error },
+    github?.ok && github.warning && { tone: "warn", text: github.warning },
+  ].filter(Boolean) as Note[];
 
   return (
     <TooltipProvider delayDuration={80}>
@@ -204,10 +221,8 @@ export function App() {
                 key={s.screen}
                 className="screen-in mx-auto grid w-full max-w-[1160px] grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6"
               >
-                {alerts.map((text, i) => (
-                  <Alert key={i} variant="destructive">
-                    <AlertDescription>{text}</AlertDescription>
-                  </Alert>
+                {alerts.map((a, i) => (
+                  <Notice key={i} tone={a.tone} title={a.text} />
                 ))}
                 {s.screen === "settings" ? (
                   <SettingsScreen m={m} />

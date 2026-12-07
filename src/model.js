@@ -57,6 +57,12 @@ function nodeSlots(target, node) {
 const UNKNOWN_RUN = 10 * 60e3;
 
 /**
+ * A runner pod that has held a bay this long without GitHub giving it a job is stuck: ARC
+ * starts a runner for a waiting job, and a healthy one picks it up within a minute or two.
+ */
+export const STUCK_MS = 5 * 60e3;
+
+/**
  * Runs still waiting or running although a newer run of the same workflow exists for the
  * same pull request (or branch): their commit has been replaced, so their result won't matter.
  * → [{ runId, repo, repoFull, branch, pr, title, queued, running }], oldest first.
@@ -115,6 +121,7 @@ export function buildModel(data, now, windowMs, history = []) {
   }
   /** A job's run time at quantile q of what it has taken before (the median unless asked). */
   const expected = (j, q = 0.5) => quantile(runsBy.get(`${j.repo}::${j.name}`) ?? runsBy.get(j.repo) ?? [], q);
+  const loading = !data.github.checkedAt;
   const lastDone = all.filter((j) => j.completedAt).reduce((m, j) => Math.max(m, t(j.completedAt)), NaN);
   const from = now - windowMs;
 
@@ -152,6 +159,8 @@ export function buildModel(data, now, windowMs, history = []) {
         const o = n.occupants[i];
         if (!o) return { idle: true, lastDone };
         const since = t(o.job?.startedAt) || t(o.pod?.startedAt);
+        // A runner with no job yet. Only data that is still fresh can say it's stuck.
+        const starting = !o.job;
         return {
           idle: false,
           job: o.job,
@@ -159,6 +168,8 @@ export function buildModel(data, now, windowMs, history = []) {
           repo: o.job?.repo ?? o.pod?.repo,
           since,
           expected: o.job ? expected(o.job) : NaN,
+          starting,
+          stuck: starting && !loading && T.ok && now - since > STUCK_MS,
         };
       });
       n.busy = n.occupants.length;
@@ -187,8 +198,11 @@ export function buildModel(data, now, windowMs, history = []) {
     const typical = play(0.5),
       quick = play(0.25),
       slow = play(0.75);
+    // Runners are up but GitHub isn't handing them jobs: no estimate means anything until that changes.
+    const stalled = bays.some((b) => b.stuck);
     const queue = queued.map((j, k) => ({
       job: j,
+      stalled,
       since: t(j.createdAt),
       lane: typical[k].lane,
       runMs: typical[k].run,
@@ -204,10 +218,14 @@ export function buildModel(data, now, windowMs, history = []) {
       .map((j) => ({ job: j, start: t(j.startedAt), end: j.completedAt ? t(j.completedAt) : now }))
       .filter((s) => s.end >= from && s.end - s.start > 0)
       .sort((a, b) => a.start - b.start);
+    // Runner pods holding a bay without a job yet take lane time too: it's why a bay looks busy.
+    const holding = bays
+      .filter((b) => b.starting && Number.isFinite(b.since))
+      .map((b) => ({ pod: b.pod, repo: b.repo, start: b.since, end: now, starting: true, stuck: b.stuck }));
     const laneCount = Math.max(1, slots);
     const laneEnds = Array(laneCount).fill(-Infinity);
     const lanes = Array.from({ length: laneCount }, () => []);
-    for (const s of spans) {
+    for (const s of [...spans, ...holding].sort((a, b) => a.start - b.start)) {
       const li = laneEnds.indexOf(Math.min(...laneEnds));
       laneEnds[li] = Math.max(laneEnds[li], s.end);
       lanes[li].push(s);
@@ -215,7 +233,22 @@ export function buildModel(data, now, windowMs, history = []) {
 
     // Busy means a bay is taken, so a runner pod still picking up its job counts too.
     const busyBays = nodes.reduce((sum, n) => sum + n.busy, 0);
-    return { ...T, nodes, waiting, queue, lanes, spans, slots, runningCount: nodes.length ? busyBays : running.length };
+    const stuck = bays.filter((b) => b.stuck);
+    return {
+      ...T,
+      nodes,
+      waiting,
+      queue,
+      lanes,
+      spans,
+      holding,
+      slots,
+      runningCount: nodes.length ? busyBays : running.length,
+      // Runners up for a while with no job, while jobs wait: the runners aren't being given work.
+      stuck: stuck.length
+        ? { runners: stuck.length, since: Math.min(...stuck.map((b) => b.since)), queued: queue.length }
+        : null,
+    };
   });
 
   // ---- Metrics for the window, across all targets
@@ -229,11 +262,17 @@ export function buildModel(data, now, windowMs, history = []) {
   const runs = done.map(runMs).filter((x) => x > 0);
   const totalSlots = targets.reduce((sum, T) => sum + T.slots, 0) || 1;
   const busy = targets
-    .flatMap((T) => T.spans)
+    .flatMap((T) => [...T.spans, ...T.holding])
     .reduce((sum, s) => sum + Math.max(0, s.end - Math.max(s.start, from)), 0);
   const metrics = {
     jobs: inWindow.length,
     failed: done.length - passed,
+    finished: done.length,
+    cancelled: inWindow.filter((j) => j.kind === "cancelled").length,
+    // Cancelled before a runner ever took them: a sign of a queue nothing is draining.
+    neverStarted: inWindow.filter((j) => j.kind === "cancelled" && !j.startedAt).length,
+    started: inWindow.filter((j) => j.startedAt).length,
+    waiting: inWindow.filter((j) => j.kind === "queued").length,
     passRate: done.length ? passed / done.length : NaN,
     waitP50: median(waits),
     waitP90: quantile(waits, 0.9),
@@ -262,6 +301,7 @@ export function buildModel(data, now, windowMs, history = []) {
       started,
       running: js.filter((j) => j.kind === "running").length,
       queued: js.filter((j) => j.kind === "queued").length,
+      oldestQueuedAt: Math.min(...js.filter((j) => j.kind === "queued").map((j) => t(j.createdAt))),
       last: started[0] ?? ran[0] ?? js[0],
       passRate: done.length ? pass / done.length : NaN,
       runP50: median(done.map(runMs).filter((x) => x > 0)),
@@ -282,7 +322,8 @@ export function buildModel(data, now, windowMs, history = []) {
   const lastFinished = all
     .filter(counted)
     .reduce((best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best), null);
-  const runningCount = targets.reduce((n, T) => n + T.runningCount, 0);
+  // Jobs actually running: a runner still waiting for a job takes a bay but runs nothing.
+  const runningCount = all.filter((j) => j.kind === "running").length;
   const outdated = staleRuns(all);
   const stale = {
     runs: outdated,
@@ -297,7 +338,7 @@ export function buildModel(data, now, windowMs, history = []) {
   };
   const queueCount = targets.reduce((n, T) => n + T.queue.length, 0);
   return {
-    loading: !data.github.checkedAt,
+    loading,
     multi: targets.length > 1,
     targets,
     from,

@@ -82,6 +82,7 @@ test("when a waiting job should start, in words", () => {
   assert.equal(startsIn(q(55 * MIN, 40 * MIN, 77 * MIN), T, true, true), "40m–1h 17m", "the short form");
   assert.equal(startsIn(q(8 * MIN, 7 * MIN, 10 * MIN), T, true, true), "~8m");
   assert.equal(startsIn(q(20 * MIN, -5 * MIN, 30 * MIN), T, true), "in 1m–30m", "the low end is never in the past");
+  assert.equal(startsIn({ ...q(8 * MIN), stalled: true }, T, true), "stalled", "stuck runners: no estimate");
 });
 
 test("the followed pull request: found by key, and described by where it stands", () => {

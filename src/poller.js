@@ -40,7 +40,34 @@ export const DEFAULTS = {
   fullEveryMs: 5 * 60_000,
   ghEveryMs: 15_000,
   rateFloor: 50,
+  // A snapshot or GitHub request that hasn't answered by then is given up on, so one stuck
+  // connection can't freeze the screen on old data. Measured on the wall clock as well, which
+  // keeps counting while a laptop sleeps (a plain timer pauses with it).
+  piTimeoutMs: 45_000,
+  ghTimeoutMs: 30_000,
 };
+
+class TimedOut extends Error {}
+
+/**
+ * Settles like `promise`, or rejects with TimedOut once `ms` have passed: by a timer, or by
+ * the clock `now` (checked every second), whichever notices first.
+ */
+export function withDeadline(promise, ms, now, message) {
+  const start = now();
+  let timer, check;
+  const late = new Promise((_, reject) => {
+    const fail = () => reject(new TimedOut(message));
+    timer = setTimeout(fail, ms);
+    check = setInterval(() => {
+      if (now() - start >= ms) fail();
+    }, 1000);
+  });
+  return Promise.race([promise, late]).finally(() => {
+    clearTimeout(timer);
+    clearInterval(check);
+  });
+}
 
 class RateLimited extends Error {
   constructor(until) {
@@ -121,6 +148,7 @@ export function createPoller({
   const busyAtStart = new Map(); // job id -> bays busy on its target when it was first seen running
   const healthAt = new Map(); // targetId -> when its health was last sampled
   const shapes = new Map(); // targetId -> { ars, nodes, at }: the slow-changing part of its last full snapshot
+  const asked = new Map(); // targetId -> number of the latest snapshot asked for, so a late answer can't overwrite a newer one
 
   // ---------- Targets ----------
 
@@ -134,6 +162,8 @@ export function createPoller({
       ok: false,
       error: null,
       checkedAt: null,
+      lastOkAt: null, // when it last answered with a snapshot
+      askedAt: null, // when the snapshot in flight was asked for; null between polls
       host: null,
       nodes: [],
       pods: [],
@@ -235,6 +265,7 @@ export function createPoller({
       ok: true,
       error: null,
       checkedAt: now(),
+      lastOkAt: now(),
       host,
       nodes,
       pods,
@@ -252,9 +283,18 @@ export function createPoller({
     syncTargets();
     await Promise.all(
       state.targets.map(async (t) => {
+        const seq = (asked.get(t.id) ?? 0) + 1;
+        asked.set(t.id, seq);
+        t.askedAt = now();
         try {
           const shape = shapes.get(t.id);
-          const { host, stdout } = await piSnapshot(t.hosts, { full: !shape || now() - shape.at >= cfg.fullEveryMs });
+          const { host, stdout } = await withDeadline(
+            piSnapshot(t.hosts, { full: !shape || now() - shape.at >= cfg.fullEveryMs }),
+            cfg.piTimeoutMs,
+            now,
+            `no answer within ${Math.round(cfg.piTimeoutMs / 1000)}s`,
+          );
+          if (asked.get(t.id) !== seq) return; // a newer ask has taken over
           parse(t, host, JSON.parse(stdout));
           // One health sample a minute per target, for the record of what the host went through.
           if (onHealth && now() - (healthAt.get(t.id) ?? 0) >= HEALTH_EVERY_MS) {
@@ -263,7 +303,15 @@ export function createPoller({
             if (sample) onHealth([sample]);
           }
         } catch (e) {
-          Object.assign(t, { ok: false, error: String(e?.message ?? e), checkedAt: now() });
+          if (asked.get(t.id) !== seq) return;
+          const error = String(e?.message ?? e);
+          Object.assign(t, {
+            ok: false,
+            error: e instanceof TimedOut ? `${t.hosts.join(", ")}: ${error}` : error,
+            checkedAt: now(),
+          });
+        } finally {
+          if (asked.get(t.id) === seq) t.askedAt = null;
         }
       }),
     );
@@ -290,12 +338,26 @@ export function createPoller({
   let askedUrls = new Set();
   let listedRuns = new Set();
 
+  /** fetch, given up on after ghTimeoutMs (a request that hangs would stall every later poll). */
+  function withFetchDeadline(url, init) {
+    const ctl = typeof AbortController === "function" ? new AbortController() : null;
+    return withDeadline(
+      fetch(url, ctl ? { ...init, signal: ctl.signal } : init),
+      cfg.ghTimeoutMs,
+      now,
+      `GitHub didn't answer within ${Math.round(cfg.ghTimeoutMs / 1000)}s`,
+    ).catch((e) => {
+      ctl?.abort();
+      throw e;
+    });
+  }
+
   async function gh(path) {
     if (!token) token = (await ghToken()).trim();
     const url = `https://api.github.com${path}`;
     askedUrls.add(url);
     const cached = etags.get(url);
-    const res = await fetch(url, {
+    const res = await withFetchDeadline(url, {
       headers: {
         Authorization: `Bearer ${token}`,
         Accept: "application/vnd.github+json",
@@ -328,7 +390,7 @@ export function createPoller({
   /** A write to GitHub (POST and friends). Resolves when GitHub accepts it. */
   async function request(method, path) {
     if (!token) token = (await ghToken()).trim();
-    const res = await fetch(`https://api.github.com${path}`, {
+    const res = await withFetchDeadline(`https://api.github.com${path}`, {
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -367,10 +429,14 @@ export function createPoller({
     // Pull requests by head branch: GitHub often leaves a run's own pull_requests list empty.
     // Most recently updated wins when a branch has had more than one.
     const prByBranch = new Map();
+    const prBySha = new Map(); // a commit names its pull request exactly; a branch can have had several
     try {
       const pulls = await gh(`/repos/${owner}/${name}/pulls?state=all&sort=updated&direction=desc&per_page=50`);
       for (const p of pulls.reverse())
-        if (p.head?.repo?.full_name === `${owner}/${name}`) prByBranch.set(p.head.ref, p.number);
+        if (p.head?.repo?.full_name === `${owner}/${name}`) {
+          prByBranch.set(p.head.ref, p.number);
+          if (p.head.sha) prBySha.set(p.head.sha, p.number);
+        }
     } catch (e) {
       if (e instanceof RateLimited) throw e; // otherwise the page just lists these runs by branch
     }
@@ -386,7 +452,7 @@ export function createPoller({
         name: j.name,
         workflow: r.name,
         title: r.display_title,
-        pr: r.pull_requests?.[0]?.number ?? prByBranch.get(r.head_branch) ?? null,
+        pr: r.pull_requests?.[0]?.number ?? prBySha.get(r.head_sha) ?? prByBranch.get(r.head_branch) ?? null,
         branch: r.head_branch,
         sha: r.head_sha ?? null,
         attempt: r.run_attempt ?? 1,
@@ -537,6 +603,9 @@ export function createPoller({
       try {
         await fn();
       } finally {
+        // Clear again: a tick started by hand (reload, nudge) while one was running would
+        // otherwise leave two timer chains, and the source would be polled twice as often.
+        clearTimeout(timers[key]);
         if (!stopped) timers[key] = setTimeout(tick, ms());
       }
     };
@@ -564,6 +633,14 @@ export function createPoller({
       targetsTick().then(githubTick);
     },
     request,
+    /**
+     * The machine woke or came back online: ask any target that is overdue right away instead
+     * of waiting out a timer (or a request that died with the old network).
+     */
+    nudge() {
+      const overdue = state.targets.some((t) => !t.checkedAt || now() - t.checkedAt > cfg.piEveryMs * 2 + 5_000);
+      if (overdue) return targetsTick();
+    },
     /** Ask GitHub again now (after an action), without waiting for the next tick. */
     refresh() {
       return githubTick();

@@ -48,7 +48,10 @@ export interface Usage {
 }
 export interface Pod {
   name: string;
+  namespace?: string;
   repo?: string;
+  /** Kubernetes pod phase: Pending while its containers start, then Running. */
+  phase?: string;
   usage?: Usage;
 }
 
@@ -60,6 +63,10 @@ export interface Bay {
   repo?: string;
   since: number;
   expected: number;
+  /** A runner pod GitHub hasn't given a job yet. */
+  starting?: boolean;
+  /** …and it has been that way for longer than a healthy runner takes (see STUCK_MS). */
+  stuck?: boolean;
 }
 
 export interface Vitals {
@@ -92,6 +99,8 @@ export interface QueueItem {
   startsAt: number;
   startsLow: number;
   startsHigh: number;
+  /** Runners on its target are stuck without jobs, so the estimate means nothing. */
+  stalled?: boolean;
 }
 /** A run whose commit has been replaced by a newer run of the same workflow. */
 export interface StaleRun {
@@ -104,11 +113,23 @@ export interface StaleRun {
   queued: Job[];
   running: Job[];
 }
-export interface Span {
+export interface JobSpan {
   job: Job;
   start: number;
   end: number;
+  starting?: undefined;
 }
+/** A runner pod holding a bay with no job yet. */
+export interface HoldSpan {
+  job?: undefined;
+  pod?: Pod;
+  repo?: string;
+  start: number;
+  end: number;
+  starting: true;
+  stuck?: boolean;
+}
+export type Span = JobSpan | HoldSpan;
 
 export interface Target {
   id: string;
@@ -119,6 +140,10 @@ export interface Target {
   ok: boolean;
   error?: string;
   checkedAt?: number;
+  /** When it last answered with a snapshot. */
+  lastOkAt?: number | null;
+  /** When the snapshot in flight was asked for; null between polls. */
+  askedAt?: number | null;
   nodes: NodeInfo[];
   /** The CPU one runner pod reserves, in millicores (NaN when unknown). */
   runnerCpuM: number;
@@ -127,6 +152,8 @@ export interface Target {
   lanes: Span[][];
   slots: number;
   runningCount: number;
+  /** Runners up past STUCK_MS with no job: how many, since when, and how many jobs wait. */
+  stuck: { runners: number; since: number; queued: number } | null;
 }
 
 export interface Metrics {
@@ -137,6 +164,13 @@ export interface Metrics {
   waitP90: number;
   runP50: number;
   busy: number;
+  /** Jobs that finished with a pass or a fail. */
+  finished: number;
+  cancelled: number;
+  /** Cancelled before a runner took them. */
+  neverStarted: number;
+  started: number;
+  waiting: number;
 }
 
 export interface Repo {
@@ -147,6 +181,8 @@ export interface Repo {
   started: Job[];
   running: number;
   queued: number;
+  /** When the oldest waiting job was queued (Infinity when none waits). */
+  oldestQueuedAt: number;
   last: Job;
   passRate: number;
   runP50: number;
@@ -181,7 +217,7 @@ export interface GitHubState {
 export interface RawState {
   now: number;
   github: GitHubState;
-  targets: { name: string; checkedAt?: number }[];
+  targets: { id?: string; name: string; ok?: boolean; error?: string; checkedAt?: number; lastOkAt?: number | null }[];
   jobs: Record<string, Job[]>;
   repos: unknown[];
 }
