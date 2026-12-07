@@ -2,7 +2,6 @@
 
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -11,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
-import { ActionButton, ChangeChip, ExtLink, KIND_INK, label } from "./bits";
+import { ActionButton, ChangeChip, ExtLink, KIND_INK, label, Notice } from "./bits";
 import { startsIn } from "./changes";
 import { openSettings } from "./store";
 import type { Bay, Model, NodeInfo, Step, Target } from "./types";
@@ -620,36 +619,36 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
           )}
           {!T.ok &&
             (T.checkedAt ? (
-              <Alert variant="destructive">
-                <AlertTitle>Can't reach {T.name}</AlertTitle>
-                <AlertDescription className="selectable font-mono text-xs break-words">{T.error}</AlertDescription>
-                {T.lastOkAt ? (
-                  <AlertDescription className="text-xs">
-                    Below is what it last said, {ago(T.lastOkAt, now)}. Pitwall keeps trying.
-                  </AlertDescription>
-                ) : null}
-              </Alert>
+              <Notice
+                tone={T.lastOkAt ? "warn" : "bad"}
+                pulse={!!T.askedAt}
+                title={`${T.name} isn't answering`}
+                detail={
+                  <>
+                    {T.lastOkAt
+                      ? `Showing what it reported ${ago(T.lastOkAt, now)}. Trying again.`
+                      : "Pitwall keeps trying."}
+                    {T.error && (
+                      <span className="selectable ml-1.5 font-mono opacity-80">
+                        {T.error.replace(/^[^:]+:\s*/, "")}
+                      </span>
+                    )}
+                  </>
+                }
+              />
             ) : (
-              <Alert>
-                <AlertTitle>Connecting to {T.name}…</AlertTitle>
-              </Alert>
+              <Notice pulse title={`Connecting to ${T.name}…`} />
             ))}
           {T.ok && T.stuck && (
-            <div className="flex items-start gap-3 rounded-lg border border-run/35 bg-run/5 px-4 py-3 text-sm">
-              <i className="mt-1.5 size-2 shrink-0 rounded-full bg-run" aria-hidden="true" />
-              <div className="min-w-0">
-                <p className="font-medium">
-                  {T.stuck.runners === 1 ? "A runner has" : `${T.stuck.runners} runners have`} had no job for{" "}
-                  {approx(now - T.stuck.since)}
-                  {T.stuck.queued > 0 ? `, with ${T.stuck.queued} waiting` : ""}
-                </p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {T.stuck.queued > 0
-                    ? "Likely a runner that couldn't register, or a host too busy to start it. Each card can copy its log command."
-                    : "They hold bays without work. Deleting the pods frees them."}
-                </p>
-              </div>
-            </div>
+            <Notice
+              tone="warn"
+              title={`${T.stuck.runners === 1 ? "A runner has" : `${T.stuck.runners} runners have`} had no job for ${approx(now - T.stuck.since)}${T.stuck.queued > 0 ? `, with ${T.stuck.queued} waiting` : ""}`}
+              detail={
+                T.stuck.queued > 0
+                  ? "Likely a runner that couldn't register, or a host too busy to start it. Each card can copy its log command."
+                  : "They hold bays without work. Deleting the pods frees them."
+              }
+            />
           )}
           {(T.ok || T.lastOkAt) && (
             // Last known picture while the target is unreachable: shown, but faded so it doesn't pass for live.

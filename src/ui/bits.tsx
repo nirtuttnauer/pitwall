@@ -249,3 +249,47 @@ export function Legend({ className }: { className?: string }) {
     </div>
   );
 }
+
+/**
+ * A calm note above a section: a coloured dot, one line that says what is going on, and an
+ * optional quieter line under it. Colour stays in the dot and a faint border, so a problem
+ * reads as information to act on, not an alarm.
+ */
+export function Notice({
+  tone = "info",
+  title,
+  detail,
+  pulse,
+  className,
+}: {
+  tone?: "info" | "warn" | "bad";
+  title: ReactNode;
+  detail?: ReactNode;
+  pulse?: boolean;
+  className?: string;
+}) {
+  return (
+    <div
+      role={tone === "info" ? "status" : "alert"}
+      className={cn(
+        "flex items-start gap-3 rounded-lg border bg-card px-4 py-3 text-sm",
+        tone === "warn" && "border-run/35 bg-run/5",
+        tone === "bad" && "border-fail/30",
+        className,
+      )}
+    >
+      <i
+        aria-hidden="true"
+        className={cn(
+          "mt-1.5 size-2 shrink-0 rounded-full",
+          tone === "warn" ? "bg-run" : tone === "bad" ? "bg-fail" : "bg-idle",
+          pulse && "animate-pulse",
+        )}
+      />
+      <div className="min-w-0">
+        <div className="font-medium">{title}</div>
+        {detail && <div className="mt-0.5 text-xs break-words text-muted-foreground">{detail}</div>}
+      </div>
+    </div>
+  );
+}
