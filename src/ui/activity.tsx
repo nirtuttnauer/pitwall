@@ -121,7 +121,7 @@ export function Stats({ m, className }: { m: Model; className?: string }) {
         name="of bay time used"
         fill={x.busy}
         tone="[&>div]:bg-run"
-        note={holding ? "counting runners still waiting for a job" : undefined}
+        note={holding ? "includes idle runners" : undefined}
       />
     </div>
   );

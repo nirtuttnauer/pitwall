@@ -110,7 +110,7 @@ function Spark({ series, top }: { series: number[]; top: number }) {
       aria-hidden="true"
       viewBox="0 0 100 100"
       preserveAspectRatio="none"
-      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[58%] w-full text-idle"
+      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[38%] w-full text-idle"
     >
       <path d={`${line} L100 100 L0 100 Z`} fill="currentColor" opacity="0.16" />
       <path
@@ -228,65 +228,71 @@ function StepBar({
  * A bay with a runner in it. It reads top to bottom as three answers: whose job this is,
  * how far along it is, and when the bay will be free.
  */
-/** A command to copy, with a button that copies it. */
-function CopyCommand({ text }: { text: string }) {
+/** A quiet button that copies a shell command; the command itself is in its tooltip. */
+function CopyCommand({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return (
-    <div className="flex min-w-0 items-center gap-1 rounded-md border bg-muted/50 py-0.5 pr-0.5 pl-2">
-      <code className="selectable min-w-0 flex-1 truncate font-mono text-[11px]" title={text}>
-        {text}
-      </code>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="size-6 shrink-0"
-        aria-label="Copy the command"
-        onClick={() =>
-          navigator.clipboard
-            ?.writeText(text)
-            .then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            })
-            .catch(() => {})
-        }
-      >
-        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      </Button>
-    </div>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-mr-2 h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
+          onClick={() =>
+            navigator.clipboard
+              ?.writeText(text)
+              .then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              })
+              .catch(() => {})
+          }
+        >
+          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          {copied ? "Copied" : label}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="font-mono">{text}</TooltipContent>
+    </Tooltip>
   );
 }
 
 /**
  * A bay whose runner pod has no job yet. Usually that lasts seconds; when it lasts minutes the
- * card says what is likely wrong and how to look, instead of "picking up a job" forever.
+ * card says so in one line and offers the command that shows why.
  */
-function StartingBody({ b, T, now }: { b: Bay; T: Target; now: number }) {
+function StartingBody({ b, T }: { b: Bay; T: Target }) {
   const waitingHere = T.queue.filter((q) => q.job.repo === b.repo).length;
   const pod = b.pod;
   const pending = pod?.phase === "Pending";
-  const logs = pod?.namespace && pod.name ? `kubectl logs -n ${pod.namespace} ${pod.name} -c runner --tail=50` : null;
-  const describe = pod?.namespace && pod.name ? `kubectl describe pod -n ${pod.namespace} ${pod.name}` : null;
+  const named = pod?.namespace && pod.name;
   if (!b.stuck)
     return (
       <div className="grid gap-2">
         <Progress value={0} className="h-1.5 animate-pulse bg-run/15 [&>div]:bg-run" />
         <span className="text-[13px] text-muted-foreground">
-          {pending ? "Pod starting: pulling its image or waiting for the node" : "Picking up a job"}
+          {pending ? "Pulling its image or waiting for the node" : "Picking up a job"}
         </span>
       </div>
     );
   return (
-    <div className="grid gap-2">
-      <Progress value={0} className="h-1.5 bg-run/25 [&>div]:bg-run" />
-      <p className="text-[13px] leading-snug text-run-ink">
+    <div className="flex min-h-7 items-center gap-3 border-t border-dashed pt-3 text-[13px] text-muted-foreground">
+      <span className="min-w-0 flex-1">
         {pending
-          ? `The pod has been starting for ${approx(now - b.since)}. Its events say what it's waiting for.`
+          ? "Its pod is still starting."
           : waitingHere > 0
-            ? `${waitingHere} ${b.repo} job${waitingHere === 1 ? " is" : "s are"} waiting, but GitHub hasn't given this runner one in ${approx(now - b.since)}. It may not have registered; its log says why.`
-            : `Nothing is waiting for it, and it has had no job for ${approx(now - b.since)}. ARC normally removes a runner like this.`}
-      </p>
-      {(pending ? describe : logs) && <CopyCommand text={(pending ? describe : logs) as string} />}
+            ? "GitHub hasn't assigned it a job."
+            : "Nothing is waiting for it."}
+      </span>
+      {named &&
+        (pending ? (
+          <CopyCommand label="Copy describe" text={`kubectl describe pod -n ${pod.namespace} ${pod.name}`} />
+        ) : (
+          <CopyCommand
+            label="Copy log command"
+            text={`kubectl logs -n ${pod.namespace} ${pod.name} -c runner --tail=50`}
+          />
+        ))}
     </div>
   );
 }
@@ -341,11 +347,11 @@ function BayCard({
             {j ? (
               <ExtLink href={j.url}>{j.name}</ExtLink>
             ) : (
-              <span className={b.stuck ? "text-run-ink" : "text-muted-foreground"}>
+              <span className={b.stuck ? undefined : "text-muted-foreground"}>
                 {loading
                   ? "Loading job…"
                   : b.stuck
-                    ? `No job after ${approx(now - b.since)}`
+                    ? `No job for ${approx(now - b.since)}`
                     : b.pod?.phase === "Pending"
                       ? "Starting runner…"
                       : "Waiting for a job…"}
@@ -358,7 +364,7 @@ function BayCard({
         </div>
         {/* How far: steps are the truest progress; without them, elapsed against the typical run. */}
         {!j && !loading ? (
-          <StartingBody b={b} T={T} now={now} />
+          <StartingBody b={b} T={T} />
         ) : (
           <div className="grid gap-2">
             {st ? (
@@ -404,15 +410,17 @@ function BayCard({
         <Fact
           label={j ? "Running for" : "Up for"}
           value={<span className="font-mono font-medium">{clock(elapsed)}</span>}
-          tone="text-run-ink"
+          tone={j ? "text-run-ink" : undefined}
           note={`since ${started}`}
         />
         {!j ? (
           <Fact
-            label="Pod"
-            value={b.pod?.phase ?? "—"}
-            tone={b.stuck ? "text-run-ink" : undefined}
-            note={b.pod?.phase === "Pending" ? "containers starting" : "no job yet"}
+            label="Waiting"
+            value={(() => {
+              const n = T.queue.filter((q) => q.job.repo === b.repo).length;
+              return n ? `${n} job${n === 1 ? "" : "s"}` : "none";
+            })()}
+            note={b.pod?.phase === "Pending" ? "pod starting" : `for ${b.repo}`}
           />
         ) : (
           <Fact
@@ -627,18 +635,21 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
               </Alert>
             ))}
           {T.ok && T.stuck && (
-            <Alert className="border-run/40">
-              <AlertTitle className="text-run-ink">
-                {T.stuck.runners === 1 ? "A runner has" : `${T.stuck.runners} runners have`} had no job for{" "}
-                {approx(now - T.stuck.since)}
-                {T.stuck.queued > 0 ? ` while ${T.stuck.queued} job${T.stuck.queued === 1 ? " waits" : "s wait"}` : ""}
-              </AlertTitle>
-              <AlertDescription className="text-xs">
-                {T.stuck.queued > 0
-                  ? "GitHub isn't handing them the waiting jobs. Usually the runner failed to register (an expired token, an outdated runner version, or a label mismatch) or the host is too busy to finish starting it. The runner's log on its card says which."
-                  : "They are holding bays without work. ARC normally scales idle runners away; deleting the pods frees the bays."}
-              </AlertDescription>
-            </Alert>
+            <div className="flex items-start gap-3 rounded-lg border border-run/35 bg-run/5 px-4 py-3 text-sm">
+              <i className="mt-1.5 size-2 shrink-0 rounded-full bg-run" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-medium">
+                  {T.stuck.runners === 1 ? "A runner has" : `${T.stuck.runners} runners have`} had no job for{" "}
+                  {approx(now - T.stuck.since)}
+                  {T.stuck.queued > 0 ? `, with ${T.stuck.queued} waiting` : ""}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {T.stuck.queued > 0
+                    ? "Likely a runner that couldn't register, or a host too busy to start it. Each card can copy its log command."
+                    : "They hold bays without work. Deleting the pods frees them."}
+                </p>
+              </div>
+            </div>
           )}
           {(T.ok || T.lastOkAt) && (
             // Last known picture while the target is unreachable: shown, but faded so it doesn't pass for live.
