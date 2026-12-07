@@ -222,6 +222,23 @@ export interface RawState {
   repos: unknown[];
 }
 
+/** A GitHub repo that could get runners (registry.js). */
+export interface AddableRepo {
+  owner: string;
+  name: string;
+  private: boolean;
+  description: string;
+  pushedAt: string | null;
+}
+
+/** Give a repo runners on a target, or take them away. */
+export interface RepoChange {
+  op: "add" | "remove";
+  targetId: string;
+  owner: string;
+  repo: string;
+}
+
 export interface TargetConfig {
   id: string;
   name: string;

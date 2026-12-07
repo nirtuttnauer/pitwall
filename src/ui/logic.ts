@@ -82,6 +82,10 @@ export interface Poller {
   nudge: () => Promise<unknown> | undefined;
   /** One GitHub API call with the poller's token. */
   request: (method: string, path: string) => Promise<unknown>;
+  /** One GitHub API GET with the poller's token, parsed. */
+  get: (path: string) => Promise<unknown>;
+  /** The scale sets changed: take full snapshots now, then ask GitHub. */
+  rescan: () => Promise<unknown>;
 }
 export type CreatePoller = (options: PollerOptions) => Poller;
 

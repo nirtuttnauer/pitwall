@@ -49,7 +49,7 @@ pub fn valid_kube_name(s: &str) -> bool {
 }
 
 /// Apps opened from Finder get a minimal PATH, so prefer the system ssh by its full path.
-fn ssh_path() -> &'static str {
+pub(crate) fn ssh_path() -> &'static str {
     if Path::new("/usr/bin/ssh").exists() {
         "/usr/bin/ssh"
     } else {

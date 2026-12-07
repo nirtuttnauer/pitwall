@@ -5,6 +5,7 @@
 # copy of the token stored in arc-runners by set-token.sh.
 #
 # Usage (on the cluster host):  OWNER=acme ./add-repo.sh my-repo another-repo ...
+# Once one repo is registered, Pitwall can add and remove the rest (pi-repo.sh, "Add repo").
 # Remove one:         helm -n arc-<repo> uninstall pi-k3s && kubectl delete ns arc-<repo>
 set -euo pipefail
 

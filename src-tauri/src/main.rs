@@ -5,6 +5,7 @@
 //   load_config / save_config — the targets, stored as JSON in the app's config folder
 //   job_log       — the end of one job's log, via `gh api`
 //   live_log      — the log a runner pod is writing for its running job, over SSH
+//   change_repo   — give a repo runners or take them away (pi-repo.sh), streaming its progress
 //   update_tray   — the menu bar item's title and right-click menu lines
 //   open_main     — bring the main window forward from the menu bar panel
 //   log_load / log_append / log_save — the two line-per-record files: finished jobs ("history")
@@ -19,6 +20,7 @@
 mod config;
 mod github;
 mod records;
+mod repos;
 mod ssh;
 mod tray;
 mod updates;
@@ -55,6 +57,7 @@ fn main() {
             records::log_load,
             records::log_append,
             records::log_save,
+            repos::change_repo,
             tray::update_tray,
             tray::open_main,
             updates::check_update,

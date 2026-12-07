@@ -12,6 +12,8 @@ export interface Tauri {
   core: {
     /** Call a Rust command (see src-tauri/src) or a plugin's. */
     invoke<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T>;
+    /** Messages a Rust command streams back while it runs. */
+    Channel: new <T>() => { onmessage: (message: T) => void };
   };
   event: {
     /** Resolves to the function that stops listening. */
