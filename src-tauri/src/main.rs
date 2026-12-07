@@ -11,7 +11,8 @@
 //                    and the hosts' vitals ("health")
 //   check_update / install_update — signed updates from GitHub Releases
 //   demo_mode     — whether PITWALL_DEMO asks for fictional data
-// Hosts and labels are checked here too, so the webview can't pass ssh options.
+// Hosts and labels are checked too, so the webview can't pass ssh options: the SSH, gh and
+// config code is the shared core in ../crates/core, which the terminal UI also runs on.
 // This file is the wiring; each group of commands has its own file beside it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 

@@ -1,0 +1,126 @@
+//! The targets Pitwall watches, kept as JSON (config.json) in the app's config folder.
+
+use crate::ssh::valid_hosts;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub id: String,
+    pub name: String,
+    pub hosts: Vec<String>,
+    pub label: String,
+    pub slots_per_node: Option<u32>,
+    pub enabled: bool,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+pub struct Config {
+    pub targets: Vec<Target>,
+}
+
+/// A runner label: letters, digits, '.', '_' and '-', starting with a letter or digit.
+pub fn valid_label(l: &str) -> bool {
+    !l.is_empty()
+        && l.len() <= 64
+        && l.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && l.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// Every target well formed, or the first problem in words.
+pub fn validate(config: &Config) -> Result<(), String> {
+    for t in &config.targets {
+        if t.name.trim().is_empty() || t.name.len() > 40 {
+            return Err("Each target needs a name of up to 40 characters.".into());
+        }
+        if !valid_hosts(&t.hosts) {
+            return Err(format!(
+                "{}: hosts must be 1–4 SSH aliases or host names.",
+                t.name
+            ));
+        }
+        if !valid_label(&t.label) {
+            return Err(format!("{}: the runner label isn't valid.", t.name));
+        }
+        if t.slots_per_node.is_some_and(|n| n == 0 || n > 32) {
+            return Err(format!("{}: bays per node must be 1–32.", t.name));
+        }
+    }
+    Ok(())
+}
+
+/// The targets in a config file; none when it doesn't exist yet. A damaged file is copied
+/// aside first, so the next save can't overwrite the only copy of the targets.
+pub fn load(path: &Path) -> Result<Config, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| {
+            let aside = path.with_extension(format!("json.damaged-{}", crate::now_ms() / 1000));
+            let _ = std::fs::copy(path, &aside);
+            format!(
+                "Couldn't read your targets ({e}). A copy of the file is at {}.",
+                aside.display()
+            )
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Check the targets, then write them through a temporary file so a crash can't leave half a file.
+pub fn save(path: &Path, config: &Config) -> Result<(), String> {
+    validate(config)?;
+    let tmp = path.with_extension("json.tmp");
+    let text = serde_json::to_string_pretty(config).map_err(|e| e.to_string())?;
+    std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+/// The desktop app's identifier (src-tauri/tauri.conf.json), which names its config folder.
+pub const APP_ID: &str = "dev.pitwall.desktop";
+
+/// Where the desktop app keeps its config.json, so the terminal UI can read the same targets:
+/// ~/Library/Application Support/<id> on macOS, $XDG_CONFIG_HOME (or ~/.config)/<id> elsewhere.
+pub fn desktop_config_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let base = if cfg!(target_os = "macos") {
+        home?.join("Library/Application Support")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| home.map(|h| h.join(".config")))?
+    };
+    Some(base.join(APP_ID).join("config.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels() {
+        assert!(valid_label("pi-k3s"));
+        assert!(!valid_label("-x") && !valid_label("a b") && !valid_label(""));
+    }
+
+    #[test]
+    fn round_trip_and_checks() {
+        let dir = std::env::temp_dir().join(format!("pitwall-core-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        assert!(load(&path).unwrap().targets.is_empty());
+        let mut c: Config = serde_json::from_str(
+            r#"{"targets":[{"id":"a","name":"garage","hosts":["pi.local"],"label":"pi-k3s","slotsPerNode":null,"enabled":true}]}"#,
+        )
+        .unwrap();
+        save(&path, &c).unwrap();
+        assert_eq!(load(&path).unwrap().targets[0].name, "garage");
+        c.targets[0].hosts = vec!["-oProxyCommand=x".into()];
+        assert!(save(&path, &c).is_err());
+        std::fs::write(&path, "{nope").unwrap();
+        assert!(load(&path).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
