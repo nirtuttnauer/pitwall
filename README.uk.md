@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="Екран Now: три завдання виконуються у своїх боксах із прогресом за кроками та залишком часу, поруч черга">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="Екран Now: три завдання виконуються у своїх боксах із прогресом за кроками та залишком часу, поруч черга">
 </picture>
 
 <a name="try-it-in-a-minute"></a>

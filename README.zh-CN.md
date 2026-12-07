@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="Now 界面：三个作业在各自的工位中运行，显示步骤进度和剩余时间，旁边是队列">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="Now 界面：三个作业在各自的工位中运行，显示步骤进度和剩余时间，旁边是队列">
 </picture>
 
 <a name="try-it-in-a-minute"></a>

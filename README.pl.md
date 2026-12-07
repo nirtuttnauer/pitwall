@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="Ekran Now: trzy joby działające w swoich boksach z postępem kroków i pozostałym czasem, obok kolejka">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="Ekran Now: trzy joby działające w swoich boksach z postępem kroków i pozostałym czasem, obok kolejka">
 </picture>
 
 <a name="try-it-in-a-minute"></a>
