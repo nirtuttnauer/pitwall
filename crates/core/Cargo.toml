@@ -1,0 +1,17 @@
+[package]
+name = "pitwall-core"
+description = "Pitwall's shared core: SSH snapshots, GitHub through gh, targets, and (with the poll feature) the poller and dashboard model"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# The data layer the terminal UI runs on: polling targets and GitHub, and the dashboard model.
+# The desktop app leaves it off (its page does this in JavaScript), so it adds no HTTP client there.
+poll = ["dep:ureq"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", optional = true, default-features = false, features = ["rustls", "platform-verifier", "gzip", "json"] }

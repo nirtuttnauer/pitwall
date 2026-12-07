@@ -1,0 +1,32 @@
+//! Pitwall's shared core, used by the desktop app (../../src-tauri) and the terminal UI (../tui).
+//!
+//! Always built:
+//!   ssh    — SSH to a target's hosts with a hard time limit: the cluster snapshot and live logs
+//!   gh     — GitHub through the `gh` CLI: the token, and a job's log
+//!   config — the targets to watch, their checks, and the JSON file they live in
+//!
+//! With the `poll` feature (the terminal UI):
+//!   poller — polls each target and GitHub, like src/poller.js does for the page
+//!   model  — turns that state into bays, the queue with start estimates, and repo summaries (src/model.js)
+//!   demo   — fictional data, so the TUI can be tried without a cluster (src/demo.js)
+//!   format — durations and times as the page writes them (src/format.js)
+
+pub mod config;
+pub mod gh;
+pub mod ssh;
+
+#[cfg(feature = "poll")]
+pub mod demo;
+#[cfg(feature = "poll")]
+pub mod format;
+#[cfg(feature = "poll")]
+pub mod model;
+#[cfg(feature = "poll")]
+pub mod poller;
+
+/// Milliseconds since the Unix epoch.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
