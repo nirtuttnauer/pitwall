@@ -1,0 +1,14 @@
+.git
+node_modules
+dist
+src-tauri
+crates
+docs
+assets
+test
+runner-setup
+config.json
+history.jsonl
+health.jsonl
+.repos.json
+README*.md

@@ -28,6 +28,9 @@ const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = join(HERE, "dist"); // the built page: `npm run build:web`
 const PORT = Number(process.env.PORT || 4377);
+// Only this machine by default. The Docker image listens on every interface inside the
+// container and the `docker run -p 127.0.0.1:…` mapping keeps it on the host alone.
+const HOST = process.env.HOST || "127.0.0.1";
 const DEMO = process.argv.includes("--demo") || (process.env.PITWALL_DEMO ?? "0") !== "0"; // fictional data, no ssh or gh
 const DATA = process.env.PITWALL_DATA || HERE; // where config.json and caches live
 const CONFIG = join(DATA, "config.json");
@@ -432,6 +435,6 @@ const server = createServer(async (req, res) => {
   headers["Content-Length"] = body.length;
   res.writeHead(200, headers);
   res.end(req.method === "HEAD" ? undefined : body);
-}).listen(PORT, "127.0.0.1", () =>
+}).listen(PORT, HOST, () =>
   console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`),
 );

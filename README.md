@@ -198,7 +198,28 @@ from there (you click to install). The macOS build isn't notarized by Apple, so 
 time, right-click the app and choose **Open**, or run
 `xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
 
-**In a browser.** `npm install` once, then:
+**In a browser, with Docker.** One command, nothing to install but Docker. It uses your
+SSH keys and your GitHub CLI login, and keeps targets and history in a `pitwall` volume:
+
+```bash
+docker run -d --name pitwall --restart unless-stopped -p 127.0.0.1:4377:4377 \
+  -v pitwall:/data -v ~/.ssh:/ssh:ro -e GH_TOKEN="$(gh auth token)" \
+  ghcr.io/nirtuttnauer/pitwall
+```
+
+Then open http://localhost:4377 and add a target in Settings. To try it on fictional data
+first: `docker run --rm -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtuttnauer/pitwall`.
+
+- The image runs on Intel and ARM (a Mac, a PC or the Pi itself). To update, run
+  `docker pull ghcr.io/nirtuttnauer/pitwall`, then remove and re-run the container.
+- `~/.ssh` is mounted read-only and copied inside, so ssh accepts it. Hosts in your
+  `~/.ssh/config` must be reachable from the container: an IP address or a DNS name works,
+  a `.local` name may not.
+- Keep the port as `4377:4377`: the dashboard only answers its own address.
+- The token is stored with the container. `gh auth token` gives the one your GitHub CLI
+  already uses.
+
+**In a browser, from source.** `npm install` once, then:
 
 ```bash
 npm start
