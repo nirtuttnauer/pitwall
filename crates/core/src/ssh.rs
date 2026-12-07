@@ -57,28 +57,52 @@ pub(crate) fn ssh_path() -> &'static str {
     }
 }
 
-/// Run a command on a host over SSH, with a hard time limit: a host that accepts the
-/// connection and then hangs must not stall polling.
-pub fn run(host: &str, command: &str) -> Result<Output, String> {
-    let mut child = Command::new(ssh_path())
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=4",
-            "-o",
-            "ServerAliveInterval=5",
-            "-o",
-            "ServerAliveCountMax=2",
+/// A program run without a console window: on Windows, a GUI app that starts ssh or gh
+/// would otherwise flash a terminal on every poll.
+pub(crate) fn quiet_command(program: &str) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// ssh to a host, non-interactive and with short keepalives. Where the ssh supports it,
+/// calls share one connection for two minutes; Windows' OpenSSH has no connection sharing.
+pub(crate) fn ssh_command(host: &str, command: &str) -> Command {
+    let mut cmd = quiet_command(ssh_path());
+    cmd.args([
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=4",
+        "-o",
+        "ServerAliveInterval=5",
+        "-o",
+        "ServerAliveCountMax=2",
+    ]);
+    if cfg!(unix) {
+        cmd.args([
             "-o",
             "ControlMaster=auto",
             "-o",
             "ControlPath=/tmp/pitwall-%C",
             "-o",
             "ControlPersist=120",
-            host,
-            command,
-        ])
+        ]);
+    }
+    cmd.args([host, command]);
+    cmd
+}
+
+/// Run a command on a host over SSH, with a hard time limit: a host that accepts the
+/// connection and then hangs must not stall polling.
+pub fn run(host: &str, command: &str) -> Result<Output, String> {
+    let mut child = ssh_command(host, command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

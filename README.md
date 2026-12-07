@@ -36,7 +36,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux-desktop%20app-e38d17" alt="Desktop app for macOS and Linux">
+  <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-desktop%20app-e38d17" alt="Desktop app for macOS, Linux and Windows">
   <img src="https://img.shields.io/badge/or-in%20your%20browser-e38d17" alt="Or in your browser">
   <img src="https://img.shields.io/badge/license-Apache%202.0-555" alt="License: Apache 2.0">
 </p>
@@ -178,19 +178,25 @@ A target is one cluster, reached over SSH. Add, edit and switch targets off in
 More machines in the same cluster show up on their own as more nodes. A separate
 cluster is another target.
 
-The desktop app keeps targets in `~/Library/Application Support/dev.pitwall.desktop/config.json`;
+The desktop app keeps targets in `~/Library/Application Support/dev.pitwall.desktop/config.json`
+(`%APPDATA%\dev.pitwall.desktop\config.json` on Windows, `~/.config/dev.pitwall.desktop/config.json` on Linux);
 the browser version in `config.json` next to `server.js` (git-ignored). History is kept
 beside it as `history.jsonl`.
 
 ## Run
 
-**Desktop app, from source (macOS or Linux).** Needs Node 22+ and [Rust](https://rustup.rs).
+**Desktop app, from source (macOS, Linux or Windows).** Needs Node 22+ and [Rust](https://rustup.rs).
 
 ```bash
 npm install
 npm run dev      # run it
 npm run build    # make Pitwall.app in src-tauri/target/release/bundle/macos
 ```
+
+**On Windows.** Releases have an installer (`.msi` or setup `.exe`). It isn't code-signed,
+so SmartScreen may say it protected your PC: choose **More info**, then **Run anyway**.
+Pitwall uses the OpenSSH client that ships with Windows 10 and 11 and your keys in
+`%USERPROFILE%\.ssh`, plus the [GitHub CLI](https://cli.github.com) as on a Mac.
 
 **Desktop app, downloaded.** Builds are published on
 [Releases](https://github.com/nirtuttnauer/pitwall/releases), and the app updates itself
@@ -216,7 +222,7 @@ terminal, so it works over SSH and on the Pi itself. It runs on the same Rust co
 desktop app (`crates/core`) and reads the same `config.json`. Needs [Rust](https://rustup.rs):
 
 ```bash
-cargo install --path crates/tui     # or download pitwall-tui-linux-arm64 from Releases
+cargo install --path crates/tui     # or download a build from Releases (linux-arm64 for a Pi)
 pitwall-tui --demo                  # try it with fictional data
 pitwall-tui                         # your targets, from the desktop app's config
 ```

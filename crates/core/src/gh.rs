@@ -1,8 +1,7 @@
 //! GitHub through the `gh` command line tool: the token for API calls, and a job's log.
 
-use crate::ssh::last_line;
+use crate::ssh::{last_line, quiet_command};
 use std::path::Path;
-use std::process::Command;
 
 /// Bytes of a job log handed back (the end is where failures are).
 pub const LOG_TAIL: usize = 400_000;
@@ -17,7 +16,7 @@ pub fn gh_path() -> &'static str {
 
 /// The token from `gh auth token`.
 pub fn token() -> Result<String, String> {
-    let o = Command::new(gh_path())
+    let o = quiet_command(gh_path())
         .args(["auth", "token"])
         .output()
         .map_err(|e| format!("Couldn't run gh ({e}). Is the GitHub CLI installed?"))?;
@@ -45,7 +44,7 @@ pub fn job_log(owner: &str, repo: &str, job_id: u64) -> Result<String, String> {
     // older ones don't know the flag, so retry without it.
     let path = format!("repos/{owner}/{repo}/actions/jobs/{job_id}/logs");
     let run = |args: &[&str]| {
-        Command::new(gh_path())
+        quiet_command(gh_path())
             .args(args)
             .output()
             .map_err(|e| format!("Couldn't run gh ({e})."))

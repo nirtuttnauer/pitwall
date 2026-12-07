@@ -53,6 +53,21 @@ jobs:
           cargo test --manifest-path crates/Cargo.toml
           cargo run --quiet --manifest-path crates/Cargo.toml -p pitwall-tui -- --demo --print --size 120x30
 
+  # Windows has no ssh connection sharing and flashes a console for every child process,
+  # so the shared core takes a different path there. This keeps that path compiling and tested.
+  windows:
+    name: Windows core and terminal UI
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates
+      - run: cargo test --manifest-path crates/Cargo.toml
+      - run: cargo run --quiet --manifest-path crates/Cargo.toml -p pitwall-tui -- --demo --print --size 120x30
+
   # The macOS build runs only when asked for (Actions › CI › Run workflow, with the box
   # ticked). Releases still build every app (release.yml).
   build:

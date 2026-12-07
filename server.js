@@ -44,12 +44,17 @@ const sshOpts = [
   "ServerAliveInterval=5", // notice a dead connection within ~10s
   "-o",
   "ServerAliveCountMax=2",
-  "-o",
-  "ControlMaster=auto",
-  "-o",
-  "ControlPath=/tmp/pitwall-%C", // macOS caps socket paths at ~104 chars, so not $TMPDIR
-  "-o",
-  "ControlPersist=120",
+  // Share one connection for two minutes. Windows' OpenSSH can't, so it connects each time.
+  ...(process.platform === "win32"
+    ? []
+    : [
+        "-o",
+        "ControlMaster=auto",
+        "-o",
+        "ControlPath=/tmp/pitwall-%C", // macOS caps socket paths at ~104 chars, so not $TMPDIR
+        "-o",
+        "ControlPersist=120",
+      ]),
 ];
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
 const liveLogScript = await readFile(join(HERE, "pi-livelog.sh"), "utf8");
