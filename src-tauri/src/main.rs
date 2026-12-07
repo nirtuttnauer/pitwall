@@ -26,7 +26,9 @@ mod tray;
 mod updates;
 
 use std::time::{SystemTime, UNIX_EPOCH};
-use tauri::{RunEvent, WindowEvent};
+#[cfg(target_os = "macos")]
+use tauri::RunEvent;
+use tauri::WindowEvent;
 
 /// PITWALL_DEMO=1 shows fictional data; PITWALL_DEMO=insights also opens on Insights.
 #[tauri::command]

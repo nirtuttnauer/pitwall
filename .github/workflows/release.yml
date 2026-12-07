@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag like v0.2.0 to build the apps and draft a GitHub Release with them.
+# Push a tag like v0.2.0 to build the apps (macOS, Linux, Windows) and draft a GitHub Release with them.
 # Needs the repo secret TAURI_SIGNING_PRIVATE_KEY (signs update packages; its public half
 # is in src-tauri/tauri.conf.json). Builds are not Apple-notarized: see the README.
 on:
@@ -19,6 +19,9 @@ jobs:
           - os: macos-latest
             args: --target universal-apple-darwin
           - os: ubuntu-22.04
+            args: ""
+          # An .msi and a setup .exe. Not code-signed, so SmartScreen warns once: see the README.
+          - os: windows-latest
             args: ""
     runs-on: ${{ matrix.os }}
     steps:
@@ -39,7 +42,9 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # The tests run on the macOS and Linux builds; npm's Windows shell can't expand their glob.
       - run: npm run test:js
+        if: runner.os != 'Windows'
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,6 +70,8 @@ jobs:
             name: pitwall-tui-linux-arm64
           - os: macos-latest
             name: pitwall-tui-macos-arm64
+          - os: windows-latest
+            name: pitwall-tui-windows-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -75,9 +82,17 @@ jobs:
       - run: cargo test --manifest-path crates/Cargo.toml
       - run: cargo build --release --manifest-path crates/Cargo.toml -p pitwall-tui
       - name: Attach to the release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp crates/target/release/pitwall-tui "${{ matrix.name }}"
-          tar czf "${{ matrix.name }}.tar.gz" "${{ matrix.name }}"
-          gh release upload "${{ github.ref_name }}" "${{ matrix.name }}.tar.gz" --clobber
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp crates/target/release/pitwall-tui.exe "${{ matrix.name }}.exe"
+            7z a "${{ matrix.name }}.zip" "${{ matrix.name }}.exe"
+            asset="${{ matrix.name }}.zip"
+          else
+            cp crates/target/release/pitwall-tui "${{ matrix.name }}"
+            tar czf "${{ matrix.name }}.tar.gz" "${{ matrix.name }}"
+            asset="${{ matrix.name }}.tar.gz"
+          fi
+          gh release upload "${{ github.ref_name }}" "$asset" --clobber

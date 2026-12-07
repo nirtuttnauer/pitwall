@@ -3,9 +3,9 @@
 //! shell but plain names. The browser server does the same in src/registry.js.
 
 use crate::gh::valid_slug;
-use crate::ssh::{last_line, ssh_path, valid_hosts};
+use crate::ssh::{last_line, ssh_command, valid_hosts};
 use std::io::{BufRead, BufReader, Read};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// Runs on the target; the same script the browser server uses.
@@ -50,25 +50,7 @@ fn stream(
     command: &str,
     mut on_line: impl FnMut(String) + Send + 'static,
 ) -> Result<String, String> {
-    let mut child = Command::new(ssh_path())
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=4",
-            "-o",
-            "ServerAliveInterval=5",
-            "-o",
-            "ServerAliveCountMax=2",
-            "-o",
-            "ControlMaster=auto",
-            "-o",
-            "ControlPath=/tmp/pitwall-%C",
-            "-o",
-            "ControlPersist=120",
-            host,
-            command,
-        ])
+    let mut child = ssh_command(host, command)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
