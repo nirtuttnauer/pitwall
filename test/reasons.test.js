@@ -42,6 +42,9 @@ test("a health sample keeps load per core, memory in use, temperature and power 
     mem: 0.75,
     temp: 51.2,
     under: true,
+    capped: false,
+    throttled: true,
+    soft: false,
     restarts: 4,
   });
   const plain = healthSample(
@@ -60,6 +63,7 @@ test("a health sample keeps load per core, memory in use, temperature and power 
     T,
   );
   assert.equal("under" in plain, false, "not a Raspberry Pi: no power flags");
+  assert.equal("temp" in plain, false, "no sensor: no temperature, not 0°");
   assert.equal(healthSample({ id: "t1", vitals: null }, T), null);
   const lines = healthLines([
     { t: T, target: "t1", load: 1 },

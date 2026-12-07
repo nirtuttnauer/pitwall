@@ -7,7 +7,7 @@ import { validateConfig } from "../../config.js";
 import { runnerPodFor } from "../../livelog.js";
 import * as registry from "../../registry.js";
 import type { CreatePoller, HistoryFile } from "../logic";
-import { healthLines, parseHealth, pruneHealth } from "../logic";
+import { healthLines, healthSince, parseHealth, pruneHealth } from "../logic";
 import { tauri } from "../tauri";
 import type { AddableRepo, Config, HealthSample, HistoryRecord, RawState, RepoChange } from "../types";
 import { set, state } from "./state";
@@ -17,8 +17,8 @@ type ActionRequest = { action: Action; repo: string; id: number };
 export interface Source {
   readState: () => Promise<RawState>;
   readHistory: () => Promise<HistoryRecord[]>;
-  /** The hosts' health samples (see health.js). */
-  readHealth: () => Promise<HealthSample[]>;
+  /** The hosts' health samples (see health.js); with since, only the ones after then. */
+  readHealth: (since?: number) => Promise<HealthSample[]>;
   loadConfig: () => Promise<Config>;
   saveConfig: (next: Config) => Promise<void>;
   doAction: (req: ActionRequest) => Promise<void>;
@@ -40,7 +40,7 @@ async function demoSource(): Promise<Source> {
   return {
     readState: async () => d.demoState(Date.now()) as unknown as RawState,
     readHistory: async () => d.demoHistory(Date.now()) as HistoryRecord[],
-    readHealth: async () => [],
+    readHealth: async (since) => healthSince(d.demoHealth(Date.now()) as HealthSample[], since),
     loadConfig: async () => config,
     saveConfig: async () => {
       throw new Error("This is the demo: targets aren't saved.");
@@ -106,7 +106,7 @@ async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
     begin: () => poller.start(),
     readState: async () => ({ ...poller.state, now: Date.now() }),
     readHistory: async () => history,
-    readHealth: async () => health,
+    readHealth: async (since) => healthSince(health, since),
     loadConfig: async () => validateConfig(await invoke("load_config")).config as Config,
     saveConfig: async (next) => {
       await invoke("save_config", { config: next });
@@ -161,7 +161,7 @@ function serverSource(): Source {
       return res.json();
     },
     readHistory: () => list("/api/history"),
-    readHealth: () => list("/api/health"),
+    readHealth: (since) => list(since ? `/api/health?since=${since}` : "/api/health"),
     loadConfig: async () => {
       const res = await get("/api/config");
       if (!res.ok) throw await fail(res);
@@ -231,7 +231,7 @@ export async function chooseSource() {
 }
 
 export const readHistory = () => ready.then(() => source.readHistory());
-export const readHealth = () => ready.then(() => source.readHealth());
+export const readHealth = (since?: number) => ready.then(() => source.readHealth(since));
 export const saveConfig = (next: Config) => ready.then(() => source.saveConfig(next));
 export const addableRepos = (targetId: string) => ready.then(() => source.addableRepos(targetId));
 export const changeRepo = (change: RepoChange, onLine: (line: string) => void) =>

@@ -57,6 +57,7 @@ export const replay = whatif.replay as unknown as (
 
 export const parseHealth = health.parseHealth as unknown as (text: string) => HealthSample[];
 export const healthLines = health.healthLines as unknown as (samples: HealthSample[]) => string[];
+export const healthSince = health.healthSince as unknown as (samples: HealthSample[], since?: number) => HealthSample[];
 export const pruneHealth = health.pruneHealth as unknown as (samples: HealthSample[], now: number) => HealthSample[];
 
 /** What the poller (poller.js) needs from whoever runs it: here, the desktop app. */

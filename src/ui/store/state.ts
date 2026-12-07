@@ -50,6 +50,8 @@ export interface State {
   armed: string | null;
   windowKey: WindowKey;
   screen: Screen;
+  /** The target whose machine health the Machine screen shows (its first target when unset). */
+  machine: string | null;
   queueOpen: boolean;
   /** The target being edited on the Settings screen: its index, or "new". */
   targetDialog: number | "new" | null;
@@ -89,7 +91,8 @@ export let state: State = {
   pending: {},
   armed: null,
   windowKey: saved.get("pitwall:window", "6h") === "24h" ? "24h" : "6h",
-  screen: ((v) => (v === "insights" || v === "prs" ? v : "now"))(saved.get("pitwall:screen", "now")),
+  screen: ((v) => (v === "insights" || v === "prs" || v === "machine" ? v : "now"))(saved.get("pitwall:screen", "now")),
+  machine: saved.get("pitwall:machine", "") || null,
   queueOpen: saved.get("pitwall:rail", "open") === "open",
   targetDialog: null,
   theme: savedTheme(),

@@ -18,6 +18,7 @@ import { isStale, STALE_MS, useNow } from "./clock";
 import { LogDialog } from "./dialogs";
 import { Insights } from "./insights";
 import { buildModel } from "./logic";
+import { MachineScreen } from "./machine";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
 import { Repos } from "./repos";
@@ -62,7 +63,11 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
       <SidebarTrigger className="-ml-1" />
       <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
       <h1 className="text-sm font-medium">
-        {{ now: "Now", prs: "Pull requests", insights: "Insights", settings: "Settings" }[s.screen]}
+        {
+          { now: "Now", prs: "Pull requests", insights: "Insights", machine: "Machine health", settings: "Settings" }[
+            s.screen
+          ]
+        }
       </h1>
       <div className="ml-auto flex items-center gap-3">
         {/* How fresh the screen is: amber when a poll or two has been missed, red when it is plainly stale. */}
@@ -232,6 +237,8 @@ export function App() {
                     bays={m?.targets.some((T) => T.ok) ? m.totalSlots : 0}
                     nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))}
                   />
+                ) : s.screen === "machine" ? (
+                  m && <MachineScreen m={m} now={now} />
                 ) : s.screen === "prs" ? (
                   m && <PullRequestsScreen m={m} now={now} />
                 ) : (

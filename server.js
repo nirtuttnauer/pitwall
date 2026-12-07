@@ -17,8 +17,8 @@ import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { runAction } from "./src/actions.js";
 import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
-import { demoConfig, demoHistory, demoLog, demoState } from "./src/demo.js";
-import { healthLines, parseHealth, pruneHealth } from "./src/health.js";
+import { demoConfig, demoHealth, demoHistory, demoLog, demoState } from "./src/demo.js";
+import { healthLines, healthSince, parseHealth, pruneHealth } from "./src/health.js";
 import { parseLines, prune, toLines } from "./src/history.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
 import { createPoller } from "./src/poller.js";
@@ -269,6 +269,8 @@ async function readBody(req, limit = 64 * 1024) {
 
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
+  // ?since=<ms>: only the health samples after then, so the machine page can top up its graphs.
+  const since = Number(new URL(req.url, "http://localhost").searchParams.get("since"));
 
   // The API answers this machine's own page only. Checking Host stops another site from
   // reaching it through a domain it points at 127.0.0.1; checking Origin stops cross-site reads.
@@ -283,7 +285,7 @@ const server = createServer(async (req, res) => {
   if (DEMO) {
     if (path === "/api/state") return json(res, 200, demoState(Date.now()));
     if (path === "/api/history") return json(res, 200, demoHistory(Date.now()));
-    if (path === "/api/health") return json(res, 200, []);
+    if (path === "/api/health") return json(res, 200, healthSince(demoHealth(Date.now()), since));
     if (path === "/api/config" && req.method === "GET") return json(res, 200, demoConfig());
     if (path === "/api/info") return json(res, 200, { demo: true, version: VERSION });
     if (path === "/api/log" || path === "/api/live-log") {
@@ -298,7 +300,7 @@ const server = createServer(async (req, res) => {
 
   if (path === "/api/config" && req.method === "GET") return json(res, 200, config);
   if (path === "/api/history" && req.method === "GET") return json(res, 200, history);
-  if (path === "/api/health" && req.method === "GET") return json(res, 200, health);
+  if (path === "/api/health" && req.method === "GET") return json(res, 200, healthSince(health, since));
 
   // Job log: text, last part only. The repo must be one a target serves.
   if (path === "/api/log" && req.method === "GET") {

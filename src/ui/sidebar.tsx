@@ -25,7 +25,7 @@ import { groupChanges } from "./changes";
 import { isStale } from "./clock";
 import { NodeVitals } from "./runners";
 import { MOD } from "./shortcuts";
-import { installUpdate, openSettings, type State, setScreen, setShortcutsOpen, tauri } from "./store";
+import { installUpdate, openMachine, openSettings, type State, setScreen, setShortcutsOpen, tauri } from "./store";
 import type { Model } from "./types";
 
 function Dot({ state }: { state: "ok" | "bad" | "wait" }) {
@@ -57,6 +57,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
       const stale = isStale(T.checkedAt, now);
       return {
         name: T.name,
+        target: T.id,
         nodes: T.ok ? T.nodes : [],
         state: stale ? ("wait" as const) : T.ok ? ("ok" as const) : T.checkedAt ? ("bad" as const) : ("wait" as const),
         title: stale
@@ -70,6 +71,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
       ? [
           {
             name: "GitHub",
+            target: null,
             nodes: [],
             state: github.ok ? ("ok" as const) : github.checkedAt ? ("bad" as const) : ("wait" as const),
             title: github.ok
@@ -128,8 +130,8 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
       <SidebarFooter>
         {/* Connection status sits at the bottom, out of the way until something is wrong. */}
         <ul className="grid gap-0.5 px-2 pb-1 text-[13px]" aria-label="Connections">
-          {links.map((l) => (
-            <li key={l.name} className="grid gap-0.5 pb-1">
+          {links.map((l) => {
+            const status = (
               <div
                 title={l.title}
                 className={cn(
@@ -141,11 +143,37 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                 <span className="truncate">{l.name}</span>
                 <span className="sr-only">: {WORD[l.state]}</span>
               </div>
-              {l.nodes.map((n) => (
-                <NodeVitals key={n.name} n={n} named={l.nodes.length > 1} />
-              ))}
-            </li>
-          ))}
+            );
+            const target = l.target;
+            // A target and its nodes open its machine health page.
+            return (
+              <li key={l.name} className="grid gap-0.5 pb-1">
+                {target ? (
+                  <button
+                    type="button"
+                    title={`${l.title}. Open machine health`}
+                    aria-current={
+                      s.screen === "machine" && (s.machine ?? m?.targets[0]?.id) === target ? "page" : undefined
+                    }
+                    onClick={() => openMachine(target)}
+                    className={cn(
+                      "-mx-1.5 grid gap-0.5 rounded-md px-1.5 pb-1 text-left outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
+                      s.screen === "machine" &&
+                        (s.machine ?? m?.targets[0]?.id) === target &&
+                        "bg-sidebar-accent text-sidebar-accent-foreground",
+                    )}
+                  >
+                    {status}
+                    {l.nodes.map((n) => (
+                      <NodeVitals key={n.name} n={n} named={l.nodes.length > 1} />
+                    ))}
+                  </button>
+                ) : (
+                  status
+                )}
+              </li>
+            );
+          })}
         </ul>
         <SidebarSeparator className="mx-0" />
         <SidebarMenu>

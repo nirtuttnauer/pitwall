@@ -232,6 +232,11 @@ export function demoState(now) {
           memTotal: 8 * 2 ** 30,
           memAvailable: 3.9 * 2 ** 30,
           uptime: 900000,
+          throttled: "0x0",
+          k3sRestarts: 1,
+          freqKHz: 2400000,
+          disk: [116e9, 61e9],
+          swap: [2 * 2 ** 30, 0.3 * 2 ** 30],
         },
       },
     ],
@@ -285,6 +290,60 @@ export function demoHistory(now) {
       out.push(rec(fail ? "failure" : "success", created));
       if (flaky) out.push(rec("success", created + 40 * MIN)); // re-run on the same commit passes
     }
+  }
+  return out;
+}
+
+/**
+ * A week of the garage Pi's health, one sample a minute (see health.js): busy working hours,
+ * quiet nights, a hot afternoon that throttled it, a brown-out, and a k3s restart.
+ */
+export function demoHealth(now, days = 7) {
+  const r = rng(11);
+  const out = [];
+  const end = Math.floor(now / MIN) * MIN;
+  let restarts = 0,
+    busy = 0;
+  for (let t = end - days * DAY; t <= end; t += MIN) {
+    const d = new Date(t);
+    const hour = d.getHours() + d.getMinutes() / 60;
+    const ago = (end - t) / DAY;
+    // Jobs come in bursts during the working day; each burst keeps the bays busy for a while.
+    const day = hour >= 8.5 && hour <= 19.5 && d.getDay() % 6 !== 0;
+    if (busy > 0) busy--;
+    else if (r() < (day ? 0.035 : 0.004)) busy = 6 + Math.floor(r() * 18);
+    // The last half hour matches the live demo: three runner pods busy.
+    const runners = ago < 30 / 1440 ? 3 : busy ? 1 + Math.floor(r() * (day ? 3 : 1.5)) : 0;
+    const hot = ago > 2.2 && ago < 2.32; // one long afternoon of back-to-back builds
+    const cpu = Math.min(1, 0.04 + r() * 0.04 + runners * (0.2 + r() * 0.08) + (hot ? 0.35 : 0));
+    const temp = 41 + cpu * 33 + (day ? 2 : 0) + r() * 1.5 + (hot ? 6 : 0);
+    const soft = temp >= 80;
+    const under = (ago > 4.6 && ago < 4.603) || (runners >= 3 && ago > 0.05 && r() < 0.02);
+    if (Math.abs(ago - 4.6) < 0.5 / 1440) restarts++;
+    const sample = {
+      t,
+      target: "demo",
+      load: Math.round((cpu * 1.15 + runners * 0.08 + r() * 0.1) * 100) / 100,
+      mem: Math.round((0.32 + runners * 0.11 + r() * 0.03) * 100) / 100,
+      temp: Math.round(temp * 10) / 10,
+      under,
+      capped: soft,
+      throttled: soft && temp > 81.5,
+      soft,
+      restarts: restarts + 1,
+      cpu: Math.round(cpu * 100) / 100,
+      freq: soft ? (temp > 81.5 ? 1500 : 1800) : cpu > 0.15 ? 2400 : 1500,
+      disk: Math.round((0.48 + (days - ago) * 0.006 - (ago < 1.4 ? 0.04 : 0)) * 1000) / 1000,
+      swap: Math.round((0.05 + (runners >= 3 ? 0.1 : 0) + r() * 0.02) * 100) / 100,
+      rx: Math.round(runners ? (2e6 + r() * 9e6) * runners : 4e3 + r() * 2e4),
+      tx: Math.round(runners ? (2e5 + r() * 1.2e6) * runners : 2e3 + r() * 8e3),
+      rd: Math.round(runners ? (1e6 + r() * 6e6) * runners : r() * 5e4),
+      wr: Math.round(runners ? (3e6 + r() * 1.4e7) * runners : 2e4 + r() * 6e4),
+      runners,
+      runnerCpu: Math.round(runners * (700 + r() * 500)),
+      runnerMem: Math.round(runners * (0.6 + r() * 0.5) * 2 ** 30),
+    };
+    out.push(sample);
   }
   return out;
 }
