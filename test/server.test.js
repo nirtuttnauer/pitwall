@@ -199,6 +199,12 @@ test("the demo answers every list the page reads with a list", async () => {
       assert.equal(res.status, 200, path);
       assert.ok(Array.isArray(await res.json()), path);
     }
+    // A week of health, and ?since= sends only what came after.
+    const week = await (await fetch(`${url}/api/health`)).json();
+    assert.ok(week.length > 7 * 1440 - 5 && week.every((x) => x.target === "demo"));
+    const since = week.at(-10).t;
+    const tail = await (await fetch(`${url}/api/health?since=${since}`)).json();
+    assert.ok(tail.length >= 9 && tail.length <= 11 && tail.every((x) => x.t > since));
     // The page learns it is the demo from the server, and live logs work there too.
     assert.equal((await (await fetch(`${url}/api/info`)).json()).demo, true);
     const live = await fetch(`${url}/api/live-log?job=1`);

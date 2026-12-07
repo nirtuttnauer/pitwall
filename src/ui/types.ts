@@ -2,7 +2,7 @@
 
 export type Kind = "running" | "queued" | "success" | "failure" | "cancelled" | "skipped";
 export type WindowKey = "6h" | "24h";
-export type Screen = "now" | "prs" | "insights" | "settings";
+export type Screen = "now" | "prs" | "insights" | "machine" | "settings";
 export type Theme = "system" | "light" | "dark";
 /** Which finished jobs raise a notification (app only). */
 export type Notify = "all" | "failures" | "off";
@@ -63,9 +63,20 @@ export interface Bay {
 }
 
 export interface Vitals {
+  hostname?: string;
   load: number;
   cpus: number;
   tempMilliC?: number;
+  memTotal?: number;
+  memAvailable?: number;
+  uptime?: number;
+  throttled?: string | null;
+  k3sRestarts?: number | null;
+  /** [size, used] bytes of the root filesystem. */
+  disk?: [number, number] | null;
+  /** [size, used] bytes of swap. */
+  swap?: [number, number] | null;
+  freqKHz?: number | null;
 }
 
 export interface NodeInfo {
@@ -275,5 +286,19 @@ export interface HealthSample {
   mem?: number;
   temp?: number;
   under?: boolean;
+  capped?: boolean;
+  throttled?: boolean;
+  soft?: boolean;
   restarts?: number;
+  cpu?: number;
+  freq?: number;
+  disk?: number;
+  swap?: number;
+  rx?: number;
+  tx?: number;
+  rd?: number;
+  wr?: number;
+  runners?: number;
+  runnerCpu?: number;
+  runnerMem?: number;
 }

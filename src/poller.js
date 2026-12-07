@@ -119,7 +119,7 @@ export function createPoller({
   const inHistory = new Set(recorded); // job ids already written to history
   const firstEta = new Map(); // job id -> the start time predicted when it was first seen waiting
   const busyAtStart = new Map(); // job id -> bays busy on its target when it was first seen running
-  const healthAt = new Map(); // targetId -> when its health was last sampled
+  const healthAt = new Map(); // targetId -> { t, vitals } at its last health sample, for rates since then
   const shapes = new Map(); // targetId -> { ars, nodes, at }: the slow-changing part of its last full snapshot
 
   // ---------- Targets ----------
@@ -257,9 +257,11 @@ export function createPoller({
           const { host, stdout } = await piSnapshot(t.hosts, { full: !shape || now() - shape.at >= cfg.fullEveryMs });
           parse(t, host, JSON.parse(stdout));
           // One health sample a minute per target, for the record of what the host went through.
-          if (onHealth && now() - (healthAt.get(t.id) ?? 0) >= HEALTH_EVERY_MS) {
-            const sample = healthSample(t, now());
-            healthAt.set(t.id, now());
+          const last = healthAt.get(t.id);
+          if (onHealth && now() - (last?.t ?? 0) >= HEALTH_EVERY_MS) {
+            // Rates over more than a few minutes (the app was asleep) would smear a spike flat.
+            const sample = healthSample(t, now(), last && now() - last.t < 5 * HEALTH_EVERY_MS ? last : null);
+            healthAt.set(t.id, { t: now(), vitals: t.vitals });
             if (sample) onHealth([sample]);
           }
         } catch (e) {

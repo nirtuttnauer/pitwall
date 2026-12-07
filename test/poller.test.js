@@ -447,3 +447,42 @@ test("a clean pass forgets runs GitHub no longer lists", async () => {
     "its jobs are fetched again, not served from a cache that kept growing",
   );
 });
+
+test("a health sample a minute, with rates from the previous one", async () => {
+  const clock = { t: T0 };
+  let busy = 0;
+  const samples = [];
+  const poller = createPoller({
+    piSnapshot: async (hosts) => {
+      const snap = JSON.parse(snapshot());
+      busy += 600;
+      snap.vitals = {
+        load: 1,
+        cpus: 4,
+        memTotal: 8e9,
+        memAvailable: 6e9,
+        cpuStat: [busy, busy * 4],
+        net: [busy * 1e4, 0],
+      };
+      return { host: hosts[0], stdout: JSON.stringify(snap) };
+    },
+    ghToken: async () => "t",
+    getConfig: () => ({ targets: [target()] }),
+    fetch: fakeGitHub({ [runsPath("acme/app")]: { workflow_runs: [] } }).fetch,
+    now: () => clock.t,
+    onHealth: (s) => samples.push(...s),
+  });
+  await poller.pollOnce();
+  clock.t += 15_000;
+  await poller.pollOnce(); // too soon for another sample
+  clock.t += 45_000;
+  await poller.pollOnce();
+  assert.equal(samples.length, 2);
+  assert.equal("cpu" in samples[0], false, "the first sample has nothing to compare with");
+  assert.equal(samples[1].cpu, 0.25);
+  assert.equal(samples[1].rx, Math.round((1200 * 1e4) / 60));
+  // After a long gap (the laptop slept) the rates start over rather than average the gap.
+  clock.t += 10 * 60_000;
+  await poller.pollOnce();
+  assert.equal("cpu" in samples[2], false);
+});

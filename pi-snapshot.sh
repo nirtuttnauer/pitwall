@@ -40,5 +40,18 @@ set -- $(free -b | awk '/^Mem:/ { print $2, $7 }')
 # had to restart k3s: both say "the host is in trouble", which explains jobs that died.
 throttled=$(vcgencmd get_throttled 2>/dev/null | sed -n 's/^throttled=\(0x[0-9a-fA-F]*\)$/"\1"/p')
 restarts=$(systemctl show k3s -p NRestarts --value 2>/dev/null | grep -E '^[0-9]+$')
-printf ',"vitals":{"hostname":"%s","load":%s,"cpus":%s,"tempMilliC":%s,"memTotal":%s,"memAvailable":%s,"uptime":%s,"throttled":%s,"k3sRestarts":%s}}\n' \
-  "$(hostname)" "$load" "$(nproc)" "$temp" "$1" "$2" "$(cut -d. -f1 /proc/uptime)" "${throttled:-null}" "${restarts:-null}"
+# Counters for the machine page's graphs: the caller turns two readings into rates.
+# CPU time (busy and total jiffies), bytes read and written on whole disks, bytes in and out
+# on physical network interfaces (veth and bridges would count pod traffic twice).
+cpustat=$(awk '/^cpu / { idle = $5 + $6; total = 0; for (i = 2; i <= 9; i++) total += $i; print "[" total - idle "," total "]" }' /proc/stat)
+diskio=$(awk '$3 ~ /^(mmcblk[0-9]+|sd[a-z]+|nvme[0-9]+n[0-9]+|vd[a-z]+)$/ { r += $6; w += $10; n++ }
+  END { if (n) printf "[%.0f,%.0f]", r * 512, w * 512; else print "null" }' /proc/diskstats)
+net=$(awk 'NR > 2 { sub(/:/, " "); if ($1 ~ /^(eth|en|wl|usb)/) { rx += $2; tx += $10; n++ } }
+  END { if (n) printf "[%.0f,%.0f]", rx, tx; else print "null" }' /proc/net/dev)
+# The root filesystem (k3s keeps images and volumes under /var/lib/rancher, usually on it).
+disk=$(df -P -B1 / 2>/dev/null | awk 'NR == 2 { printf "[%s,%s]", $2, $3 }')
+freq=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null | grep -E '^[0-9]+$')
+swap=$(free -b | awk '/^Swap:/ { printf "[%s,%s]", $2, $3 }')
+printf ',"vitals":{"hostname":"%s","load":%s,"cpus":%s,"tempMilliC":%s,"memTotal":%s,"memAvailable":%s,"uptime":%s,"throttled":%s,"k3sRestarts":%s,"cpuStat":%s,"diskIo":%s,"net":%s,"disk":%s,"freqKHz":%s,"swap":%s}}\n' \
+  "$(hostname)" "$load" "$(nproc)" "$temp" "$1" "$2" "$(cut -d. -f1 /proc/uptime)" "${throttled:-null}" "${restarts:-null}" \
+  "${cpustat:-null}" "${diskio:-null}" "${net:-null}" "${disk:-null}" "${freq:-null}" "${swap:-null}"

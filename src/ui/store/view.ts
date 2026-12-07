@@ -18,6 +18,12 @@ export function setScreen(screen: Screen) {
   if (demo !== "insights" && screen !== "settings") saved.set("pitwall:screen", screen);
   set({ screen });
 }
+/** Show a target's machine health: what a node in the sidebar opens. */
+export function openMachine(target: string) {
+  saved.set("pitwall:machine", target);
+  if (demo !== "insights") saved.set("pitwall:screen", "machine");
+  set({ screen: "machine", machine: target });
+}
 export function setQueueOpen(queueOpen: boolean, remember = true) {
   if (remember) saved.set("pitwall:rail", queueOpen ? "open" : "closed");
   set({ queueOpen });

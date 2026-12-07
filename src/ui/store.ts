@@ -20,6 +20,7 @@ export { type Action, readHealth, readHistory, saveConfig } from "./store/source
 export { now, type State, useStore } from "./store/state";
 export { checkNow, installUpdate } from "./store/updates";
 export {
+  openMachine,
   openPullRequest,
   openSettings,
   setFollowed,
