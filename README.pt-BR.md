@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="A tela Now: três jobs rodando em seus boxes com o progresso das etapas e o tempo restante, e a fila ao lado">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="A tela Now: três jobs rodando em seus boxes com o progresso das etapas e o tempo restante, e a fila ao lado">
 </picture>
 
 <a name="try-it-in-a-minute"></a>

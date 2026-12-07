@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="Now 画面: 3 つのジョブがそれぞれのベイで実行中で、ステップの進捗と残り時間、その横にキュー">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="Now 画面: 3 つのジョブがそれぞれのベイで実行中で、ステップの進捗と残り時間、その横にキュー">
 </picture>
 
 <a name="try-it-in-a-minute"></a>

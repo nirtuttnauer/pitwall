@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="Màn hình Now: ba job đang chạy trong khoang của chúng với tiến độ từng bước và thời gian còn lại, bên cạnh là hàng đợi">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="Màn hình Now: ba job đang chạy trong khoang của chúng với tiến độ từng bước và thời gian còn lại, bên cạnh là hàng đợi">
 </picture>
 
 <a name="try-it-in-a-minute"></a>

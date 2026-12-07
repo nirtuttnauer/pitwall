@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="The Now screen: three jobs running in their bays with step progress and time left, and the queue beside them">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="Pitwall on demo data: jobs running in their bays with step progress and time left, the queue, pull requests and insights">
 </picture>
 
 ## Try it in a minute

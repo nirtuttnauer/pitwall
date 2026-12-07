@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="מסך Now: שלושה jobs רצים בתאים שלהם עם התקדמות השלבים והזמן שנותר, ולצידם התור">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="מסך Now: שלושה jobs רצים בתאים שלהם עם התקדמות השלבים והזמן שנותר, ולצידם התור">
 </picture>
 <div dir="rtl">
 

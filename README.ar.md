@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="شاشة Now: ثلاث مهام تعمل في حجيراتها مع تقدّم الخطوات والوقت المتبقي، وبجانبها قائمة الانتظار">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="شاشة Now: ثلاث مهام تعمل في حجيراتها مع تقدّم الخطوات والوقت المتبقي، وبجانبها قائمة الانتظار">
 </picture>
 <div dir="rtl">
 

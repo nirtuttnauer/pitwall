@@ -50,8 +50,8 @@
 </p>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/now-dark.jpg">
-  <img src="docs/now-light.jpg" alt="Now ekranı: kendi bölmelerinde adım ilerlemesi ve kalan süreyle çalışan üç iş, yanında kuyruk">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo-dark.gif">
+  <img src="docs/demo-light.gif" alt="Now ekranı: kendi bölmelerinde adım ilerlemesi ve kalan süreyle çalışan üç iş, yanında kuyruk">
 </picture>
 
 <a name="try-it-in-a-minute"></a>
