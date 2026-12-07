@@ -1,0 +1,74 @@
+name: Docker image
+
+# Builds the browser version into ghcr.io/nirtuttnauer/pitwall for amd64 and arm64
+# (Macs, PCs and a Raspberry Pi). GitHub-hosted runners and GHCR are free for public repos.
+#   main      → :latest (what `docker run ghcr.io/nirtuttnauer/pitwall` gets)
+#   v1.2.3    → :1.2.3 and :1.2, to pin a version
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "docs/**", "assets/**", "src-tauri/**", "crates/**"]
+  pull_request:
+    paths: ["Dockerfile", ".dockerignore", "docker-entrypoint.sh", ".github/workflows/docker.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      # Build for this runner first and make sure the image starts and has its tools.
+      - name: Build for testing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: pitwall:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Smoke test
+        run: |
+          docker run --rm --entrypoint sh pitwall:test -c 'gh --version && ssh -V'
+          docker run -d --name pitwall -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 pitwall:test
+          for i in $(seq 1 20); do curl -fs http://localhost:4377/api/info && break; sleep 1; done
+          curl -fs http://localhost:4377/api/info | grep -q '"demo":true'
+          curl -fs -o /dev/null http://localhost:4377/
+          docker rm -f pitwall
+
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
