@@ -65,6 +65,29 @@ function send(title: string, body: string) {
   }
 }
 
+/** How long a target may go unanswered before a notification says it's down. */
+const DOWN_MS = 2 * 60_000;
+const downSaid = new Set<string>(); // targets whose outage has been notified, until they answer again
+
+/**
+ * One notification when a target stops answering for a couple of minutes, and one when it is
+ * back. Short blips (a missed poll, a busy host) stay quiet.
+ */
+export function notifyTargets(data: RawState) {
+  for (const T of data.targets) {
+    const key = T.id ?? T.name;
+    if (T.ok) {
+      if (downSaid.delete(key) && notifyReady && state.notify !== "off")
+        send(`${T.name} is back`, "Pitwall can reach it again.");
+      continue;
+    }
+    const since = T.lastOkAt ?? null;
+    if (!since || downSaid.has(key) || data.now - since < DOWN_MS) continue;
+    downSaid.add(key);
+    if (notifyReady && state.notify !== "off") send(`Can't reach ${T.name}`, T.error ?? "It stopped answering.");
+  }
+}
+
 let followedWas: string | null = null; // "<run id>:<state>" of the followed pull request at the previous poll
 
 export function notifyFinished(data: RawState) {

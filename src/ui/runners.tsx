@@ -1,6 +1,7 @@
 // Runners: each node with its vitals, and a card for every bay that has a runner in it.
 
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Check, Copy } from "lucide-react";
+import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,7 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
-import { ActionButton, ChangeChip, ExtLink, KIND_INK, label } from "./bits";
+import { ActionButton, ChangeChip, ExtLink, KIND_INK, label, Notice } from "./bits";
 import { startsIn } from "./changes";
 import { openSettings } from "./store";
 import type { Bay, Model, NodeInfo, Step, Target } from "./types";
@@ -108,7 +109,7 @@ function Spark({ series, top }: { series: number[]; top: number }) {
       aria-hidden="true"
       viewBox="0 0 100 100"
       preserveAspectRatio="none"
-      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[58%] w-full text-idle"
+      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[38%] w-full text-idle"
     >
       <path d={`${line} L100 100 L0 100 Z`} fill="currentColor" opacity="0.16" />
       <path
@@ -226,15 +227,86 @@ function StepBar({
  * A bay with a runner in it. It reads top to bottom as three answers: whose job this is,
  * how far along it is, and when the bay will be free.
  */
+/** A quiet button that copies a shell command; the command itself is in its tooltip. */
+function CopyCommand({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-mr-2 h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
+          onClick={() =>
+            navigator.clipboard
+              ?.writeText(text)
+              .then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              })
+              .catch(() => {})
+          }
+        >
+          {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+          {copied ? "Copied" : label}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent className="font-mono">{text}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/**
+ * A bay whose runner pod has no job yet. Usually that lasts seconds; when it lasts minutes the
+ * card says so in one line and offers the command that shows why.
+ */
+function StartingBody({ b, T }: { b: Bay; T: Target }) {
+  const waitingHere = T.queue.filter((q) => q.job.repo === b.repo).length;
+  const pod = b.pod;
+  const pending = pod?.phase === "Pending";
+  const named = pod?.namespace && pod.name;
+  if (!b.stuck)
+    return (
+      <div className="grid gap-2">
+        <Progress value={0} className="h-1.5 animate-pulse bg-run/15 [&>div]:bg-run" />
+        <span className="text-[13px] text-muted-foreground">
+          {pending ? "Pulling its image or waiting for the node" : "Picking up a job"}
+        </span>
+      </div>
+    );
+  return (
+    <div className="flex min-h-7 items-center gap-3 border-t border-dashed pt-3 text-[13px] text-muted-foreground">
+      <span className="min-w-0 flex-1">
+        {pending
+          ? "Its pod is still starting."
+          : waitingHere > 0
+            ? "GitHub hasn't assigned it a job."
+            : "Nothing is waiting for it."}
+      </span>
+      {named &&
+        (pending ? (
+          <CopyCommand label="Copy describe" text={`kubectl describe pod -n ${pod.namespace} ${pod.name}`} />
+        ) : (
+          <CopyCommand
+            label="Copy log command"
+            text={`kubectl logs -n ${pod.namespace} ${pod.name} -c runner --tail=50`}
+          />
+        ))}
+    </div>
+  );
+}
+
 function BayCard({
   b,
   i,
+  T,
   loading,
   now,
   reservedM,
 }: {
   b: Bay;
   i: number;
+  T: Target;
   loading: boolean;
   now: number;
   reservedM: number;
@@ -255,7 +327,10 @@ function BayCard({
       <div className="grid gap-3.5 px-5 pt-4 pb-5">
         {/* Whose: bay, repo, pull request; the two actions sit quietly on the right. */}
         <div className="flex h-6 items-center gap-2 text-xs text-muted-foreground">
-          <i className="size-1.5 shrink-0 animate-pulse rounded-full bg-run" aria-hidden="true" />
+          <i
+            className={cn("size-1.5 shrink-0 rounded-full bg-run", b.stuck ? "ring-2 ring-run/30" : "animate-pulse")}
+            aria-hidden="true"
+          />
           <span className="shrink-0 font-semibold tracking-wider uppercase">Bay {i + 1}</span>
           <span className="shrink-0 font-medium text-foreground">{b.repo}</span>
           {j && <ChangeChip job={j} className="-mx-1" />}
@@ -271,7 +346,15 @@ function BayCard({
             {j ? (
               <ExtLink href={j.url}>{j.name}</ExtLink>
             ) : (
-              <span className="text-muted-foreground">{loading ? "Loading job…" : "Starting runner…"}</span>
+              <span className={b.stuck ? undefined : "text-muted-foreground"}>
+                {loading
+                  ? "Loading job…"
+                  : b.stuck
+                    ? `No job for ${approx(now - b.since)}`
+                    : b.pod?.phase === "Pending"
+                      ? "Starting runner…"
+                      : "Waiting for a job…"}
+              </span>
             )}
           </h3>
           <p className={cn("mt-1 truncate text-[13px] text-muted-foreground", !j && "font-mono text-xs")}>
@@ -279,62 +362,77 @@ function BayCard({
           </p>
         </div>
         {/* How far: steps are the truest progress; without them, elapsed against the typical run. */}
-        <div className="grid gap-2">
-          {st ? (
-            <StepBar st={st} now={now} left={known ? Math.max(0, left) : null} />
-          ) : (
-            <Progress
-              value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0}
-              className={cn("h-1.5 bg-run/15 [&>div]:bg-run", !known && "animate-pulse")}
-            />
-          )}
-          <div className="flex min-w-0 items-baseline gap-2 text-[13px] whitespace-nowrap">
-            {st?.current ? (
-              <>
-                <span className="shrink-0 text-run-ink tabular-nums">
-                  Step {st.currentIndex + 1} of {st.total}
-                </span>
-                <span className="truncate">{st.current}</span>
-                {Number.isFinite(stepAt) && (
-                  <span
-                    className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums"
-                    title="How long this step has been running"
-                  >
-                    {clock(now - stepAt)}
-                  </span>
-                )}
-              </>
+        {!j && !loading ? (
+          <StartingBody b={b} T={T} />
+        ) : (
+          <div className="grid gap-2">
+            {st ? (
+              <StepBar st={st} now={now} left={known ? Math.max(0, left) : null} />
             ) : (
-              <span className="text-muted-foreground">
-                {!j ? "Picking up a job" : st && st.done > 0 ? "Between steps" : "Waiting for its first step"}
-              </span>
+              <Progress
+                value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0}
+                className={cn("h-1.5 bg-run/15 [&>div]:bg-run", !known && "animate-pulse")}
+              />
+            )}
+            <div className="flex min-w-0 items-baseline gap-2 text-[13px] whitespace-nowrap">
+              {st?.current ? (
+                <>
+                  <span className="shrink-0 text-run-ink tabular-nums">
+                    Step {st.currentIndex + 1} of {st.total}
+                  </span>
+                  <span className="truncate">{st.current}</span>
+                  {Number.isFinite(stepAt) && (
+                    <span
+                      className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums"
+                      title="How long this step has been running"
+                    >
+                      {clock(now - stepAt)}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span className="text-muted-foreground">
+                  {!j ? "Picking up a job" : st && st.done > 0 ? "Between steps" : "Waiting for its first step"}
+                </span>
+              )}
+            </div>
+            {st?.current && (
+              <p className="-mt-1 truncate text-xs text-muted-foreground">
+                {nextStep ? <>then {nextStep.name}</> : "the last step"}
+              </p>
             )}
           </div>
-          {st?.current && (
-            <p className="-mt-1 truncate text-xs text-muted-foreground">
-              {nextStep ? <>then {nextStep.name}</> : "the last step"}
-            </p>
-          )}
-        </div>
+        )}
       </div>
       {/* When: how long it has run, how long it should still take, and what it is using. */}
       <div className="grid grid-cols-3 divide-x border-t bg-muted/40">
         <Fact
-          label="Running for"
+          label={j ? "Running for" : "Up for"}
           value={<span className="font-mono font-medium">{clock(elapsed)}</span>}
-          tone="text-run-ink"
+          tone={j ? "text-run-ink" : undefined}
           note={`since ${started}`}
         />
-        <Fact
-          label={over ? "Over typical by" : "Time left"}
-          tone={over ? "text-fail-ink" : undefined}
-          fill={known ? elapsed / b.expected : undefined}
-          fillTone={over ? "bg-fail" : "bg-run"}
-          value={
-            !known ? "—" : over ? approx(elapsed - b.expected) : left < 60e3 ? "under a minute" : `~${approx(left)}`
-          }
-          note={known ? `typically ${approx(b.expected)}` : "no history yet"}
-        />
+        {!j ? (
+          <Fact
+            label="Waiting"
+            value={(() => {
+              const n = T.queue.filter((q) => q.job.repo === b.repo).length;
+              return n ? `${n} job${n === 1 ? "" : "s"}` : "none";
+            })()}
+            note={b.pod?.phase === "Pending" ? "pod starting" : `for ${b.repo}`}
+          />
+        ) : (
+          <Fact
+            label={over ? "Over typical by" : "Time left"}
+            tone={over ? "text-fail-ink" : undefined}
+            fill={known ? elapsed / b.expected : undefined}
+            fillTone={over ? "bg-fail" : "bg-run"}
+            value={
+              !known ? "—" : over ? approx(elapsed - b.expected) : left < 60e3 ? "under a minute" : `~${approx(left)}`
+            }
+            note={known ? `typically ${approx(b.expected)}` : "no history yet"}
+          />
+        )}
         <Fact
           label="Using now"
           value={u ? `${(u.cpuM / 1000).toFixed(2)} cores` : "—"}
@@ -453,7 +551,7 @@ function NodeBays({ n, T, m, now }: { n: NodeInfo; T: Target; m: Model; now: num
       {busy.length > 0 && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-4">
           {busy.map((x) => (
-            <BayCard key={x.i} b={x.b} i={x.i} loading={m.loading} now={now} reservedM={T.runnerCpuM} />
+            <BayCard key={x.i} b={x.b} i={x.i} T={T} loading={m.loading} now={now} reservedM={T.runnerCpuM} />
           ))}
         </div>
       )}
@@ -519,19 +617,42 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
               )}
             </div>
           )}
-          {!T.ok ? (
-            T.checkedAt ? (
-              <Alert variant="destructive">
-                <AlertTitle>Can't reach {T.name}</AlertTitle>
-                <AlertDescription className="selectable font-mono text-xs break-words">{T.error}</AlertDescription>
-              </Alert>
+          {!T.ok &&
+            (T.checkedAt ? (
+              <Notice
+                tone={T.lastOkAt ? "warn" : "bad"}
+                pulse={!!T.askedAt}
+                title={`${T.name} isn't answering`}
+                detail={
+                  <>
+                    {T.lastOkAt
+                      ? `Showing what it reported ${ago(T.lastOkAt, now)}. Trying again.`
+                      : "Pitwall keeps trying."}
+                    {T.error && (
+                      <span className="selectable ml-1.5 font-mono opacity-80">
+                        {T.error.replace(/^[^:]+:\s*/, "")}
+                      </span>
+                    )}
+                  </>
+                }
+              />
             ) : (
-              <Alert>
-                <AlertTitle>Connecting to {T.name}…</AlertTitle>
-              </Alert>
-            )
-          ) : (
-            <>
+              <Notice pulse title={`Connecting to ${T.name}…`} />
+            ))}
+          {T.ok && T.stuck && (
+            <Notice
+              tone="warn"
+              title={`${T.stuck.runners === 1 ? "A runner has" : `${T.stuck.runners} runners have`} had no job for ${approx(now - T.stuck.since)}${T.stuck.queued > 0 ? `, with ${T.stuck.queued} waiting` : ""}`}
+              detail={
+                T.stuck.queued > 0
+                  ? "Likely a runner that couldn't register, or a host too busy to start it. Each card can copy its log command."
+                  : "They hold bays without work. Deleting the pods frees them."
+              }
+            />
+          )}
+          {(T.ok || T.lastOkAt) && (
+            // Last known picture while the target is unreachable: shown, but faded so it doesn't pass for live.
+            <div className={cn("grid gap-3", !T.ok && "opacity-55 saturate-50")} aria-hidden={!T.ok || undefined}>
               {/* With every node idle, one card speaks for the whole target; the last job and the next are the same for all of them. */}
               {T.nodes.length > 1 && T.slots > 0 && T.nodes.every((n) => n.bays.every((b) => b.idle)) ? (
                 <IdleCard
@@ -556,7 +677,7 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
                   {T.waiting.length} runner pod{T.waiting.length > 1 ? "s" : ""} waiting for room on a node
                 </p>
               )}
-            </>
+            </div>
           )}
         </div>
       ))}

@@ -8,7 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { ago, dur, pct } from "../format.js";
+import { ago, approx, dur, pct } from "../format.js";
 import { runMs, stepInfo, waitMs } from "../model.js";
 import { ExtLink, JobActions, KIND_FILL, label, Reason, StatusBadge } from "./bits";
 import { setQueueOpen } from "./store";
@@ -113,8 +113,23 @@ function RepoRows({ r, now }: { r: Repo; now: number }) {
               </Badge>
             )}
             {r.queued > 0 && (
-              <Badge variant="outline" className="text-muted-foreground">
+              <Badge
+                variant="outline"
+                className={cn(
+                  "text-muted-foreground",
+                  // Waiting over an hour: nothing is draining this repo's queue.
+                  now - r.oldestQueuedAt > 3600e3 && "border-fail/40 text-fail-ink",
+                )}
+                title={
+                  Number.isFinite(r.oldestQueuedAt)
+                    ? `The oldest has waited ${approx(now - r.oldestQueuedAt)}`
+                    : undefined
+                }
+              >
                 {r.queued} queued
+                {Number.isFinite(r.oldestQueuedAt) && now - r.oldestQueuedAt > 15 * 60e3 && (
+                  <span className="font-normal opacity-80">· {approx(now - r.oldestQueuedAt)}</span>
+                )}
               </Badge>
             )}
           </span>
