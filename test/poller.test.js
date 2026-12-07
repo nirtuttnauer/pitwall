@@ -371,7 +371,7 @@ test("a job cancelled while queued never started, whatever GitHub's started_at s
   assert.ok(byId[32].startedAt, "a job cancelled mid-run did start");
 });
 
-test("a run's pull request comes from its own list, else from the branch's pull request", async () => {
+test("a run's pull request comes from its own list, else its commit's, else the branch's pull request", async () => {
   const run = (id, extra) => ({ ...apiRun(id), ...extra });
   const { poller } = setup({
     routes: {
@@ -380,21 +380,23 @@ test("a run's pull request comes from its own list, else from the branch's pull 
           run(1, { head_branch: "fix/a", pull_requests: [{ number: 7 }] }),
           run(2, { head_branch: "fix/b" }),
           run(3, { head_branch: "main" }),
+          run(4, { head_branch: "fix/b", head_sha: "abc" }),
         ],
       },
       [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
       [jobsPath("acme/app", 2)]: { jobs: [apiJob(21)] },
       [jobsPath("acme/app", 3)]: { jobs: [apiJob(31)] },
+      [jobsPath("acme/app", 4)]: { jobs: [apiJob(41)] },
       [pullsPath("acme/app")]: [
         { number: 9, head: { ref: "fix/b", repo: { full_name: "acme/app" } } },
-        { number: 4, head: { ref: "fix/b", repo: { full_name: "acme/app" } } }, // older: the newest wins
+        { number: 4, head: { ref: "fix/b", sha: "abc", repo: { full_name: "acme/app" } } }, // older: the newest wins, unless the commit matches
         { number: 5, head: { ref: "main", repo: { full_name: "someone/fork" } } }, // a fork's branch of the same name is not ours
       ],
     },
   });
   await poller.pollOnce();
   const pr = Object.fromEntries(poller.state.jobs["acme/app"].map((j) => [j.id, j.pr]));
-  assert.deepEqual(pr, { 11: 7, 21: 9, 31: null });
+  assert.deepEqual(pr, { 11: 7, 21: 9, 31: null, 41: 4 });
 });
 
 test("between full snapshots the scale sets and nodes are reused", async () => {

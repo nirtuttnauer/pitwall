@@ -322,7 +322,8 @@ export function buildModel(data, now, windowMs, history = []) {
   const lastFinished = all
     .filter(counted)
     .reduce((best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best), null);
-  const runningCount = targets.reduce((n, T) => n + T.runningCount, 0);
+  // Jobs actually running: a runner still waiting for a job takes a bay but runs nothing.
+  const runningCount = all.filter((j) => j.kind === "running").length;
   const outdated = staleRuns(all);
   const stale = {
     runs: outdated,

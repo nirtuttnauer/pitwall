@@ -429,10 +429,14 @@ export function createPoller({
     // Pull requests by head branch: GitHub often leaves a run's own pull_requests list empty.
     // Most recently updated wins when a branch has had more than one.
     const prByBranch = new Map();
+    const prBySha = new Map(); // a commit names its pull request exactly; a branch can have had several
     try {
       const pulls = await gh(`/repos/${owner}/${name}/pulls?state=all&sort=updated&direction=desc&per_page=50`);
       for (const p of pulls.reverse())
-        if (p.head?.repo?.full_name === `${owner}/${name}`) prByBranch.set(p.head.ref, p.number);
+        if (p.head?.repo?.full_name === `${owner}/${name}`) {
+          prByBranch.set(p.head.ref, p.number);
+          if (p.head.sha) prBySha.set(p.head.sha, p.number);
+        }
     } catch (e) {
       if (e instanceof RateLimited) throw e; // otherwise the page just lists these runs by branch
     }
@@ -448,7 +452,7 @@ export function createPoller({
         name: j.name,
         workflow: r.name,
         title: r.display_title,
-        pr: r.pull_requests?.[0]?.number ?? prByBranch.get(r.head_branch) ?? null,
+        pr: r.pull_requests?.[0]?.number ?? prBySha.get(r.head_sha) ?? prByBranch.get(r.head_branch) ?? null,
         branch: r.head_branch,
         sha: r.head_sha ?? null,
         attempt: r.run_attempt ?? 1,
