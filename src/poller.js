@@ -564,6 +564,13 @@ export function createPoller({
       targetsTick().then(githubTick);
     },
     request,
+    /** A GitHub API GET, for the odd question outside polling (the repos you could add). */
+    get: gh,
+    /** A repo was given runners or lost them: take full snapshots now, then ask GitHub. */
+    rescan() {
+      shapes.clear();
+      return targetsTick().then(githubTick);
+    },
     /** Ask GitHub again now (after an action), without waiting for the next tick. */
     refresh() {
       return githubTick();

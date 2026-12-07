@@ -5,10 +5,11 @@
 import { runAction } from "../../actions.js";
 import { validateConfig } from "../../config.js";
 import { runnerPodFor } from "../../livelog.js";
+import * as registry from "../../registry.js";
 import type { CreatePoller, HistoryFile } from "../logic";
 import { healthLines, parseHealth, pruneHealth } from "../logic";
 import { tauri } from "../tauri";
-import type { Config, HealthSample, HistoryRecord, RawState } from "../types";
+import type { AddableRepo, Config, HealthSample, HistoryRecord, RawState, RepoChange } from "../types";
 import { set, state } from "./state";
 
 export type Action = "rerunJob" | "rerunFailed" | "cancelRun";
@@ -24,6 +25,10 @@ export interface Source {
   fetchLog: (repo: string, jobId: number) => Promise<string>;
   /** What a running job has printed so far, read from its runner pod. */
   fetchLiveLog: (jobId: number) => Promise<string>;
+  /** The GitHub repos you administer that a target doesn't serve yet. */
+  addableRepos: (targetId: string) => Promise<AddableRepo[]>;
+  /** Give a repo runners on a target, or take them away. Resolves with the last progress line. */
+  changeRepo: (change: RepoChange, onLine: (line: string) => void) => Promise<string>;
   /** Called once the targets are loaded. */
   begin?: () => void;
 }
@@ -45,10 +50,17 @@ async function demoSource(): Promise<Source> {
     },
     fetchLog: async () => d.demoLog(),
     fetchLiveLog: async () => d.demoLog(),
+    addableRepos: async () => {
+      throw new Error("This is the demo: there are no GitHub repos to add.");
+    },
+    changeRepo: async () => {
+      throw new Error("This is the demo, so nothing was changed.");
+    },
   };
 }
 
-async function tauriSource({ core: { invoke } }: NonNullable<typeof tauri>): Promise<Source> {
+async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
+  const { invoke } = bridge.core;
   const { createPoller } = (await import("../../poller.js")) as unknown as { createPoller: CreatePoller };
   const { parseLines, toLines, prune } = (await import("../../history.js")) as unknown as HistoryFile;
   // History lives in a file next to the config: load, drop what's older than 90 days, append as jobs finish.
@@ -101,6 +113,17 @@ async function tauriSource({ core: { invoke } }: NonNullable<typeof tauri>): Pro
       return invoke("job_log", { owner, repo: name, jobId });
     },
     fetchLiveLog: async (jobId) => invoke("live_log", runnerPodFor(poller.state, jobId)),
+    addableRepos: (targetId) => registry.addableRepos(poller.get, poller.state, targetId) as Promise<AddableRepo[]>,
+    changeRepo: async (change, onLine) => {
+      const { hosts, op, owner, repo, label } = registry.checkRepoChange(poller.state, state.config, change);
+      const channel = new bridge.core.Channel<string>();
+      channel.onmessage = onLine;
+      try {
+        return await invoke<string>("change_repo", { hosts, op, owner, repo, label, onLine: channel });
+      } finally {
+        poller.rescan();
+      }
+    },
   };
 }
 
@@ -150,6 +173,26 @@ function serverSource(): Source {
     },
     fetchLog: (repo, jobId) => text(`/api/log?repo=${encodeURIComponent(repo)}&job=${jobId}`),
     fetchLiveLog: (jobId) => text(`/api/live-log?job=${jobId}`),
+    addableRepos: (targetId) => list(`/api/repos/addable?target=${encodeURIComponent(targetId)}`),
+    changeRepo: async (change, onLine) => {
+      // No time limit here: the server gives up after a few minutes and says so.
+      const res = await fetch("/api/repos/change", { method: "POST", headers: json, body: JSON.stringify(change) });
+      if (!res.ok || !res.body) throw await fail(res);
+      // One JSON object per line: progress, then the outcome.
+      let outcome: { ok: boolean; message?: string; error?: string } | null = null;
+      const lines = registry.lineSplitter((l: string) => {
+        const o = JSON.parse(l);
+        if (o.done) outcome = o;
+        else onLine(o.line);
+      });
+      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+      for (let r = await reader.read(); !r.done; r = await reader.read()) lines.push(r.value);
+      lines.end();
+      const done = outcome as { ok: boolean; message?: string; error?: string } | null;
+      if (!done) throw new Error("The server stopped answering before the change finished.");
+      if (!done.ok) throw new Error(done.error ?? "failed");
+      return done.message ?? "";
+    },
   };
 }
 
@@ -184,3 +227,6 @@ export async function chooseSource() {
 export const readHistory = () => ready.then(() => source.readHistory());
 export const readHealth = () => ready.then(() => source.readHealth());
 export const saveConfig = (next: Config) => ready.then(() => source.saveConfig(next));
+export const addableRepos = (targetId: string) => ready.then(() => source.addableRepos(targetId));
+export const changeRepo = (change: RepoChange, onLine: (line: string) => void) =>
+  ready.then(() => source.changeRepo(change, onLine));

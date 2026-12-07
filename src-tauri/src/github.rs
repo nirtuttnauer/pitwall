@@ -32,7 +32,7 @@ pub async fn gh_token() -> Result<String, String> {
 }
 
 /// A GitHub owner or repo name: letters, digits, '.', '_' and '-', not starting with '-' or '.'.
-fn valid_slug(s: &str) -> bool {
+pub fn valid_slug(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
         && !s.starts_with(['-', '.'])

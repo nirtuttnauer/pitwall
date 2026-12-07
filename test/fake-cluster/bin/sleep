@@ -1,0 +1,3 @@
+#!/bin/sh
+# The listener check waits between looks; tests needn't.
+exec /bin/sleep "${FAKE_SLEEP:-0}"
