@@ -4,6 +4,7 @@
 use serde::Serialize;
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Runs on the target; the same script the browser server uses.
@@ -65,15 +66,8 @@ fn ssh(host: &str, command: &str) -> Result<Output, String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     // Read both pipes on their own threads: a large snapshot would otherwise fill the pipe and block ssh.
-    let read = |mut pipe: Box<dyn Read + Send>| {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            let _ = pipe.read_to_end(&mut buf);
-            buf
-        })
-    };
-    let stdout = read(Box::new(child.stdout.take().expect("piped")));
-    let stderr = read(Box::new(child.stderr.take().expect("piped")));
+    let stdout = Pipe::read(Box::new(child.stdout.take().expect("piped")));
+    let stderr = Pipe::read(Box::new(child.stderr.take().expect("piped")));
     let started = Instant::now();
     let status = loop {
         match child.try_wait().map_err(|e| e.to_string())? {
@@ -86,11 +80,53 @@ fn ssh(host: &str, command: &str) -> Result<Output, String> {
             None => std::thread::sleep(Duration::from_millis(40)),
         }
     };
+    // ssh has exited, but something it started (a ControlPersist master) can still hold the
+    // pipes open, and then they never reach their end. Wait a moment, then take what arrived.
+    let drained = Instant::now() + PIPE_GRACE;
     Ok(Output {
         status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
+        stdout: stdout.finish(drained),
+        stderr: stderr.finish(drained),
     })
+}
+
+/** How long to wait for ssh's pipes to close once ssh itself has exited. */
+const PIPE_GRACE: Duration = Duration::from_secs(2);
+
+/// One of ssh's output pipes, read on its own thread into a shared buffer.
+struct Pipe {
+    buf: Arc<Mutex<Vec<u8>>>,
+    done: mpsc::Receiver<()>,
+}
+
+impl Pipe {
+    fn read(mut pipe: Box<dyn Read + Send>) -> Pipe {
+        let buf = Arc::new(Mutex::new(Vec::new()));
+        let (tx, done) = mpsc::channel();
+        let into = Arc::clone(&buf);
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 64 * 1024];
+            loop {
+                match pipe.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => into
+                        .lock()
+                        .map(|mut b| b.extend_from_slice(&chunk[..n]))
+                        .unwrap_or(()),
+                }
+            }
+            let _ = tx.send(());
+        });
+        Pipe { buf, done }
+    }
+
+    /// Everything read by the end of the pipe, or by `deadline` if the pipe stays open.
+    fn finish(self, deadline: Instant) -> Vec<u8> {
+        let _ = self
+            .done
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()));
+        std::mem::take(&mut *self.buf.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 }
 
 pub fn last_line(bytes: &[u8]) -> String {

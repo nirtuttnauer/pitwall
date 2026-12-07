@@ -42,9 +42,14 @@ function useMedia(query: string) {
 
 function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
   const { state, isMobile } = useSidebar();
-  const checked = s.data
-    ? Math.max(0, s.data.github.checkedAt || 0, ...s.data.targets.map((T) => T.checkedAt || 0))
-    : 0;
+  // As fresh as the stalest source: one target that stopped answering makes the whole screen old.
+  const sources = s.data
+    ? [
+        { name: "GitHub", at: s.data.github.checkedAt || 0 },
+        ...s.data.targets.map((T) => ({ name: T.name, at: T.lastOkAt || T.checkedAt || 0 })),
+      ].filter((x) => x.at > 0)
+    : [];
+  const checked = sources.length ? Math.min(...sources.map((x) => x.at)) : 0;
   return (
     // With the sidebar away, the title bar's traffic lights need the room on the left.
     <header
@@ -63,6 +68,7 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
         {/* How fresh the screen is: amber when a poll or two has been missed, red when it is plainly stale. */}
         {checked > 0 && (
           <span
+            title={sources.map((x) => `${x.name}: ${ago(x.at, now)}`).join("\n")}
             className={cn(
               "hidden text-xs sm:inline",
               now - checked > STALE_MS
@@ -187,8 +193,14 @@ export function App() {
     s.configError,
     s.error,
     ...(m?.targets ?? [])
-      .filter((T) => isStale(T.checkedAt, now))
-      .map((T) => `${T.name} last answered ${ago(T.checkedAt ?? now, now)}. What you see is from then.`),
+      // Unreachable targets say so on their own card; this is for one whose answer is overdue.
+      .filter((T) => T.ok && isStale(T.checkedAt, now))
+      .map(
+        (T) =>
+          `${T.name} last answered ${ago(T.lastOkAt ?? T.checkedAt ?? now, now)}, so the runners below are from then. ${
+            T.askedAt ? `Asking again now (${Math.max(0, Math.round((now - T.askedAt) / 1000))}s so far).` : ""
+          }`,
+      ),
     github && (!github.ok && github.checkedAt ? github.error : github.warning),
   ].filter(Boolean);
 

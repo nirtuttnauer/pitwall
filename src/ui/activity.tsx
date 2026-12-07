@@ -4,12 +4,12 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { dur, hourLabel, pct, timeLabel } from "../format.js";
+import { approx, dur, hourLabel, pct, timeLabel } from "../format.js";
 import { runMs, stepInfo, waitMs } from "../model.js";
 import { KIND_FILL, label } from "./bits";
 import { startsIn } from "./changes";
 import { openExternal, openLog, openPullRequest } from "./store";
-import type { Model, Span, WindowKey } from "./types";
+import type { JobSpan, Model, WindowKey } from "./types";
 
 export const WINDOWS: Record<WindowKey, number> = { "6h": 6 * 3600e3, "24h": 24 * 3600e3 };
 
@@ -55,27 +55,79 @@ export function Stats({ m, className }: { m: Model; className?: string }) {
       </div>
     );
   const x = m.metrics;
+  // A window where nothing got a runner leaves the medians empty; say why instead of a bare dash.
+  const jobsNote: [string, React.ReactNode][] = [];
+  if (x.failed)
+    jobsNote.push([
+      "failed",
+      <span key="failed" className="text-fail-ink">
+        {x.failed} failed
+      </span>,
+    ]);
+  else if (x.finished) jobsNote.push(["failed", "none failed"]);
+  if (x.cancelled > 0)
+    jobsNote.push([
+      "cancelled",
+      <span
+        key="cancelled"
+        title={x.neverStarted ? `${x.neverStarted} of them were cancelled before a runner took them` : undefined}
+      >
+        {x.cancelled} cancelled
+      </span>,
+    ]);
+  if (!x.finished && !x.cancelled && x.waiting > 0) jobsNote.push(["waiting", `${x.waiting} waiting`]);
+  const holding = m.targets.some((T) => T.lanes.some((l) => l.some((s) => s.starting)));
   return (
     <div className={grid}>
       <Stat
         value={x.jobs}
         name="jobs"
-        note={x.failed ? <span className="text-fail-ink">{x.failed} failed</span> : "none failed"}
+        note={
+          jobsNote.length ? (
+            <span className="flex flex-wrap gap-x-1.5">
+              {jobsNote.map(([key, n], i) => (
+                <span key={key}>
+                  {i > 0 && "· "}
+                  {n}
+                </span>
+              ))}
+            </span>
+          ) : x.jobs ? (
+            "none failed"
+          ) : (
+            "none in this window"
+          )
+        }
       />
       <Stat
         value={pct(x.passRate)}
         name="passed"
         fill={Number.isFinite(x.passRate) ? x.passRate : 0}
         tone="[&>div]:bg-pass"
+        note={!x.finished && x.jobs > 0 ? "none finished yet" : undefined}
       />
-      <Stat value={dur(x.waitP50)} name="typical wait" note={`slowest 10%: ${dur(x.waitP90)}`} />
-      <Stat value={dur(x.runP50)} name="typical run" />
-      <Stat value={pct(x.busy)} name="of bay time used" fill={x.busy} tone="[&>div]:bg-run" />
+      <Stat
+        value={dur(x.waitP50)}
+        name="typical wait"
+        note={x.started ? `slowest 10%: ${dur(x.waitP90)}` : x.jobs ? "no job has got a runner yet" : "nothing waited"}
+      />
+      <Stat
+        value={dur(x.runP50)}
+        name="typical run"
+        note={!x.finished && x.started ? "none finished yet" : undefined}
+      />
+      <Stat
+        value={pct(x.busy)}
+        name="of bay time used"
+        fill={x.busy}
+        tone="[&>div]:bg-run"
+        note={holding ? "counting runners still waiting for a job" : undefined}
+      />
     </div>
   );
 }
 
-function SpanTip({ s, now }: { s: Span; now: number }) {
+function SpanTip({ s, now }: { s: JobSpan; now: number }) {
   const j = s.job;
   const failed = stepInfo(j)?.failed;
   return (
@@ -142,6 +194,45 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
                   {spans.map((s) => {
                     const left = at(s.start),
                       width = Math.max(at(Math.min(s.end, now)) - left, 0.25);
+                    if (s.starting) {
+                      // A runner holding the bay with no job: striped, amber once it's plainly stuck.
+                      const hold = cn(
+                        "absolute inset-y-1 min-w-[3px] rounded-[3px] border border-dashed bg-[repeating-linear-gradient(135deg,transparent_0_4px,currentColor_4px_5px)]",
+                        s.stuck ? "border-run/70 text-run/50" : "border-idle/70 text-idle/40",
+                      );
+                      const what = `${s.repo ?? "Runner"}: ${s.stuck ? "runner has had no job" : "runner starting"} for ${approx(now - s.start)}`;
+                      if (!interactive)
+                        return (
+                          <span
+                            key={s.pod?.name ?? s.start}
+                            className={hold}
+                            style={{ left: `${left}%`, width: `${width}%` }}
+                          />
+                        );
+                      return (
+                        <Tooltip key={s.pod?.name ?? s.start}>
+                          <TooltipTrigger asChild>
+                            <span
+                              role="img"
+                              aria-label={what}
+                              className={hold}
+                              style={{ left: `${left}%`, width: `${width}%` }}
+                            />
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            <div className="grid gap-1 py-0.5">
+                              <div className="flex justify-between gap-4">
+                                <b>{s.stuck ? "No job yet" : "Starting runner"}</b>
+                                <span className="opacity-70">{timeLabel(s.start)}</span>
+                              </div>
+                              <div className="font-medium">{s.repo}</div>
+                              {s.pod && <div className="font-mono opacity-70">{s.pod.name}</div>}
+                              <div className="opacity-80">holding this bay for {approx(now - s.start)}</div>
+                            </div>
+                          </TooltipContent>
+                        </Tooltip>
+                      );
+                    }
                     const bar = cn(
                       "absolute inset-y-1 min-w-[3px] rounded-[3px] ring-1 ring-muted",
                       KIND_FILL[s.job.kind],

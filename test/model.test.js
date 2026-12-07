@@ -254,3 +254,66 @@ test("start estimates carry a range from how quick and slow the jobs have been",
   assert.ok(b.startsHigh - b.startsLow > a.startsHigh - a.startsLow, "uncertainty adds up down the queue");
   assert.equal(a.lane, 0);
 });
+
+test("a runner pod with no job for minutes is stuck, holds lane time and counts as busy", () => {
+  const pod = (name, mins) => ({
+    name,
+    namespace: "arc-app",
+    repo: "app",
+    phase: "Running",
+    node: "n1",
+    startedAt: iso(60 * MIN - mins * MIN),
+  });
+  const m = buildModel(
+    state([target({ pods: [pod("r-old", 27), pod("r-new", 1)] })], [queued(), queued()]),
+    NOW,
+    HOUR6,
+  );
+  const [T] = m.targets;
+  const bays = T.nodes[0].bays.filter((b) => !b.idle);
+  assert.deepEqual(
+    bays.map((b) => [b.pod.name, b.starting, b.stuck]),
+    [
+      ["r-old", true, true],
+      ["r-new", true, false],
+    ],
+  );
+  assert.deepEqual(T.stuck, { runners: 1, since: NOW - 27 * MIN, queued: 2 });
+  // Both pods show on the timeline and count toward bay time: 28 minutes of 3 bays over 6 hours.
+  assert.equal(T.lanes.flat().filter((s) => s.starting).length, 2);
+  assert.ok(Math.abs(m.metrics.busy - (28 * MIN) / (HOUR6 * T.slots)) < 1e-9);
+});
+
+test("old data never calls a runner stuck", () => {
+  const pods = [{ name: "r-1", repo: "app", phase: "Running", node: "n1", startedAt: iso(0) }];
+  const m = buildModel(state([target({ ok: false, pods })], [queued()]), NOW, HOUR6);
+  assert.equal(m.targets[0].stuck, null);
+});
+
+test("metrics say why the medians are empty: cancelled before a runner, waiting", () => {
+  const m = buildModel(
+    state(
+      [target()],
+      [
+        job({ conclusion: "cancelled", startedAt: null }),
+        job({ conclusion: "cancelled", startedAt: null }),
+        job({ conclusion: "cancelled" }),
+        queued(),
+      ],
+    ),
+    NOW,
+    HOUR6,
+  );
+  const x = m.metrics;
+  assert.deepEqual([x.jobs, x.finished, x.cancelled, x.neverStarted, x.started, x.waiting], [4, 0, 3, 2, 1, 1]);
+  assert.ok(Number.isNaN(x.passRate));
+});
+
+test("repos know how long their oldest waiting job has waited", () => {
+  const m = buildModel(
+    state([target()], [queued({ createdAt: iso(5 * MIN) }), queued({ createdAt: iso(20 * MIN) })]),
+    NOW,
+    HOUR6,
+  );
+  assert.equal(m.activeRepos[0].oldestQueuedAt, T0 + 5 * MIN);
+});

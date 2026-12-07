@@ -125,7 +125,16 @@ const poller = createPoller({
     appendFile(HISTORY, `${toLines(records).join("\n")}\n`).catch(() => {});
   },
 });
-if (!DEMO) poller.start();
+if (!DEMO) {
+  poller.start();
+  // A jump in the wall clock means the machine slept: ask the targets again instead of
+  // waiting on requests that died with the old connection.
+  let tickAt = Date.now();
+  setInterval(() => {
+    if (Date.now() - tickAt > 30_000) poller.nudge();
+    tickAt = Date.now();
+  }, 10_000).unref();
+}
 
 const LOG_TAIL = 400_000; // characters of a job log sent to the page
 

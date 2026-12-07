@@ -84,6 +84,12 @@ async function tauriSource({ core: { invoke } }: NonNullable<typeof tauri>): Pro
       invoke("log_append", { name: "health", lines: healthLines(samples) }).catch(() => {});
     },
   });
+  // After sleep or a network change, a snapshot in flight may never answer: ask again now.
+  const nudge = () => poller.nudge();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) nudge();
+  });
+  window.addEventListener("online", nudge);
   return {
     begin: () => poller.start(),
     readState: async () => ({ ...poller.state, now: Date.now() }),

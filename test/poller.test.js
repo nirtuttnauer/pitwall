@@ -447,3 +447,64 @@ test("a clean pass forgets runs GitHub no longer lists", async () => {
     "its jobs are fetched again, not served from a cache that kept growing",
   );
 });
+
+test("a snapshot that never answers is given up on, and its late answer is ignored", async () => {
+  let answer;
+  const clock = { t: T0 };
+  const gh = fakeGitHub({ [runsPath("acme/app")]: { workflow_runs: [] } });
+  let calls = 0;
+  const late = snapshot({ pods: [{ name: "late", repo: "acme/app", node: "n1" }] });
+  const poller = createPoller({
+    piSnapshot: async (hosts) => {
+      calls++;
+      if (calls === 1) return { host: hosts[0], stdout: snapshot() };
+      return new Promise((resolve) => {
+        answer = () => resolve({ host: hosts[0], stdout: late });
+      });
+    },
+    ghToken: async () => "t",
+    getConfig: () => ({ targets: [target()] }),
+    fetch: gh.fetch,
+    now: () => clock.t,
+    piTimeoutMs: 30,
+  });
+  await poller.pollOnce();
+  assert.equal(poller.state.targets[0].ok, true);
+  assert.equal(poller.state.targets[0].lastOkAt, T0);
+  clock.t += 60_000;
+  await poller.pollOnce(); // hangs until the deadline
+  const t = poller.state.targets[0]; // each poll refreshes the target's entry
+  assert.equal(t.ok, false);
+  assert.match(t.error, /my-pi: no answer within 0s/);
+  assert.equal(t.askedAt, null);
+  assert.equal(t.lastOkAt, T0, "still remembers when it last answered");
+  answer();
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(t.ok, false, "the late answer doesn't overwrite the timeout");
+  assert.deepEqual(t.pods, []);
+});
+
+test("the deadline also counts wall-clock time, which keeps going while a laptop sleeps", async () => {
+  const { withDeadline } = await import("../src/poller.js");
+  let t = 0;
+  const started = Date.now();
+  const p = withDeadline(new Promise(() => {}), 60_000, () => t, "slept");
+  t = 61_000; // the clock jumped, as after a sleep; the timer alone would wait another minute
+  await assert.rejects(p, /slept/);
+  assert.ok(Date.now() - started < 3000);
+});
+
+test("a GitHub request that hangs is given up on", async () => {
+  const clock = { t: T0 };
+  const poller = createPoller({
+    piSnapshot: async (hosts) => ({ host: hosts[0], stdout: snapshot() }),
+    ghToken: async () => "t",
+    getConfig: () => ({ targets: [target()] }),
+    fetch: () => new Promise(() => {}),
+    now: () => clock.t,
+    ghTimeoutMs: 20,
+  });
+  await poller.pollOnce();
+  assert.equal(poller.state.github.ok, false);
+  assert.match(poller.state.github.error, /GitHub didn't answer/);
+});
