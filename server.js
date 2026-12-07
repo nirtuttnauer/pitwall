@@ -53,6 +53,20 @@ const sshOpts = [
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
 const liveLogScript = await readFile(join(HERE, "pi-livelog.sh"), "utf8");
 
+/**
+ * The line worth showing from a failed ssh call. Never the message node builds on its own,
+ * which repeats the whole command: the remote script, whose last line means nothing.
+ */
+function sshError(e) {
+  if (e.killed || e.signal) return "no answer within 20s";
+  const said = String(e.stderr ?? "")
+    .trim()
+    .split("\n")
+    .pop();
+  if (said) return said;
+  return typeof e.code === "number" ? `ssh exited with code ${e.code}` : String(e.code ?? e.message ?? e);
+}
+
 async function piSnapshot(hosts, { full = true } = {}) {
   const errs = [];
   for (const host of hosts) {
@@ -67,7 +81,7 @@ async function piSnapshot(hosts, { full = true } = {}) {
       });
       return { host, stdout };
     } catch (e) {
-      errs.push(`${host}: ${(e.stderr || e.message || String(e)).toString().trim().split("\n").pop()}`);
+      errs.push(`${host}: ${sshError(e)}`);
     }
   }
   throw new Error(errs.join(" · "));
@@ -274,12 +288,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(stdout);
     } catch (e) {
-      return json(res, 502, {
-        error: String(e.stderr || e.message || e)
-          .trim()
-          .split("\n")
-          .pop(),
-      });
+      return json(res, 502, { error: e.cmd ? sshError(e) : String(e.message ?? e) });
     }
   }
 

@@ -279,6 +279,10 @@ test("a runner pod with no job for minutes is stuck, holds lane time and counts 
     ],
   );
   assert.deepEqual(T.stuck, { runners: 1, since: NOW - 27 * MIN, queued: 2 });
+  assert.ok(
+    T.queue.every((q) => q.stalled),
+    "start estimates are stalled while runners are stuck",
+  );
   // Both pods show on the timeline and count toward bay time: 28 minutes of 3 bays over 6 hours.
   assert.equal(T.lanes.flat().filter((s) => s.starting).length, 2);
   assert.ok(Math.abs(m.metrics.busy - (28 * MIN) / (HOUR6 * T.slots)) < 1e-9);

@@ -198,8 +198,11 @@ export function buildModel(data, now, windowMs, history = []) {
     const typical = play(0.5),
       quick = play(0.25),
       slow = play(0.75);
+    // Runners are up but GitHub isn't handing them jobs: no estimate means anything until that changes.
+    const stalled = bays.some((b) => b.stuck);
     const queue = queued.map((j, k) => ({
       job: j,
+      stalled,
       since: t(j.createdAt),
       lane: typical[k].lane,
       runMs: typical[k].run,

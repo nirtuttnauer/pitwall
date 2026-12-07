@@ -109,7 +109,7 @@ export function Stats({ m, className }: { m: Model; className?: string }) {
       <Stat
         value={dur(x.waitP50)}
         name="typical wait"
-        note={x.started ? `slowest 10%: ${dur(x.waitP90)}` : x.jobs ? "no job has got a runner yet" : "nothing waited"}
+        note={x.started ? `slowest 10%: ${dur(x.waitP90)}` : x.jobs ? "no job got a runner" : "nothing waited"}
       />
       <Stat
         value={dur(x.runP50)}
@@ -158,7 +158,8 @@ const AHEAD = 2 * 3600e3;
  * estimated start. So the queue is visible without opening it.
  */
 export function Timeline({ m, now, interactive = true }: { m: Model; now: number; interactive?: boolean }) {
-  const live = m.targets.filter((T) => T.ok);
+  // Unreachable targets keep their last known lanes (drawn as they were), so the history doesn't vanish.
+  const live = m.targets.filter((T) => T.ok || T.lastOkAt);
   const ahead = !m.loading && live.some((T) => T.queue.length) ? AHEAD : 0;
   const to = now + ahead;
   const W = to - m.from;
@@ -347,7 +348,15 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
           )}
         </div>
       </div>
-      {empty && (
+      {!m.loading && !live.length && (
+        <div className={lane}>
+          <span />
+          <div className="grid h-6 place-items-center rounded-md bg-muted text-xs text-muted-foreground">
+            {m.targets.length ? "No runner has answered yet." : "No runner targets."}
+          </div>
+        </div>
+      )}
+      {empty && live.length > 0 && (
         <div className="pointer-events-none absolute inset-0 bottom-5 left-12 grid place-items-center text-sm text-muted-foreground">
           No jobs ran in this window.
         </div>

@@ -99,6 +99,8 @@ export interface QueueItem {
   startsAt: number;
   startsLow: number;
   startsHigh: number;
+  /** Runners on its target are stuck without jobs, so the estimate means nothing. */
+  stalled?: boolean;
 }
 /** A run whose commit has been replaced by a newer run of the same workflow. */
 export interface StaleRun {

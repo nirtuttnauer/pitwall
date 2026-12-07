@@ -70,11 +70,13 @@ export const changeName = (c: Change) => (c.pr ? `#${c.pr}` : c.branch);
  */
 /** short: just the time ("~8m", "40m–1h 17m"), for a column that is all start times. */
 export function startsIn(
-  q: Pick<QueueItem, "startsAt" | "startsLow" | "startsHigh">,
+  q: Pick<QueueItem, "startsAt" | "startsLow" | "startsHigh" | "stalled">,
   now: number,
   allBusy: boolean,
   short = false,
 ) {
+  // Runners are up but not being given jobs: any time would be a guess.
+  if (q.stalled) return "stalled";
   const d = q.startsAt - now;
   // With every bay busy, a start "now" really means "whenever one finishes".
   if (d < 45e3) return allBusy ? "when a bay frees up" : "next up";
