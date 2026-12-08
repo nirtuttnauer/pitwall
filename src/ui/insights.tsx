@@ -21,6 +21,9 @@ import type { Insights as Data, HealthSample, HistoryRecord, Summary } from "./t
 
 const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
 const repoName = (full: string) => full.split("/")[1] ?? full;
+/** A short duration for an axis: 45s, 3m, 1.5h. */
+const minutes = (ms: number) =>
+  ms < 60e3 ? `${Math.round(ms / 1000)}s` : ms < 3600e3 ? `${Math.round(ms / 60e3)}m` : `${(ms / 3600e3).toFixed(1)}h`;
 const cores = (m: number) => (m / 1000).toFixed(m < 995 ? 2 : 1);
 // The same blue as every Machine health chart.
 const series: ChartConfig = { v: { label: "Value", color: "var(--series-1)" } };
@@ -91,6 +94,7 @@ function Bars({
   axis = fmt,
   none,
   limit,
+  max,
 }: {
   title: string;
   rows: BarRow[];
@@ -98,6 +102,8 @@ function Bars({
   axis?: (x: number) => string;
   none: string;
   limit?: { y: number; label: string };
+  /** A fixed top for the scale, such as 1 for a share. */
+  max?: number;
 }) {
   const top = Math.max(0, ...rows.map((r) => r.v ?? 0));
   const shown = rows.filter((r) => r.v !== null);
@@ -117,8 +123,9 @@ function Bars({
             tickLine={false}
             axisLine={false}
             tickCount={3}
+            ticks={max ? [0, max / 2, max] : undefined}
             tickFormatter={axis}
-            domain={[0, (max: number) => Math.max(max, limit?.y ?? 0) * 1.1 || 1]}
+            domain={[0, max ?? ((most: number) => Math.max(most, limit?.y ?? 0) * 1.1 || 1)]}
           />
           {limit && (
             <ReferenceLine
@@ -160,18 +167,22 @@ function Daily({
   days,
   pick,
   fmt,
+  axis,
+  max,
 }: {
   title: string;
   days: Day[];
   pick: (d: Day) => number;
   fmt: (x: number) => string;
+  axis?: (x: number) => string;
+  max?: number;
 }) {
   const rows = days.map((d) => ({
     label: dayLabel(d.day),
     v: Number.isFinite(pick(d)) ? pick(d) : null,
     note: `${d.jobs} job${d.jobs === 1 ? "" : "s"}${d.failed ? `, ${d.failed} failed` : ""}`,
   }));
-  return <Bars title={title} rows={rows} fmt={fmt} none="no jobs" />;
+  return <Bars title={title} rows={rows} fmt={fmt} axis={axis} max={max} none="no jobs" />;
 }
 
 function DailyTable({ days }: { days: Day[] }) {
@@ -291,7 +302,7 @@ function Steps({ ins }: { ins: Data }) {
               <div className="text-xs text-muted-foreground">
                 {repoName(s.repo)} · {s.job}
               </div>
-              <Progress value={(s.p50 / top) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" />
+              <Progress value={(s.p50 / top) * 100} className="mt-1.5 h-1 [&>div]:bg-(--series-1)" />
             </div>
             <div className="grid content-start justify-items-end gap-0.5 text-right text-xs">
               <span className="text-[13px] tabular-nums">{dur(s.p50)}</span>
@@ -350,7 +361,7 @@ function Hours({ ins }: { ins: Data }) {
                   className="h-7 rounded-[3px] ring-inset data-[empty=true]:ring-1 data-[empty=true]:ring-border"
                   data-empty={!h.jobs}
                   style={
-                    h.jobs ? { background: `color-mix(in srgb, var(--chart-1) ${lvl}%, var(--muted))` } : undefined
+                    h.jobs ? { background: `color-mix(in srgb, var(--series-1) ${lvl}%, var(--muted))` } : undefined
                   }
                 />
               </TooltipTrigger>
@@ -374,7 +385,8 @@ function Hours({ ins }: { ins: Data }) {
         <span
           className="h-1.5 w-20 rounded-full"
           style={{
-            background: "linear-gradient(90deg, color-mix(in srgb, var(--chart-1) 12%, var(--muted)), var(--chart-1))",
+            background:
+              "linear-gradient(90deg, color-mix(in srgb, var(--series-1) 12%, var(--muted)), var(--series-1))",
           }}
         />
         <span>longer wait{top > 0 ? ` (up to ${dur(top)})` : ""}</span>
@@ -511,7 +523,7 @@ function FixFirst({ list }: { list: Fix[] }) {
                   )}
                 </div>
                 {/* The cost of each against the costliest, so the ranking reads at a glance. */}
-                <Progress value={(g.lostMs / list[0].lostMs) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" />
+                <Progress value={(g.lostMs / list[0].lostMs) * 100} className="mt-1.5 h-1 [&>div]:bg-(--series-1)" />
               </div>
               <div className="grid content-start justify-items-end gap-0.5 text-right text-xs">
                 <span className="text-[13px] tabular-nums">{dur(g.lostMs)} of bay time</span>
@@ -675,9 +687,9 @@ const View = memo(function View({
         <Card>
           <CardContent>
             <div className="grid gap-6 @3xl/main:grid-cols-3">
-              <Daily title="Pass rate" days={days} pick={(d) => d.passRate} fmt={pct} />
-              <Daily title="Typical wait" days={days} pick={(d) => d.waitP50} fmt={dur} />
-              <Daily title="Typical run" days={days} pick={(d) => d.runP50} fmt={dur} />
+              <Daily title="Pass rate" days={days} pick={(d) => d.passRate} fmt={pct} max={1} />
+              <Daily title="Typical wait" days={days} pick={(d) => d.waitP50} fmt={dur} axis={minutes} />
+              <Daily title="Typical run" days={days} pick={(d) => d.runP50} fmt={dur} axis={minutes} />
             </div>
             <DailyTable days={days} />
           </CardContent>
