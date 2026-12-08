@@ -42,6 +42,7 @@
 </p>
 
 <p align="center">
+  <a href="https://tutn.io/projects/pitwall">Website</a> ·
   <a href="#try-it-in-a-minute">Try the demo</a> ·
   <a href="#what-you-get">What you get</a> ·
   <a href="#set-up">Set up</a> ·
