@@ -1,6 +1,6 @@
 // The app shell: sidebar, header, the current screen, and the queue beside it.
 
-import { ListOrdered, X } from "lucide-react";
+import { Info, ListOrdered, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
@@ -136,8 +136,8 @@ function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
         }
       >
         <Card>
-          <CardContent className="grid gap-5">
-            <Stats m={m} className="@2xl/main:grid-cols-5" />
+          <CardContent className="grid gap-4">
+            <Stats m={m} />
             <Timeline m={m} now={now} />
           </CardContent>
         </Card>
@@ -154,17 +154,29 @@ function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-5">
         <h2 className="text-sm font-semibold">Queue</h2>
-        <span className="text-xs text-muted-foreground">{m ? queueSummary(m) : ""}</span>
+        <span className="truncate text-xs text-muted-foreground">{m ? queueSummary(m) : ""}</span>
+        {/* How to read the queue is a hover away instead of a paragraph that is always on screen. */}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label="How the queue is ordered"
+              className="shrink-0 rounded-full text-muted-foreground/70 transition-colors hover:text-foreground"
+            >
+              <Info className="size-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-60">
+            Oldest first. The time beside each push is when its first job should start, estimated from how long the jobs
+            ahead usually take.
+          </TooltipContent>
+        </Tooltip>
         {onClose && (
           <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Hide the queue" onClick={onClose}>
             <X />
           </Button>
         )}
       </div>
-      <p className="px-5 py-3 text-xs text-muted-foreground">
-        Oldest first. The time beside each push is when its first job should start, estimated from how long the jobs
-        ahead usually take.
-      </p>
       {m && <Queue m={m} now={now} />}
     </>
   );

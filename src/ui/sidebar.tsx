@@ -1,7 +1,7 @@
 // The sidebar: the screens, then at the bottom the connections with each node's vitals,
 // an update when there is one, and Settings.
 
-import { ChartColumn, Download, Gauge, GitPullRequest, Keyboard, Settings } from "lucide-react";
+import { ChartColumn, Download, Gauge, GitPullRequest, Keyboard, Server, Settings } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -123,6 +123,19 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                   Insights
                 </SidebarMenuButton>
               </SidebarMenuItem>
+              {/* The machine page is a screen of its own, not only a place the connections below lead to. */}
+              {(m?.targets.length ?? 0) > 0 && (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={s.screen === "machine"}
+                    title="Machine health (4)"
+                    onClick={() => setScreen("machine")}
+                  >
+                    <Server />
+                    Machine health
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>

@@ -39,15 +39,28 @@
 <main>
   <header>
     <h1>Pitwall design pass: before and after</h1>
-    <p>A polish pass that brings Now, Pull requests, Insights and Settings up to the Machine health page restyled in #13. The look stays the same: warm neutrals, the same cards and tokens. What changes is hierarchy, consistency and motion. Screenshots use the demo data, from <code>origin/main</code> (before) and this branch (after), in the browser version and the desktop app, light and dark.</p>
+    <p>Two design passes that bring Now, Pull requests, Insights, Settings and the sidebar up to the Machine health page restyled in #13. The look stays the same: warm neutrals, the same cards and tokens. The first pass unified hierarchy, tiles and motion. The second reworks layout and information: node headers on Now, an attention-ordered pull request list, Machine health in the navigation, and calmer settings, queue and dialog states. Screenshots use the demo data, from <code>origin/main</code> (before) and this branch (after), in the browser version and the desktop app, light and dark.</p>
   </header>
 
   <section class="card">
-    <h2>What changed, and which tool informed it</h2>
+    <h2>Second pass: what changed, and which tool informed it</h2>
+    <ul>
+      <li><b>Each node on Now has a header, like the machine page's host header.</b> The node name, “2 of 3 bays busy”, CPU, memory and temperature as small meters in the machine page's blue (amber or red only when warm or hot), and a “Machine health ›” link on the right. Single-node targets get it too, so capacity reads at a glance without the sidebar. <span class="tool">Impeccable critique</span></li>
+      <li><b>Pull requests lead with what needs attention.</b> Unfiltered, the list is grouped into “Needs attention” (failed), “Running or waiting” and “Recent”, each with a count; a filter or search lists by time. The lone job square (which repeated the state a third time) is gone unless a run has several jobs; in its place, a run-time column (“10m 51s run time”, “9m 01s so far” in amber, or “waiting”). The hover action now floats over the time columns instead of reserving an empty column, and an open row no longer shows “Cancel run” twice. <span class="tool">Impeccable critique</span><span class="tool">Nicelydone (GitHub)</span></li>
+      <li><b>Machine health is in the navigation.</b> A fourth nav item with the server icon and shortcut <code>4</code>; the shortcuts list says so. The sidebar footer's node vitals shrink to one line of CPU and memory meters per node, with load and temperature in the tooltip. <span class="tool">Impeccable critique</span></li>
+      <li><b>Now keeps to what is running.</b> Activity's five-tile stat grid (which repeated Insights' pass rate, wait and run) becomes one quiet summary line over the bay timeline: jobs, failed, passed, typical wait and run, and bay time used, with the slowest 10% in a tooltip. The timeline moves up. <span class="tool">Impeccable critique</span><span class="tool">Refero</span></li>
+      <li><b>Settings read like settings.</b> The column keeps a form's measure (max 768px). Each runner target gets a server tile and a status pill (“Connected”, “Connecting…”, “Can't reach it”, “Not watched”) beside its name, with nodes and bays next to it. <span class="tool">Nicelydone (Attio settings)</span></li>
+      <li><b>Quieter queue and honest states.</b> The queue's always-on help paragraph moved into an info tooltip by its heading. In the add-repo dialog, the browser demo now says “This is the demo: there are no GitHub repos to add.” as a neutral note instead of a red “server 400 on /api/repos/addable…”, and any server error message now reaches the screen instead of a bare status code. Runner card meters are thicker, and “Using now” reads “of 1.2 reserved” without being cut off. <span class="tool">Impeccable critique</span><span class="tool">Transitions</span></li>
+    </ul>
+    <p class="note" style="margin-top:12px">Knowns UI was not needed this pass (no searches spent). Impeccable's detector reports no findings on the changed files.</p>
+  </section>
+
+  <section class="card">
+    <h2>First pass: what changed, and which tool informed it</h2>
     <ul>
       <li><b>One section heading everywhere.</b> Section titles go from 14px to the 15px semibold, tight-tracked title the Machine health cards use, with the note on the same baseline. The machine page's “Runner pods now” now uses the shared <code>Section</code> instead of its own copy. <span class="tool">Impeccable audit</span><span class="tool">Nicelydone</span></li>
       <li><b>Insights headline tiles match Machine health readings.</b> Icon and name on top, value, then one quiet line; the same padding, 2xl value and 12px gap as the machine meters, four across as soon as there is room. The ▲/▼ text glyphs became Lucide trend icons. <span class="tool">Impeccable craft floor</span><span class="tool">Knowns UI</span><span class="tool">Refero</span></li>
-      <li><b>Activity stats read in the same order.</b> Name above value, as in the runner cards' footers and the machine page, with the loading skeleton reordered to match. <span class="tool">Impeccable polish</span></li>
+      <li><b>Activity stats read in the same order.</b> Name above value, as in the runner cards' footers and the machine page (the second pass then folded them into one line). <span class="tool">Impeccable polish</span></li>
       <li><b>Motion on one token scale.</b> Duration and easing tokens (<code>--duration-quick/fast/slow</code>, <code>--ease-smooth-out</code>) in <code>index.css</code>; every Tailwind transition now eases out smoothly by default. A screen settles up 4px out of a 2px blur in 250ms instead of a 140ms plain fade; opened rows and their chevrons move on the same 250ms beat (the chevrons also animate Tailwind v4's <code>rotate</code> property, which <code>transition-transform</code> did not cover); list rows fade their hover; meter bars glide over 400ms. Reduced motion still switches all of it off. <span class="tool">Transitions polish</span></li>
       <li><b>The parts the browser draws.</b> Text selection takes the series blue, scrollbars are thin and tinted from the foreground, tables and times use tabular figures, and links, buttons and focusable rows get a visible focus ring. <span class="tool">Impeccable craft floor</span><span class="tool">Refero craft refs</span></li>
     </ul>
@@ -57,23 +70,23 @@
   <fieldset class="controls"><legend class="sr">Choose what to compare</legend>
     <div class="seg" id="build"><button type="button" aria-pressed="true" data-v="web">Browser</button><button type="button" aria-pressed="false" data-v="desktop">Desktop app</button></div>
     <div class="seg" id="theme"><button type="button" aria-pressed="true" data-v="light">Light</button><button type="button" aria-pressed="false" data-v="dark">Dark</button></div>
-    <div class="seg" id="screen"><button type="button" aria-pressed="true" data-v="now">Now</button><button type="button" aria-pressed="false" data-v="prs">Pull requests</button><button type="button" aria-pressed="false" data-v="insights">Insights</button><button type="button" aria-pressed="false" data-v="machine">Machine health</button><button type="button" aria-pressed="false" data-v="settings">Settings</button></div>
+    <div class="seg" id="screen"><button type="button" aria-pressed="true" data-v="now">Now</button><button type="button" aria-pressed="false" data-v="prs">Pull requests</button><button type="button" aria-pressed="false" data-v="insights">Insights</button><button type="button" aria-pressed="false" data-v="machine">Machine health</button><button type="button" aria-pressed="false" data-v="settings">Settings</button><button type="button" aria-pressed="false" data-v="addrepo">Add repo dialog</button></div>
   </fieldset>
 
   <section class="pair" aria-live="polite">
     <figure><figcaption>BEFORE · origin/main</figcaption><img id="before" alt=""></figure>
     <figure><figcaption>AFTER · this branch</figcaption><img id="after" alt=""></figure>
   </section>
-  <p class="note" id="missing" hidden>Settings was captured in the browser only: the desktop captures preset the screen through saved state, which Settings does not keep.</p>
+  <p class="note" id="missing" hidden>Settings and the add-repo dialog were captured in the browser only: the desktop captures preset the screen through saved state, which neither keeps. Showing Now instead.</p>
 
   <section class="card">
     <h2>Checks</h2>
     <p style="margin-bottom:10px"><code>npm run test:js</code> (lint, type-check, web build, Node tests): <span class="ok">107 of 107 passed</span>.</p>
 <pre>&gt; biome check
-Checked 99 files in 18ms. No fixes applied.
+Checked 99 files in 32ms. No fixes applied.
 &gt; tsc --noEmit
 &gt; vite build
-✓ built in 258ms
+✓ built in 153ms
 &gt; node --test 'test/*.test.js'
 ℹ tests 107
 ℹ suites 2
@@ -85,10 +98,10 @@ Checked 99 files in 18ms. No fixes applied.
 </main>
 <script>
   const state = { build: "web", theme: "light", screen: "now" };
-  const label = { now: "Now", prs: "Pull requests", insights: "Insights", machine: "Machine health", settings: "Settings" };
+  const label = { now: "Now", prs: "Pull requests", insights: "Insights", machine: "Machine health", settings: "Settings", addrepo: "Add repo dialog" };
   function render() {
     let screen = state.screen;
-    const desktopSettings = state.build === "desktop" && screen === "settings";
+    const desktopSettings = state.build === "desktop" && (screen === "settings" || screen === "addrepo");
     document.getElementById("missing").hidden = !desktopSettings;
     if (desktopSettings) screen = "now";
     const mid = state.build === "desktop" ? "desktop-" : "";

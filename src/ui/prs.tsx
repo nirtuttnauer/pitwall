@@ -11,7 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { ago } from "../format.js";
+import { ago, dur } from "../format.js";
 import { ActionButton, ExtLink, KeyHint, KIND_FILL, KIND_INK, label } from "./bits";
 import { type Change, groupChanges, type Run } from "./changes";
 import { JobRow } from "./repos";
@@ -28,6 +28,7 @@ const FILTERS: [Filter, string][] = [
   ["cancelled", "Cancelled"],
 ];
 const PAGE = 30;
+const PARTS = ["Needs attention", "Running or waiting", "Recent"];
 /** A row's glyph and state word, coloured by its latest run. Waiting and cancelled stay neutral. */
 const STATE_ICON: Record<Run["kind"], string> = {
   running: "text-run",
@@ -69,6 +70,15 @@ function RunJobs({ run, now }: { run: Run; now: number }) {
   );
 }
 
+/** How long a run took (first job's start to last job's end), or has run so far; null while nothing started. */
+function runTime(run: Run, now: number): { ms: number; live: boolean } | null {
+  const starts = run.jobs.map((j) => Date.parse(j.startedAt ?? "")).filter(Number.isFinite);
+  if (!starts.length) return null;
+  const live = run.jobs.some((j) => !j.completedAt);
+  const ends = run.jobs.map((j) => (j.completedAt ? Date.parse(j.completedAt) : now)).filter(Number.isFinite);
+  return { ms: Math.max(0, Math.max(...ends) - Math.min(...starts)), live };
+}
+
 // The desktop app shows the followed pull request in the menu bar; a browser, in the tab's title.
 const FOLLOW = tauri ? "Follow in the menu bar" : "Follow: show it in the tab's title and notify when its run ends";
 
@@ -78,6 +88,7 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
   const setOpen = () => togglePr(c.key);
   const latest = c.runs[0];
   const active = latest.kind === "running" || latest.kind === "queued";
+  const time = runTime(latest, now);
   const href = c.pr
     ? `https://github.com/${c.repoFull}/pull/${c.pr}`
     : `https://github.com/${c.repoFull}/tree/${encodeURIComponent(c.branch)}`;
@@ -97,7 +108,7 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
             setOpen();
           }
         }}
-        className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto_auto]"
+        className="group relative grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_4.5rem_4.5rem_auto]"
       >
         <ChevronRight className={cn("size-3.5 text-muted-foreground turn", open && "rotate-90")} />
         <div className="min-w-0">
@@ -124,7 +135,18 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
             {c.runs.length > 1 && <span className="shrink-0">· {c.runs.length} runs</span>}
           </div>
         </div>
-        <JobDots jobs={latest.jobs} />
+        {/* One square per job only says something when there are several; a lone one would repeat the state. */}
+        {latest.jobs.length > 1 ? <JobDots jobs={latest.jobs} /> : <span />}
+        <span className="hidden text-right text-xs tabular-nums @2xl/main:block">
+          {time ? (
+            <>
+              <span className={cn("font-medium", time.live ? "text-run-ink" : "text-foreground")}>{dur(time.ms)}</span>
+              <span className="block text-muted-foreground">{time.live ? "so far" : "run time"}</span>
+            </>
+          ) : (
+            <span className="text-muted-foreground">waiting</span>
+          )}
+        </span>
         <span className="hidden text-right text-xs text-muted-foreground @2xl/main:block">{ago(latest.at, now)}</span>
         {/* Following a pull request puts it in the menu bar and sends one notification when its run ends. */}
         <Button
@@ -145,8 +167,14 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
         >
           <Pin className={cn(followed && "fill-current")} />
         </Button>
-        {/* The row's action stays out of the way until the row is pointed at or focused. */}
-        <span className="hidden min-w-[6.5rem] justify-end opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 has-[[data-armed]]:opacity-100 @2xl/main:flex">
+        {/* The row's action floats over its times when the row is pointed at or focused, so no column
+            stands empty for it; an open row shows its actions on each job instead. */}
+        <span
+          className={cn(
+            "pointer-events-none absolute inset-y-0 right-12 hidden items-center bg-[color-mix(in_oklab,var(--muted)_50%,var(--card))] pl-6 opacity-0 transition-opacity [mask-image:linear-gradient(to_right,transparent,black_1.25rem)] group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100 has-[[data-armed]]:pointer-events-auto has-[[data-armed]]:opacity-100 @2xl/main:flex",
+            open && "@2xl/main:hidden",
+          )}
+        >
           {active ? (
             <ActionButton action="cancelRun" job={latest.jobs[0]} />
           ) : latest.kind === "failure" ? (
@@ -214,7 +242,13 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
       (!query ||
         `${c.repo} ${c.branch} #${c.pr ?? ""} ${c.runs.map((r) => r.title).join(" ")}`.toLowerCase().includes(query)),
   );
-  const shown = changes.slice(0, limit);
+  // Unfiltered, the list leads with what wants attention: failed first, then what is running or
+  // waiting, then the rest, each part newest first. A filter or a search lists by time alone.
+  const grouped = filter === "all" && !query;
+  const part = (c: Change) =>
+    c.runs[0].kind === "failure" ? 0 : c.runs[0].kind === "running" || c.runs[0].kind === "queued" ? 1 : 2;
+  const ordered = grouped ? [...changes].sort((a, b) => part(a) - part(b)) : changes;
+  const shown = ordered.slice(0, limit);
 
   return (
     <>
@@ -271,8 +305,24 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
           </ul>
         ) : shown.length ? (
           <ul>
-            {shown.map((c) => (
-              <ChangeRow key={c.key} c={c} now={now} stale={stale} followed={followed === c.key} />
+            {shown.map((c, i) => (
+              <Fragment key={c.key}>
+                {grouped && (i === 0 || part(shown[i - 1]) !== part(c)) && (
+                  <li
+                    aria-hidden="true"
+                    className={cn(
+                      "flex items-center gap-2 border-t bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground first:border-t-0",
+                      part(c) === 0 && "text-fail-ink",
+                    )}
+                  >
+                    {PARTS[part(c)]}
+                    <span className="font-normal tabular-nums opacity-70">
+                      {ordered.filter((x) => part(x) === part(c)).length}
+                    </span>
+                  </li>
+                )}
+                <ChangeRow c={c} now={now} stale={stale} followed={followed === c.key} />
+              </Fragment>
             ))}
           </ul>
         ) : (

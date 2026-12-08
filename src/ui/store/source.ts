@@ -144,7 +144,9 @@ function serverSource(): Source {
   // A list endpoint that answers with anything but a list is an error, not data.
   const list = async (path: string) => {
     const res = await get(path);
-    const body = res.ok ? await res.json() : null;
+    const body = await res.json().catch(() => null);
+    // Say what the server said went wrong when it said; a bare status only when it didn't.
+    if (!res.ok && typeof body?.error === "string") throw new Error(body.error);
     if (!Array.isArray(body)) throw new Error(`server ${res.status} on ${path}`);
     return body;
   };
