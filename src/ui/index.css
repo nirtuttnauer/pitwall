@@ -25,6 +25,9 @@
   --input: rgba(28, 24, 14, 0.16);
   --ring: #98938a;
   --chart-1: #5d5951;
+  /* The machine page's series: blue first, aqua for a second series on the same scale. */
+  --series-1: #257de0;
+  --series-2: #00b894;
   --sidebar: #eeece6;
   --sidebar-foreground: #3a3832;
   --sidebar-primary: #1c1b18;
@@ -63,6 +66,8 @@
   --input: rgba(255, 250, 240, 0.15);
   --ring: #6c6962;
   --chart-1: #a8a49b;
+  --series-1: #338ced;
+  --series-2: #00a888;
   --sidebar: #141413;
   --sidebar-foreground: #c9c5bc;
   --sidebar-primary: #f0eee8;
