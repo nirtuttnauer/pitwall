@@ -164,7 +164,8 @@ fn secs(ms: Option<f64>) -> Value {
 
 fn ratio(x: Option<f64>) -> Value {
     x.filter(|x| x.is_finite())
-        .map_or(Value::Null, |x| ((x * 1000.0).round() / 1000.0).into())
+        // + 0.0 turns -0 into 0, so nothing prints as "-0%".
+        .map_or(Value::Null, |x| ((x * 1000.0).round() / 1000.0 + 0.0).into())
 }
 
 pub fn kind_name(k: Kind) -> &'static str {
@@ -895,6 +896,12 @@ impl Pitwall {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_negative_zero() {
+        assert_eq!(ratio(Some(-0.0)).to_string(), "0.0");
+        assert_eq!(ratio(Some(-0.0001)).to_string(), "0.0");
+    }
 
     #[test]
     fn iso_times() {
