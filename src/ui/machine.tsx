@@ -15,6 +15,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { dur, hourLabel, pct, timeLabel } from "../format.js";
 import { bucketHealth, healthSummary, stepFor } from "../machine.js";
+import { Section } from "./bits";
 import { openMachine, readHealth, useStore } from "./store";
 import type { HealthSample, Model, Target, Vitals } from "./types";
 
@@ -330,7 +331,7 @@ function Meter({
       {fill !== undefined && Number.isFinite(fill) && (
         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
           <div
-            className={cn("h-full rounded-full transition-[width]", TONE_BAR[tone])}
+            className={cn("h-full rounded-full transition-[width] duration-(--duration-slow)", TONE_BAR[tone])}
             style={{ width: `${Math.max(2, Math.min(100, fill * 100))}%` }}
           />
         </div>
@@ -876,13 +877,9 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
         </>
       )}
 
-      <section className="grid gap-3">
-        <div className="flex items-baseline gap-2">
-          <h2 className="text-sm font-semibold">Runner pods now</h2>
-          <span className="text-xs text-muted-foreground">live usage per pod, since Pitwall first saw it</span>
-        </div>
+      <Section title="Runner pods now" note="live usage per pod, since Pitwall first saw it">
         <Pods T={T} />
-      </section>
+      </Section>
     </>
   );
 }

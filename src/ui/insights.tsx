@@ -1,6 +1,7 @@
 // Insights: is CI getting slower or flakier? Charts are single-series small multiples
 // (never two scales on one plot); every charted value is also in the "Daily numbers" table.
 
+import { CircleCheck, Hourglass, ListChecks, Timer, TrendingDown, TrendingUp } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, XAxis } from "recharts";
 import { Button } from "@/components/ui/button";
@@ -26,12 +27,14 @@ type Day = Data["daily"][number];
 
 /** Headline card: the recent half of the window against the half before it. */
 function Trend({
+  icon,
   title,
   pick,
   fmt,
   higherIsBetter,
   ins,
 }: {
+  icon: React.ReactNode;
   title: string;
   pick: (s: Summary) => number;
   fmt: (x: number) => string;
@@ -49,15 +52,25 @@ function Trend({
         "about the same as before"
       ) : (
         <>
-          <b className={better ? "text-pass-ink" : "text-fail-ink"}>
-            {diff > 0 ? "▲" : "▼"} {better ? "better" : "worse"}
+          <b className={cn("inline-flex items-center gap-1 font-medium", better ? "text-pass-ink" : "text-fail-ink")}>
+            {diff > 0 ? (
+              <TrendingUp aria-hidden="true" className="size-3.5" />
+            ) : (
+              <TrendingDown aria-hidden="true" className="size-3.5" />
+            )}
+            {better ? "better" : "worse"}
           </b>{" "}
           · was {fmt(before)} before
         </>
       );
   }
   return (
-    <StatCard title={`${title} · last ${ins.half} days`} value={Number.isFinite(cur) ? fmt(cur) : "—"} note={note} />
+    <StatCard
+      icon={icon}
+      title={`${title} · last ${ins.half} days`}
+      value={Number.isFinite(cur) ? fmt(cur) : "—"}
+      note={note}
+    />
   );
 }
 
@@ -523,15 +536,23 @@ const View = memo(function View({
   const days = ins.daily.slice(Math.max(0, Math.min(first, ins.daily.length - 14)));
   return (
     <>
-      <div className="grid grid-cols-2 gap-4 @4xl/main:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 @2xl/main:grid-cols-4">
         <StatCard
+          icon={<ListChecks />}
           title="Jobs recorded"
           value={ins.total.jobs}
           note={`over ${covered} day${covered === 1 ? "" : "s"}, of 90 kept`}
         />
-        <Trend title="Pass rate" pick={(s) => s.passRate} fmt={pct} higherIsBetter ins={ins} />
-        <Trend title="Typical wait" pick={(s) => s.waitP50} fmt={dur} higherIsBetter={false} ins={ins} />
-        <Trend title="Typical run" pick={(s) => s.runP50} fmt={dur} higherIsBetter={false} ins={ins} />
+        <Trend icon={<CircleCheck />} title="Pass rate" pick={(s) => s.passRate} fmt={pct} higherIsBetter ins={ins} />
+        <Trend
+          icon={<Hourglass />}
+          title="Typical wait"
+          pick={(s) => s.waitP50}
+          fmt={dur}
+          higherIsBetter={false}
+          ins={ins}
+        />
+        <Trend icon={<Timer />} title="Typical run" pick={(s) => s.runP50} fmt={dur} higherIsBetter={false} ins={ins} />
       </div>
       <Section title="Fix first" note="failures in the last 30 days, by the bay time they burned">
         <FixFirst list={fixFirst(history, failureReasons(history, samples), now)} />

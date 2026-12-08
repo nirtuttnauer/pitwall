@@ -226,10 +226,10 @@ export function Section({
 }) {
   return (
     <section className="grid grid-cols-[minmax(0,1fr)] gap-3">
-      <div className="flex min-h-7 items-center gap-2">
-        <h2 className="text-sm font-semibold">{title}</h2>
+      <div className="flex min-h-7 items-baseline gap-2.5">
+        <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
         {note && <span className="text-xs text-muted-foreground">{note}</span>}
-        {action && <div className="ml-auto flex items-center gap-3">{action}</div>}
+        {action && <div className="ml-auto flex items-center gap-3 self-center">{action}</div>}
       </div>
       {children}
     </section>

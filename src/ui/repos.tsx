@@ -105,7 +105,7 @@ function RepoRows({ r, now }: { r: Repo; now: number }) {
       >
         <TableCell className="pl-4 font-semibold">
           <span className="flex items-center gap-2">
-            <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
+            <ChevronRight className={cn("size-3.5 text-muted-foreground turn", open && "rotate-90")} />
             {r.name}
             {r.running > 0 && (
               <Badge variant="outline" className="border-transparent bg-run/15 text-run-ink">

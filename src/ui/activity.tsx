@@ -28,8 +28,9 @@ function Stat({
 }) {
   return (
     <div className="min-w-0">
-      <div className="text-xl font-semibold tracking-tight whitespace-nowrap tabular-nums">{value}</div>
-      <div className="mt-0.5 text-xs text-muted-foreground">{name}</div>
+      {/* Name above value, as in the runner cards' footers and the machine page's readings. */}
+      <div className="text-xs text-muted-foreground first-letter:uppercase">{name}</div>
+      <div className="mt-1 text-xl font-semibold tracking-tight whitespace-nowrap tabular-nums">{value}</div>
       {fill !== undefined && (
         <Progress
           value={Math.round(Math.min(1, Math.max(0, fill || 0)) * 100)}
@@ -48,8 +49,8 @@ export function Stats({ m, className }: { m: Model; className?: string }) {
       <div className={grid}>
         {Array.from({ length: 5 }, (_, i) => (
           <div key={i}>
-            <Skeleton className="h-6 w-16" />
-            <Skeleton className="mt-2 h-3 w-20" />
+            <Skeleton className="h-3 w-20" />
+            <Skeleton className="mt-2 h-6 w-16" />
           </div>
         ))}
       </div>

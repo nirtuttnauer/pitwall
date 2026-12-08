@@ -97,9 +97,7 @@ function Step({
           onClick={onToggle}
           className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pr-2 pl-4 text-left text-[13px]"
         >
-          <ChevronRight
-            className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-          />
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground turn", open && "rotate-90")} />
           <StepIcon s={s} />
           <span className="min-w-0 flex-1 truncate font-medium">{s.name}</span>
           <span className="shrink-0 text-xs text-muted-foreground tabular-nums">

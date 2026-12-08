@@ -97,9 +97,9 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
             setOpen();
           }
         }}
-        className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-3 hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto_auto]"
+        className="group grid cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-x-3 px-4 py-3 transition-colors hover:bg-muted/50 @2xl/main:grid-cols-[auto_minmax(0,1fr)_auto_5rem_auto_auto]"
       >
-        <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
+        <ChevronRight className={cn("size-3.5 text-muted-foreground turn", open && "rotate-90")} />
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
             {/* The row leads with its state: the glyph takes the latest run's colour, and the word is on the line below. */}
@@ -165,7 +165,7 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
                 onClick={() => setOlder(older === r.id ? null : r.id)}
                 className="flex w-full items-center gap-2.5 px-4 py-1.5 pl-10 text-left text-xs text-muted-foreground hover:text-foreground"
               >
-                <ChevronRight className={cn("size-3 transition-transform", older === r.id && "rotate-90")} />
+                <ChevronRight className={cn("size-3 turn", older === r.id && "rotate-90")} />
                 <span>Earlier run · {ago(r.at, now)}</span>
                 <JobDots jobs={r.jobs} />
                 <span>{label(r.kind)}</span>
