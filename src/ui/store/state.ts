@@ -3,6 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import { emptyConfig } from "../../config.js";
+import { QUEUE_BESIDE, queueOnScreen } from "../../layout.js";
 import type { Reason } from "../logic";
 import { savedTheme } from "../theme";
 import type {
@@ -52,6 +53,7 @@ export interface State {
   screen: Screen;
   /** The target whose machine health the Machine screen shows (its first target when unset). */
   machine: string | null;
+  /** Whether the queue is showing. Beside the page it is remembered per screen; as a drawer it starts closed. */
   queueOpen: boolean;
   /** The target being edited on the Settings screen: its index, or "new". */
   targetDialog: number | "new" | null;
@@ -81,6 +83,10 @@ export interface State {
   notifyPermission: NotificationPermission | "unsupported";
 }
 
+const firstScreen: Screen = ((v) => (v === "insights" || v === "prs" || v === "machine" ? v : "now"))(
+  saved.get("pitwall:screen", "now"),
+);
+
 export let state: State = {
   data: null,
   skew: 0,
@@ -91,9 +97,13 @@ export let state: State = {
   pending: {},
   armed: null,
   windowKey: saved.get("pitwall:window", "6h") === "24h" ? "24h" : "6h",
-  screen: ((v) => (v === "insights" || v === "prs" || v === "machine" ? v : "now"))(saved.get("pitwall:screen", "now")),
+  screen: firstScreen,
   machine: saved.get("pitwall:machine", "") || null,
-  queueOpen: saved.get("pitwall:rail", "open") === "open",
+  queueOpen: queueOnScreen(
+    saved.get,
+    firstScreen,
+    typeof matchMedia === "function" && matchMedia(`(min-width: ${QUEUE_BESIDE}px)`).matches,
+  ),
   targetDialog: null,
   theme: savedTheme(),
   notify: ((n) => (n === "failures" || n === "off" ? n : "all"))(saved.get("pitwall:notify", "all")),

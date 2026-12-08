@@ -12,6 +12,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
+import { QUEUE_BESIDE, queueOnScreen } from "../layout.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
 import { Legend, Notice, Section } from "./bits";
 import { isStale, STALE_MS, useNow } from "./clock";
@@ -27,7 +28,7 @@ import { Fleet } from "./runners";
 import { SettingsScreen } from "./settings";
 import { ShortcutsDialog, useShortcuts } from "./shortcuts";
 import { AppSidebar } from "./sidebar";
-import { type State, setQueueOpen, setWindow, tauri, updateChrome, useStore } from "./store";
+import { type State, saved, setQueueOpen, setWindow, tauri, updateChrome, useStore } from "./store";
 import type { Model, WindowKey } from "./types";
 
 function useMedia(query: string) {
@@ -189,14 +190,15 @@ export function App() {
     () => (s.data ? buildModel(s.data, now, WINDOWS[s.windowKey], s.history) : null),
     [s.data, now, s.windowKey, s.history],
   );
-  const wide = useMedia("(min-width: 1180px)");
+  const wide = useMedia(`(min-width: ${QUEUE_BESIDE}px)`);
 
   useEffect(() => {
     if (m) updateChrome(m);
   }, [m]);
-  // Beside the dashboard on wide windows, a drawer over it on narrow ones (which starts closed).
+  // Beside the dashboard on wide windows, as this screen last left it; a drawer over it on narrow ones, closed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of width resets it; a change of screen does that itself
   useEffect(() => {
-    if (!wide) setQueueOpen(false, false);
+    setQueueOpen(queueOnScreen(saved.get, s.screen, wide), false);
   }, [wide]);
   useShortcuts(s.queueOpen, wide);
 

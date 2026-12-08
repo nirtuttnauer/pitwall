@@ -1,7 +1,7 @@
 // The sidebar: the screens, then at the bottom the connections with each node's vitals,
 // an update when there is one, and Settings.
 
-import { ChartColumn, Download, Gauge, GitPullRequest, Keyboard, Server, Settings } from "lucide-react";
+import { ChartColumn, Download, Gauge, GitPullRequest, Keyboard, Server, Settings, X } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -17,9 +17,11 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarSeparator,
+  useSidebar,
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
+import { slideOutAfter } from "../layout.js";
 import { Helmet } from "./bits";
 import { groupChanges } from "./changes";
 import { isStale } from "./clock";
@@ -43,6 +45,12 @@ const WORD = { ok: "connected", bad: "not reachable", wait: "connecting" };
 
 export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: number }) {
   const github = s.data?.github;
+  // On a narrow window the sidebar slides out over the page; choosing where to go puts it away.
+  const { isMobile, openMobile, setOpenMobile } = useSidebar();
+  const go = (to: () => void) => () => {
+    to();
+    setOpenMobile(slideOutAfter(openMobile, "navigate"));
+  };
   // Pull requests whose latest run failed: the ones that want attention.
   const activeRepos = m?.activeRepos;
   const failedChanges = useMemo(
@@ -88,6 +96,18 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
         <div data-tauri-drag-region className="flex items-center gap-2.5 px-2 py-1">
           <Helmet className="h-[19px] w-auto" />
           <span className="text-[15px] font-semibold tracking-tight">Pitwall</span>
+          {/* Sliding over the page, it carries its own way out besides Escape and the page behind it. */}
+          {isMobile && (
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="-mr-1 ml-auto text-muted-foreground"
+              aria-label="Hide the sidebar"
+              onClick={() => setOpenMobile(slideOutAfter(openMobile, "dismiss"))}
+            >
+              <X />
+            </Button>
+          )}
         </div>
       </SidebarHeader>
       <SidebarContent>
@@ -95,7 +115,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
           <SidebarGroupContent>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton isActive={s.screen === "now"} title="Now (1)" onClick={() => setScreen("now")}>
+                <SidebarMenuButton isActive={s.screen === "now"} title="Now (1)" onClick={go(() => setScreen("now"))}>
                   <Gauge />
                   Now
                 </SidebarMenuButton>
@@ -104,7 +124,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                 <SidebarMenuButton
                   isActive={s.screen === "prs"}
                   title="Pull requests (2)"
-                  onClick={() => setScreen("prs")}
+                  onClick={go(() => setScreen("prs"))}
                 >
                   <GitPullRequest />
                   Pull requests
@@ -117,7 +137,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                 <SidebarMenuButton
                   isActive={s.screen === "insights"}
                   title="Insights (3)"
-                  onClick={() => setScreen("insights")}
+                  onClick={go(() => setScreen("insights"))}
                 >
                   <ChartColumn />
                   Insights
@@ -129,7 +149,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                   <SidebarMenuButton
                     isActive={s.screen === "machine"}
                     title="Machine health (4)"
-                    onClick={() => setScreen("machine")}
+                    onClick={go(() => setScreen("machine"))}
                   >
                     <Server />
                     Machine health
@@ -168,7 +188,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                     aria-current={
                       s.screen === "machine" && (s.machine ?? m?.targets[0]?.id) === target ? "page" : undefined
                     }
-                    onClick={() => openMachine(target)}
+                    onClick={go(() => openMachine(target))}
                     className={cn(
                       "-mx-1.5 grid gap-0.5 rounded-md px-1.5 pb-1 text-left outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
                       s.screen === "machine" &&
@@ -205,7 +225,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
           <SidebarMenuItem>
             <SidebarMenuButton
               isActive={s.screen === "settings"}
-              onClick={() => openSettings()}
+              onClick={go(() => openSettings())}
               title={`Settings (${MOD},)`}
             >
               <Settings />
@@ -215,7 +235,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
             <SidebarMenuAction
               title="Keyboard shortcuts (?)"
               aria-label="Keyboard shortcuts"
-              onClick={() => setShortcutsOpen(true)}
+              onClick={go(() => setShortcutsOpen(true))}
             >
               <Keyboard />
             </SidebarMenuAction>
