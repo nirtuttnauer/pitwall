@@ -6,6 +6,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { dur } from "../format.js";
 import { ExtLink, KeyHint } from "./bits";
@@ -109,7 +110,7 @@ function Step({
           variant="ghost"
           size="icon-xs"
           className="mr-3 text-muted-foreground opacity-0 group-focus-within/step:opacity-100 group-hover/step:opacity-100"
-          aria-label={`Copy the log of ${s.name}`}
+          aria-label={`Copy the log of the step "${s.name}"`}
           title={copied ? "Copied" : "Copy this step's log"}
           onClick={copy}
         >
@@ -205,8 +206,9 @@ function LogHeader({
 }) {
   const { search, setSearch, query, matchCount, current, step } = find;
   return (
-    <DialogHeader className="flex-row items-center gap-2 border-b py-3 pr-14 pl-5">
-      <div className="min-w-0 flex-1">
+    <DialogHeader className="flex-row flex-wrap items-center gap-2 border-b py-3 pr-14 pl-5">
+      {/* On a narrow window the title takes its own line, so the job and its failing step stay readable. */}
+      <div className="min-w-0 flex-1 basis-full sm:basis-auto">
         <DialogTitle className="flex items-center gap-2 text-[15px]">
           <span className="truncate">{log?.title ?? "Job log"}</span>
           {log?.live && (
@@ -216,9 +218,9 @@ function LogHeader({
             </span>
           )}
         </DialogTitle>
-        <DialogDescription className="truncate text-xs">{log?.sub}</DialogDescription>
+        <DialogDescription className="line-clamp-2 text-left text-xs">{log?.sub}</DialogDescription>
       </div>
-      <div className="relative hidden items-center gap-1 sm:flex">
+      <div className="relative order-last flex basis-full items-center gap-1 sm:order-none sm:basis-auto">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <Input
           ref={searchBox}
@@ -226,7 +228,7 @@ function LogHeader({
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search the log"
           aria-label="Search the log"
-          className="h-8 w-52 pr-16 pl-8 text-[13px]"
+          className="h-8 w-full pr-16 pl-8 text-[13px] sm:w-52"
           spellCheck={false}
         />
         <KeyHint show={!search} className="right-[3.75rem]" />
@@ -374,7 +376,12 @@ export function LogDialog() {
           >
             {log?.error && <p className={cn(note, sections && "border-b py-3 text-fail-ink")}>{log.error}</p>}
             {log?.error && !sections ? null : !sections ? (
-              <p className={note}>Loading the log…</p>
+              // Grey lines where the log will be, at the width log lines tend to have.
+              <div role="status" aria-label="Loading the log" className="grid gap-2 px-5 py-4">
+                {[72, 48, 64, 30, 56, 40].map((w) => (
+                  <Skeleton key={w} className="h-3.5" style={{ width: `${w}%` }} />
+                ))}
+              </div>
             ) : !sections.some((s) => s.lines.length) ? (
               <p className={note}>{live ? "Nothing printed yet." : "The log is empty."}</p>
             ) : !shown.length ? (

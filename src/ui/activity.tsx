@@ -1,11 +1,12 @@
 // Activity: the window's numbers and one timeline lane per bay, with the queue drawn ahead of now.
 
+import { useRef } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { approx, dur, hourLabel, pct, timeLabel } from "../format.js";
 import { runMs, stepInfo, waitMs } from "../model.js";
-import { KIND_FILL, label } from "./bits";
+import { KIND_FILL, label, moveInLane, useLanes } from "./bits";
 import { startsIn } from "./changes";
 import { openExternal, openLog, openPullRequest } from "./store";
 import type { JobSpan, Model, WindowKey } from "./types";
@@ -117,8 +118,11 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
   const lane = "grid grid-cols-[3rem_minmax(0,1fr)] items-center";
   const nowAt = at(now);
 
+  const lanes = useRef<HTMLDivElement>(null);
+  useLanes(lanes);
+
   return (
-    <div className="relative grid gap-1.5">
+    <div ref={lanes} className="relative grid gap-1.5">
       {live.map((T) => (
         <div key={T.id} className="grid gap-1.5">
           {m.multi && <div className="pl-12 text-xs font-medium text-muted-foreground">{T.name}</div>}
@@ -128,7 +132,13 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
               {m.loading ? (
                 <Skeleton className="h-6 rounded-md" />
               ) : (
-                <div className="relative h-6 rounded-md bg-muted">
+                <div
+                  data-lane
+                  role="toolbar"
+                  aria-label={`${m.multi ? `${T.name}, ` : ""}bay ${li + 1}. Use the arrow keys to move between jobs.`}
+                  onKeyDown={moveInLane}
+                  className="relative h-6 rounded-md bg-muted"
+                >
                   {hours.map((h) => (
                     <span key={h} className="absolute inset-y-0 w-px bg-border" style={{ left: `${at(h)}%` }} />
                   ))}
@@ -274,9 +284,14 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
         <div className="relative h-4 font-mono text-[11px] text-muted-foreground">
           {!m.loading &&
             hours
-              .filter((h) => Math.abs(at(h) - nowAt) > 6 && at(h) < 94 /* keep clear of the "now" and end labels */)
-              .map((h) => (
-                <span key={h} className="absolute -translate-x-1/2" style={{ left: `${at(h)}%` }}>
+              .filter((h) => Math.abs(at(h) - nowAt) > 6 && at(h) < 92 /* keep clear of the "now" and end labels */)
+              .map((h, i) => (
+                // On a narrow card every other hour is left out, so the labels never run into each other.
+                <span
+                  key={h}
+                  className={cn("absolute -translate-x-1/2", i % 2 === 1 && "hidden @xl/main:inline")}
+                  style={{ left: `${at(h)}%` }}
+                >
                   {hourLabel(h)}
                 </span>
               ))}

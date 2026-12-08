@@ -1,20 +1,20 @@
 // Insights: is CI getting slower or flakier? Charts are single-series small multiples
 // (never two scales on one plot); every charted value is also in the "Daily numbers" table.
 
-import { CircleCheck, Hourglass, ListChecks, Timer, TrendingDown, TrendingUp } from "lucide-react";
+import { CircleCheck, Hourglass, ListChecks, ScrollText, Timer, TrendingDown, TrendingUp } from "lucide-react";
 import { memo, useEffect, useState } from "react";
-import { Bar, BarChart, CartesianGrid, XAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn, errorText } from "@/lib/utils";
 import { ago, dur, pct } from "../format.js";
 import { Section } from "./bits";
 import { StatCard } from "./headline";
+import { InsightsLoading } from "./loading";
 import { buildInsights, type Fix, failureReasons, fixFirst, REASON_LABEL, replay } from "./logic";
 import { latestJob, openLog, readHealth, readHistory, now as storeNow } from "./store";
 import type { Insights as Data, HealthSample, HistoryRecord, Summary } from "./types";
@@ -22,7 +22,8 @@ import type { Insights as Data, HealthSample, HistoryRecord, Summary } from "./t
 const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
 const repoName = (full: string) => full.split("/")[1] ?? full;
 const cores = (m: number) => (m / 1000).toFixed(m < 995 ? 2 : 1);
-const series: ChartConfig = { v: { label: "Value", color: "var(--chart-1)" } };
+// The same blue as every Machine health chart.
+const series: ChartConfig = { v: { label: "Value", color: "var(--series-1)" } };
 type Day = Data["daily"][number];
 
 /** Headline card: the recent half of the window against the half before it. */
@@ -78,21 +79,56 @@ interface BarRow {
   label: string;
   v: number | null;
   note: string;
+  /** Drawn in amber: an hour the host reported under-voltage. */
+  flag?: boolean;
 }
 
-/** One measure over time as thin bars on its own scale. */
-function Bars({ title, rows, fmt, none }: { title: string; rows: BarRow[]; fmt: (x: number) => string; none: string }) {
+/** One measure over time as thin bars on its own scale, drawn like the Machine health charts. */
+function Bars({
+  title,
+  rows,
+  fmt,
+  axis = fmt,
+  none,
+  limit,
+}: {
+  title: string;
+  rows: BarRow[];
+  fmt: (x: number) => string;
+  axis?: (x: number) => string;
+  none: string;
+  limit?: { y: number; label: string };
+}) {
   const top = Math.max(0, ...rows.map((r) => r.v ?? 0));
+  const shown = rows.filter((r) => r.v !== null);
+  // The chart is a picture to a screen reader; the "Daily numbers" table and the tooltips carry every value.
+  const summary = shown.length
+    ? `${title}, ${rows[0].label} to ${rows[rows.length - 1].label}: highest ${fmt(top)}${limit ? `, limit ${fmt(limit.y)}` : ""}`
+    : `${title}: ${none}`;
   return (
-    <figure className="min-w-0">
-      <figcaption className="mb-2 flex justify-between text-xs text-muted-foreground">
-        <span>{title}</span>
-        <span className="font-mono tabular-nums">{top > 0 ? fmt(top) : ""}</span>
-      </figcaption>
-      <ChartContainer config={series} className="aspect-auto h-32 w-full">
-        <BarChart data={rows} margin={{ left: 0, right: 0, top: 4, bottom: 0 }} accessibilityLayer>
-          <CartesianGrid vertical={false} />
+    <figure className="min-w-0" role="img" aria-label={summary}>
+      <figcaption className="mb-2 text-xs text-muted-foreground">{title}</figcaption>
+      <ChartContainer config={series} className="aspect-auto h-36 w-full">
+        <BarChart data={rows} margin={{ left: 0, right: 4, top: 6, bottom: 0 }} accessibilityLayer={false}>
+          <CartesianGrid vertical={false} strokeDasharray="3 3" />
           <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={6} minTickGap={28} />
+          <YAxis
+            width={40}
+            tickLine={false}
+            axisLine={false}
+            tickCount={3}
+            tickFormatter={axis}
+            domain={[0, (max: number) => Math.max(max, limit?.y ?? 0) * 1.1 || 1]}
+          />
+          {limit && (
+            <ReferenceLine
+              y={limit.y}
+              stroke="var(--fail)"
+              strokeDasharray="4 4"
+              strokeOpacity={0.55}
+              label={{ value: limit.label, position: "insideTopLeft", fontSize: 10, fill: "var(--muted-foreground)" }}
+            />
+          )}
           <ChartTooltip
             cursor={{ fill: "var(--muted)" }}
             content={({ active, payload }) => {
@@ -107,7 +143,11 @@ function Bars({ title, rows, fmt, none }: { title: string; rows: BarRow[]; fmt: 
               );
             }}
           />
-          <Bar dataKey="v" fill="var(--color-v)" radius={[3, 3, 0, 0]} maxBarSize={8} isAnimationActive={false} />
+          <Bar dataKey="v" fill="var(--color-v)" radius={[3, 3, 0, 0]} maxBarSize={8} isAnimationActive={false}>
+            {rows.map((r, i) => (
+              <Cell key={i} fill={r.flag ? "var(--run)" : "var(--color-v)"} />
+            ))}
+          </Bar>
         </BarChart>
       </ChartContainer>
     </figure>
@@ -186,20 +226,30 @@ function Row({
   failedOnly?: boolean;
 }) {
   const target = repo && job ? latestJob(repo, job, failedOnly) : null;
-  const base = "flex w-full justify-between gap-4 py-2.5 text-left text-[13px]";
+  // A fixed figure column, so the bars on every row end at the same place; the last slot shows
+  // which rows open a log, and stays empty on the ones that cannot.
+  const base =
+    "grid w-full grid-cols-[minmax(0,1fr)_9rem_1rem] items-start gap-4 py-2.5 text-left text-[13px] [&>*:nth-child(2)]:min-w-0";
   return (
     <li className="border-t first:border-t-0 first:[&>*]:pt-0 last:[&>*]:pb-0">
       {target ? (
         <button
           type="button"
           title="Open the latest log"
-          className={cn(base, "-mx-2 w-[calc(100%+1rem)] rounded-md px-2 hover:bg-accent")}
+          className={cn(base, "group -mx-2 w-[calc(100%+1rem)] rounded-md px-2 hover:bg-accent")}
           onClick={() => openLog(target)}
         >
           {children}
+          <ScrollText
+            aria-hidden="true"
+            className="mt-0.5 size-3.5 text-muted-foreground/60 transition-colors group-hover:text-foreground"
+          />
         </button>
       ) : (
-        <div className={base}>{children}</div>
+        <div className={base}>
+          {children}
+          <span />
+        </div>
       )}
     </li>
   );
@@ -215,7 +265,7 @@ function Flaky({ ins, now }: { ins: Data; now: number }) {
             <b>{repoName(f.repo)}</b> · {f.name}
             {f.step && <div className="text-xs text-muted-foreground">usually fails at {f.step}</div>}
           </div>
-          <div className="grid justify-items-end gap-0.5 text-xs whitespace-nowrap">
+          <div className="grid justify-items-end gap-0.5 text-right text-xs">
             <span className="text-[13px] tabular-nums">
               {f.flakyCommits} of {f.commits}
             </span>
@@ -243,7 +293,7 @@ function Steps({ ins }: { ins: Data }) {
               </div>
               <Progress value={(s.p50 / top) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" />
             </div>
-            <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
+            <div className="grid content-start justify-items-end gap-0.5 text-right text-xs">
               <span className="text-[13px] tabular-nums">{dur(s.p50)}</span>
               {moved ? (
                 <span>
@@ -266,19 +316,36 @@ function Steps({ ins }: { ins: Data }) {
 /** Typical wait by hour of day: one hue, darker for longer. */
 function Hours({ ins }: { ins: Data }) {
   const top = Math.max(0, ...ins.hours.map((h) => (Number.isFinite(h.waitP50) ? h.waitP50 : 0)));
+  // One tab stop for the whole day; the arrow keys walk the hours (each one's tooltip follows focus).
+  const [at, setAt] = useState(0);
+  const move = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: 23 }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    const next = Math.max(0, Math.min(23, to));
+    setAt(next);
+    (e.currentTarget.children[next] as HTMLElement | undefined)?.focus();
+  };
   return (
     <>
-      <div className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-0.5">
+      <div
+        role="toolbar"
+        aria-label="Typical wait by hour of day. Use the arrow keys to move between hours."
+        onKeyDown={move}
+        className="grid grid-cols-[repeat(24,minmax(0,1fr))] gap-0.5"
+      >
         {ins.hours.map((h) => {
           const lvl = h.jobs && top > 0 && Number.isFinite(h.waitP50) ? 12 + Math.round((h.waitP50 / top) * 88) : 0;
           const text = `${String(h.hour).padStart(2, "0")}:00`;
+          const i = ins.hours.indexOf(h);
           return (
             <Tooltip key={h.hour}>
               <TooltipTrigger asChild>
                 <i
                   role="img"
-                  // biome-ignore lint/a11y/noNoninteractiveTabindex: focus is how the keyboard reaches each hour's tooltip
-                  tabIndex={0}
+                  // Focus is how the keyboard reaches each hour's tooltip.
+                  tabIndex={i === at ? 0 : -1}
+                  onFocus={() => setAt(i)}
                   aria-label={`${text}, ${h.jobs ? `typical wait ${dur(h.waitP50)}` : "no jobs"}`}
                   className="h-7 rounded-[3px] ring-inset data-[empty=true]:ring-1 data-[empty=true]:ring-border"
                   data-empty={!h.jobs}
@@ -325,7 +392,7 @@ function Usage({ ins }: { ins: Data }) {
         <TableHeader className="bg-muted/50">
           <TableRow className="hover:bg-transparent">
             <TableHead className="pl-4">Job</TableHead>
-            <TableHead className="text-right">Typical CPU</TableHead>
+            <TableHead className="hidden text-right @lg/main:table-cell">Typical CPU</TableHead>
             <TableHead className="text-right">Peak CPU</TableHead>
             <TableHead className="text-right">Peak memory</TableHead>
             <TableHead className="pr-4 text-right">Runs</TableHead>
@@ -337,7 +404,7 @@ function Usage({ ins }: { ins: Data }) {
               <TableCell className="pl-4">
                 <b>{repoName(u.repo)}</b> · {u.name}
               </TableCell>
-              <TableCell className="text-right">{cores(u.cpuAvg)} cores</TableCell>
+              <TableCell className="hidden text-right @lg/main:table-cell">{cores(u.cpuAvg)} cores</TableCell>
               <TableCell className="text-right">{cores(u.cpuPeak)} cores</TableCell>
               <TableCell className="text-right">{(u.memPeak / 2 ** 30).toFixed(1)} GB</TableCell>
               <TableCell className="pr-4 text-right">{u.runs}</TableCell>
@@ -391,17 +458,25 @@ function Health({ samples, now }: { samples: Sample[]; now: number }) {
         <div className="grid gap-6 @3xl/main:grid-cols-2">
           <Bars
             title="Highest load per core, by hour"
-            rows={hours.map((h) => ({ label: h.label, v: h.load, note: note(h) }))}
+            rows={hours.map((h) => ({ label: h.label, v: h.load, note: note(h), flag: h.under }))}
             fmt={(x) => x.toFixed(1)}
             none="not watched"
+            limit={{ y: 1, label: "1 per core" }}
           />
           <Bars
             title="Highest temperature, by hour"
-            rows={hours.map((h) => ({ label: h.label, v: h.temp, note: note(h) }))}
+            rows={hours.map((h) => ({ label: h.label, v: h.temp, note: note(h), flag: h.under }))}
             fmt={(x) => `${Math.round(x)}°`}
             none="not watched"
+            limit={{ y: 80, label: "soft limit" }}
           />
         </div>
+        {under > 0 && (
+          <div className="mt-3 flex items-center gap-2 text-[11px] text-muted-foreground">
+            <i aria-hidden="true" className="size-2 rounded-[2px] bg-run" />
+            an hour the host reported under-voltage
+          </div>
+        )}
         <p className="mt-4 text-xs text-muted-foreground">
           In the {watched} hour{watched === 1 ? "" : "s"} watched: k3s restarted{" "}
           <b className={restarts ? "text-fail-ink" : "text-foreground"}>
@@ -438,7 +513,7 @@ function FixFirst({ list }: { list: Fix[] }) {
                 {/* The cost of each against the costliest, so the ranking reads at a glance. */}
                 <Progress value={(g.lostMs / list[0].lostMs) * 100} className="mt-1.5 h-1 [&>div]:bg-chart-1" />
               </div>
-              <div className="grid content-start justify-items-end gap-0.5 text-xs whitespace-nowrap">
+              <div className="grid content-start justify-items-end gap-0.5 text-right text-xs">
                 <span className="text-[13px] tabular-nums">{dur(g.lostMs)} of bay time</span>
                 <span className="text-muted-foreground">
                   {g.count} failure{g.count === 1 ? "" : "s"}
@@ -467,6 +542,29 @@ function MoreBays({
   if (!bays) return <Empty>Waiting for the cluster to say how many bays it has.</Empty>;
   const rows = [bays, bays + 1, bays + 2].map((n) => ({ n, ...replay(history, n, now, { nodeMem: nodeMem || NaN }) }));
   if (rows[0].jobs < 10) return <Empty>This needs at least ten finished jobs in history.</Empty>;
+  // What jobs really waited, start to finish: the replay only counts waiting for a free bay.
+  const since = now - 30 * 864e5;
+  const real = history
+    .flatMap((r) => (r.created && r.started && r.created >= since ? [r.started - r.created] : []))
+    .sort((a, b) => a - b);
+  const measured = real.length ? real[Math.floor(real.length / 2)] : NaN;
+  // When no job ever waited for a bay, three identical rows of zeros say less than one sentence.
+  const same = rows.every((r) => r.waitP90 === rows[0].waitP90 && r.memOver === rows[0].memOver);
+  if (same && rows[0].waitP90 < 1000)
+    return (
+      <Card className="px-5 py-4 text-[13px]">
+        <p>
+          With {bays} bay{bays === 1 ? "" : "s"}, none of the last {rows[0].jobs} jobs had to wait for a free one, so
+          more bays would not shorten waits.
+          {Number.isFinite(measured) && measured >= 1000 && (
+            <span className="text-muted-foreground">
+              {" "}
+              The typical wait of {dur(measured)} is GitHub and the runner getting a job started.
+            </span>
+          )}
+        </p>
+      </Card>
+    );
   return (
     <Card className="gap-0 overflow-hidden py-0">
       <Table>
@@ -474,8 +572,13 @@ function MoreBays({
           <TableRow className="hover:bg-transparent">
             <TableHead className="pl-4">Bays</TableHead>
             <TableHead className="text-right">Typical wait</TableHead>
-            <TableHead className="text-right">Slowest 10% wait</TableHead>
-            <TableHead className="pr-4 text-right">Starts over the node's memory</TableHead>
+            <TableHead className="hidden text-right @lg/main:table-cell">Slowest 10% wait</TableHead>
+            <TableHead
+              className="pr-4 text-right"
+              title="Job starts at which the jobs running together needed more memory than the node has"
+            >
+              Over memory
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -483,10 +586,15 @@ function MoreBays({
             <TableRow key={r.n} className="h-11 tabular-nums">
               <TableCell className="pl-4">
                 <b>{r.n}</b>
-                {i === 0 && <span className="text-muted-foreground"> · as now</span>}
+                {i === 0 && (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    · as now{Number.isFinite(measured) ? `, really waited ${dur(measured)}` : ""}
+                  </span>
+                )}
               </TableCell>
               <TableCell className="text-right">{dur(r.waitP50)}</TableCell>
-              <TableCell className="text-right">{dur(r.waitP90)}</TableCell>
+              <TableCell className="hidden text-right @lg/main:table-cell">{dur(r.waitP90)}</TableCell>
               <TableCell className={`pr-4 text-right ${r.memOver > 0.05 ? "text-fail-ink" : ""}`}>
                 {pct(r.memOver)}
               </TableCell>
@@ -646,25 +754,7 @@ export function Insights({ bays, nodeMem }: { bays: number; nodeMem: number }) {
   }, [attempt]);
   if (!view) {
     // The same shape as the screen, so nothing jumps when the numbers arrive.
-    return (
-      <>
-        <div className="grid grid-cols-2 gap-4 @4xl/main:grid-cols-4">
-          {Array.from({ length: 4 }, (_, i) => (
-            <Card key={i} className="gap-2 py-5">
-              <CardHeader>
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-8 w-20" />
-              </CardHeader>
-            </Card>
-          ))}
-        </div>
-        <Card>
-          <CardContent>
-            <Skeleton className="h-40 w-full" />
-          </CardContent>
-        </Card>
-      </>
-    );
+    return <InsightsLoading />;
   }
   if ("failed" in view) {
     return (

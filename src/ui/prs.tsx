@@ -7,13 +7,13 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago, dur } from "../format.js";
 import { ActionButton, ExtLink, KeyHint, KIND_FILL, KIND_INK, label } from "./bits";
 import { type Change, groupChanges, type Run } from "./changes";
+import { RowsLoading } from "./loading";
 import { JobRow } from "./repos";
 import { setFollowed, setPrs, tauri, togglePr, useStore } from "./store";
 import type { Job, Model } from "./types";
@@ -270,7 +270,7 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
           <KeyHint show={!search} />
         </div>
         {/* On a narrow window the filters scroll sideways rather than spill off the edge. */}
-        <div className="max-w-full overflow-x-auto [scrollbar-width:none]">
+        <div className="max-w-full overflow-x-auto [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none] sm:[mask-image:none]">
           <ToggleGroup
             type="single"
             variant="outline"
@@ -295,30 +295,26 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
       </div>
       <Card className="gap-0 overflow-hidden py-0">
         {m.loading ? (
-          <ul>
-            {Array.from({ length: 6 }, (_, i) => (
-              <li key={i} className="border-t px-4 py-4 first:border-t-0">
-                <Skeleton className="h-4 w-2/3" />
-                <Skeleton className="mt-2 h-3 w-1/3" />
-              </li>
-            ))}
-          </ul>
+          <RowsLoading />
         ) : shown.length ? (
           <ul>
             {shown.map((c, i) => (
               <Fragment key={c.key}>
                 {grouped && (i === 0 || part(shown[i - 1]) !== part(c)) && (
+                  // A heading a screen reader can jump between, as well as a band to the eye.
                   <li
-                    aria-hidden="true"
                     className={cn(
                       "flex items-center gap-2 border-t bg-muted/40 px-4 py-1.5 text-xs font-medium text-muted-foreground first:border-t-0",
                       part(c) === 0 && "text-fail-ink",
                     )}
                   >
-                    {PARTS[part(c)]}
-                    <span className="font-normal tabular-nums opacity-70">
-                      {ordered.filter((x) => part(x) === part(c)).length}
-                    </span>
+                    <h3>
+                      {PARTS[part(c)]}
+                      <span className="ml-2 font-normal tabular-nums opacity-70">
+                        <span className="sr-only">, </span>
+                        {ordered.filter((x) => part(x) === part(c)).length}
+                      </span>
+                    </h3>
                   </li>
                 )}
                 <ChangeRow c={c} now={now} stale={stale} followed={followed === c.key} />

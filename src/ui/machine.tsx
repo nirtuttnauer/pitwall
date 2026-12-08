@@ -3,7 +3,7 @@
 // samples Pitwall keeps (one a minute, 30 days). Laid out after Beszel's system page. A graph
 // holds one measure, or two of the same unit on one scale (network in and out), never two scales.
 
-import { Cpu, Gauge, HardDrive, MemoryStick, Server, Thermometer, Timer, Zap } from "lucide-react";
+import { Boxes, Clock, Cpu, HardDrive, MemoryStick, Server, Thermometer, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -560,7 +560,7 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
                 {T.host && T.host !== (v?.hostname ?? host?.name) ? ` via ${T.host}` : ""}
               </Fact>
               {Number.isFinite(v?.uptime) && (
-                <Fact icon={<Timer />} title="Uptime">
+                <Fact icon={<Clock />} title="Uptime">
                   up {uptime(v?.uptime ?? 0)}
                 </Fact>
               )}
@@ -692,7 +692,7 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
           top={85}
         />
         <Meter
-          icon={<Gauge />}
+          icon={<Boxes />}
           label="Runner pods"
           value={String(pods)}
           fill={T.slots ? pods / T.slots : undefined}

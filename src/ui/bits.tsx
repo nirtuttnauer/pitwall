@@ -1,7 +1,7 @@
 // Small pieces every screen uses: status badges, external links, job action buttons.
 
 import { CircleStop, RotateCw, ScrollText } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject, useEffect } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -292,4 +292,34 @@ export function Notice({
       </div>
     </div>
   );
+}
+
+/**
+ * A strip of many small controls (a timeline lane) is one tab stop: the arrow keys, Home and End
+ * move along it. Mark each strip with data-lane and give it onKeyDown={moveInLane}.
+ */
+export function useLanes(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    for (const lane of ref.current?.querySelectorAll<HTMLElement>("[data-lane]") ?? []) {
+      const items = [...lane.querySelectorAll<HTMLElement>("a, button")];
+      // The one last moved to keeps the stop; otherwise the latest job, at the right.
+      const keep = items.find((i) => i.dataset.current === "true") ?? items[items.length - 1];
+      for (const i of items) i.tabIndex = i === keep ? 0 : -1;
+    }
+  });
+}
+export function moveInLane(e: KeyboardEvent<HTMLElement>) {
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>("a, button")];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: items.length - 1 } as Record<string, number>)[
+    e.key
+  ];
+  if (at < 0 || to === undefined) return;
+  e.preventDefault();
+  const next = items[Math.max(0, Math.min(items.length - 1, to))];
+  for (const i of items) {
+    i.tabIndex = i === next ? 0 : -1;
+    i.dataset.current = String(i === next);
+  }
+  next.focus();
 }

@@ -18,6 +18,7 @@ import { Legend, Notice, Section } from "./bits";
 import { isStale, STALE_MS, useNow } from "./clock";
 import { LogDialog } from "./dialogs";
 import { Insights } from "./insights";
+import { MachineLoading, NowLoading, PrsLoading, QueueLoading } from "./loading";
 import { buildModel } from "./logic";
 import { MachineScreen } from "./machine";
 import { PullRequestsScreen } from "./prs";
@@ -178,7 +179,7 @@ function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?
           </Button>
         )}
       </div>
-      {m && <Queue m={m} now={now} />}
+      {m ? <Queue m={m} now={now} /> : <QueueLoading />}
     </>
   );
 }
@@ -232,14 +233,25 @@ export function App() {
   return (
     <TooltipProvider delayDuration={80}>
       <SidebarProvider className="h-svh" style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
+        {/* Nine controls sit before the screen; one Tab and Enter skips them. */}
+        <a
+          href="#content"
+          className="sr-only rounded-md bg-background px-3 py-2 text-sm font-medium shadow-md focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
+        >
+          Skip to content
+        </a>
         <AppSidebar s={s} m={m} now={now} />
         <SidebarInset className="min-w-0 overflow-hidden">
           <Header s={s} m={m} now={now} />
           <div className="flex min-h-0 flex-1">
-            <div id="content" className="@container/main min-w-0 flex-1 overflow-y-auto">
+            <div id="content" tabIndex={-1} className="@container/main min-w-0 flex-1 overflow-y-auto outline-none">
               <div
                 key={s.screen}
-                className="screen-in mx-auto grid w-full max-w-[1160px] grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6"
+                className={cn(
+                  "screen-in mx-auto grid w-full grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6",
+                  // The chart screens use a wide window; the lists keep a readable measure.
+                  s.screen === "insights" || s.screen === "machine" ? "max-w-[1440px]" : "max-w-[1160px]",
+                )}
               >
                 {alerts.map((a, i) => (
                   <Notice key={i} tone={a.tone} title={a.text} />
@@ -252,11 +264,21 @@ export function App() {
                     nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))}
                   />
                 ) : s.screen === "machine" ? (
-                  m && <MachineScreen m={m} now={now} />
+                  m ? (
+                    <MachineScreen m={m} now={now} />
+                  ) : (
+                    <MachineLoading />
+                  )
                 ) : s.screen === "prs" ? (
-                  m && <PullRequestsScreen m={m} now={now} />
+                  m ? (
+                    <PullRequestsScreen m={m} now={now} />
+                  ) : (
+                    <PrsLoading />
+                  )
+                ) : m ? (
+                  <NowScreen s={s} m={m} now={now} />
                 ) : (
-                  m && <NowScreen s={s} m={m} now={now} />
+                  <NowLoading />
                 )}
               </div>
             </div>

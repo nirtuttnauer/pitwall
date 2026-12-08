@@ -1,7 +1,7 @@
 // The sidebar: the screens, then at the bottom the connections with each node's vitals,
 // an update when there is one, and Settings.
 
-import { ChartColumn, Download, Gauge, GitPullRequest, Keyboard, Server, Settings, X } from "lucide-react";
+import { Activity, ChartColumn, Download, GitPullRequest, Keyboard, Server, Settings, X } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,13 +30,17 @@ import { MOD } from "./shortcuts";
 import { installUpdate, openMachine, openSettings, type State, setScreen, setShortcutsOpen, tauri } from "./store";
 import type { Model } from "./types";
 
+/** A connection's state, by shape as well as colour: a filled dot, a hollow ring while connecting, a ring with a slash when down. */
 function Dot({ state }: { state: "ok" | "bad" | "wait" }) {
   return (
     <i
       aria-hidden="true"
       className={cn(
-        "size-2 shrink-0 rounded-full",
-        state === "ok" ? "bg-pass" : state === "bad" ? "bg-fail" : "bg-idle/50",
+        "relative size-2 shrink-0 rounded-full",
+        state === "ok" && "bg-pass",
+        state === "wait" && "animate-pulse ring-[1.5px] ring-idle ring-inset",
+        state === "bad" &&
+          "ring-[1.5px] ring-fail ring-inset after:absolute after:top-1/2 after:left-[-1px] after:h-[1.5px] after:w-[10px] after:-rotate-45 after:bg-fail",
       )}
     />
   );
@@ -116,7 +120,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
             <SidebarMenu>
               <SidebarMenuItem>
                 <SidebarMenuButton isActive={s.screen === "now"} title="Now (1)" onClick={go(() => setScreen("now"))}>
-                  <Gauge />
+                  <Activity />
                   Now
                 </SidebarMenuButton>
               </SidebarMenuItem>
@@ -144,7 +148,8 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                 </SidebarMenuButton>
               </SidebarMenuItem>
               {/* The machine page is a screen of its own, not only a place the connections below lead to. */}
-              {(m?.targets.length ?? 0) > 0 && (
+              {/* Kept in place while loading, so the list does not shift once the targets are known. */}
+              {(!m || m.targets.length > 0) && (
                 <SidebarMenuItem>
                   <SidebarMenuButton
                     isActive={s.screen === "machine"}
@@ -174,7 +179,20 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
               >
                 <Dot state={l.state} />
                 <span className="truncate">{l.name}</span>
-                <span className="sr-only">: {WORD[l.state]}</span>
+                {/* Trouble is spelled out; "connected" is the quiet default and only read aloud. */}
+                {l.state === "ok" ? (
+                  <span className="sr-only">: {WORD[l.state]}</span>
+                ) : (
+                  <span
+                    className={cn(
+                      "ml-auto shrink-0 text-[11px]",
+                      l.state === "bad" ? "text-fail-ink" : "text-sidebar-foreground/60",
+                    )}
+                  >
+                    <span className="sr-only">: </span>
+                    {WORD[l.state]}
+                  </span>
+                )}
               </div>
             );
             const target = l.target;
