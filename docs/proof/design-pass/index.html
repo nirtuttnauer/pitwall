@@ -39,8 +39,22 @@
 <main>
   <header>
     <h1>Pitwall design pass: before and after</h1>
-    <p>Two design passes that bring Now, Pull requests, Insights, Settings and the sidebar up to the Machine health page restyled in #13. The look stays the same: warm neutrals, the same cards and tokens. The first pass unified hierarchy, tiles and motion. The second reworks layout and information: node headers on Now, an attention-ordered pull request list, Machine health in the navigation, and calmer settings, queue and dialog states. Screenshots use the demo data, from <code>origin/main</code> (before) and this branch (after), in the browser version and the desktop app, light and dark.</p>
+    <p>Three design passes that bring Now, Pull requests, Insights, Settings and the sidebar up to the Machine health page restyled in #13. The look stays the same: warm neutrals, the same cards and tokens. The first pass unified hierarchy, tiles and motion. The second reworks layout and information: node headers on Now, an attention-ordered pull request list, Machine health in the navigation, and calmer settings, queue and dialog states. The third makes the app hold up at the edges: narrow windows, the first second before data arrives, the keyboard, and Insights' charts. Screenshots use the demo data, from <code>origin/main</code> (before) and this branch (after), in the browser version and the desktop app, light and dark.</p>
   </header>
+
+  <section class="card">
+    <h2>Third pass: what changed, and which tool informed it</h2>
+    <ul>
+      <li><b>The queue remembers itself on each screen.</b> Closing it on Now and opening it on Insights sticks, across reloads. It starts open on Now and Pull requests, where it is the point, and closed beside the Insights and Machine health charts; anyone who closed it in an earlier version keeps that choice until they pick one on a screen. As a drawer on narrower windows it still starts closed. <span class="tool">Brief</span></li>
+      <li><b>A slide-out sidebar below 1024px.</b> Between 768 and 1024px the sidebar used to stay docked and squeeze the page (see “Narrow window”, before); now it slides out over the page from the toggle, which says “Show the sidebar” or “Hide the sidebar”. Escape, a click on the page behind it, its own close button or choosing a screen put it away, and focus goes back to the toggle. It eases in over 400ms and out over 350ms on the motion tokens, with no motion under reduced motion. The same code runs in the desktop window. <span class="tool">Transitions</span><span class="tool">Impeccable audit</span></li>
+      <li><b>Every screen has a shape while it loads.</b> Now, Pull requests, Machine health and the queue were blank until the first answer from the server; they now show their own cards and rows in grey, and the Machine health link stays in the sidebar instead of popping in. Insights' skeleton uses the screen's real grid, so nothing jumps. The log loads as grey lines. <span class="tool">Impeccable critique</span></li>
+      <li><b>Insights charts read like the Machine health charts.</b> A y axis with short labels (100%, 5m), a dashed grid and the same blue. Load and temperature draw their limits (“1 per core”, “soft limit”) and under-voltage hours turn amber, with a legend. Pass rate tops out at 100%. Fix-first and slowest-step bars end at one line, and a log icon marks the rows that open a log. “More bays?” no longer shows three identical rows of zeros: when no job ever waited for a bay, it says so in a sentence and says what the measured wait is made of. <span class="tool">Impeccable critique</span><span class="tool">Refero</span></li>
+      <li><b>The keyboard reaches the page quickly.</b> A “Skip to content” link; one tab stop per timeline lane and for the hour strip, with the arrow keys moving inside (they used to be 20 and 24 stops); charts are announced as one labelled picture with their range and highest value; the screen links carry <code>aria-current</code>; the pull request groups are headings. The shortcuts list shows its keys as key chips. <span class="tool">Impeccable audit</span></li>
+      <li><b>Narrow and wide windows.</b> Pull request job rows put their run time, wait and age under the name when the columns do not fit; the log's header wraps instead of cutting the failing step, and its search stays on small windows; stat titles wrap; secondary table columns step aside; the filter bar fades at its edge; the timeline thins its hour labels. Insights and Machine health use up to 1440px on wide windows. <span class="tool">Impeccable critique</span><span class="tool">Nicelydone</span></li>
+      <li><b>State not by colour alone, one icon per idea.</b> A connection that is down shows a slashed ring and “not reachable”, one that is connecting a hollow ring and “connecting”. Now has its own icon (it shared the gauge with runner pods), runner pods use boxes, and uptime a clock (it shared the timer with run time). <span class="tool">Impeccable critique</span></li>
+    </ul>
+    <p class="note" style="margin-top:12px">Knowns UI was not needed this pass either (1 search in total across the three passes). Impeccable's detector reports no findings. New tests in <code>test/layout.test.js</code> cover the per-screen queue memory and the sidebar's open and close rules.</p>
+  </section>
 
   <section class="card">
     <h2>Second pass: what changed, and which tool informed it</h2>
@@ -70,27 +84,28 @@
   <fieldset class="controls"><legend class="sr">Choose what to compare</legend>
     <div class="seg" id="build"><button type="button" aria-pressed="true" data-v="web">Browser</button><button type="button" aria-pressed="false" data-v="desktop">Desktop app</button></div>
     <div class="seg" id="theme"><button type="button" aria-pressed="true" data-v="light">Light</button><button type="button" aria-pressed="false" data-v="dark">Dark</button></div>
-    <div class="seg" id="screen"><button type="button" aria-pressed="true" data-v="now">Now</button><button type="button" aria-pressed="false" data-v="prs">Pull requests</button><button type="button" aria-pressed="false" data-v="insights">Insights</button><button type="button" aria-pressed="false" data-v="machine">Machine health</button><button type="button" aria-pressed="false" data-v="settings">Settings</button><button type="button" aria-pressed="false" data-v="addrepo">Add repo dialog</button></div>
+    <div class="seg" id="screen"><button type="button" aria-pressed="true" data-v="now">Now</button><button type="button" aria-pressed="false" data-v="prs">Pull requests</button><button type="button" aria-pressed="false" data-v="insights">Insights</button><button type="button" aria-pressed="false" data-v="machine">Machine health</button><button type="button" aria-pressed="false" data-v="settings">Settings</button><button type="button" aria-pressed="false" data-v="addrepo">Add repo dialog</button><button type="button" aria-pressed="false" data-v="narrow">Narrow window</button><button type="button" aria-pressed="false" data-v="narrowopen">Narrow, sidebar open</button><button type="button" aria-pressed="false" data-v="loading">Loading</button></div>
   </fieldset>
 
   <section class="pair" aria-live="polite">
     <figure><figcaption>BEFORE · origin/main</figcaption><img id="before" alt=""></figure>
     <figure><figcaption>AFTER · this branch</figcaption><img id="after" alt=""></figure>
   </section>
-  <p class="note" id="missing" hidden>Settings and the add-repo dialog were captured in the browser only: the desktop captures preset the screen through saved state, which neither keeps. Showing Now instead.</p>
+  <p class="note" id="missing" hidden>Settings, the add-repo dialog, the narrow window and the loading state were captured in the browser only (the desktop captures preset the screen through saved state and cannot resize the window). The desktop app runs the same page. Showing Now instead.</p>
+  <p class="note" id="narrownote" hidden>At 900px wide, origin/main keeps the sidebar docked beside the page, so there is no slide-out to open; the branch slides it out over the page.</p>
 
   <section class="card">
     <h2>Checks</h2>
-    <p style="margin-bottom:10px"><code>npm run test:js</code> (lint, type-check, web build, Node tests): <span class="ok">107 of 107 passed</span>.</p>
+    <p style="margin-bottom:10px"><code>npm run test:js</code> (lint, type-check, web build, Node tests): <span class="ok">113 of 113 passed</span>.</p>
 <pre>&gt; biome check
-Checked 99 files in 32ms. No fixes applied.
+Checked 102 files in 21ms. No fixes applied.
 &gt; tsc --noEmit
 &gt; vite build
-✓ built in 153ms
+✓ built in 140ms
 &gt; node --test 'test/*.test.js'
-ℹ tests 107
+ℹ tests 113
 ℹ suites 2
-ℹ pass 107
+ℹ pass 113
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0</pre>
@@ -98,11 +113,13 @@ Checked 99 files in 32ms. No fixes applied.
 </main>
 <script>
   const state = { build: "web", theme: "light", screen: "now" };
-  const label = { now: "Now", prs: "Pull requests", insights: "Insights", machine: "Machine health", settings: "Settings", addrepo: "Add repo dialog" };
+  const label = { now: "Now", prs: "Pull requests", insights: "Insights", machine: "Machine health", settings: "Settings", addrepo: "Add repo dialog", narrow: "Narrow window", narrowopen: "Narrow window, sidebar open", loading: "Loading" };
+  const browserOnly = ["settings", "addrepo", "narrow", "narrowopen", "loading"];
   function render() {
     let screen = state.screen;
-    const desktopSettings = state.build === "desktop" && (screen === "settings" || screen === "addrepo");
+    const desktopSettings = state.build === "desktop" && browserOnly.includes(screen);
     document.getElementById("missing").hidden = !desktopSettings;
+    document.getElementById("narrownote").hidden = desktopSettings || screen !== "narrowopen";
     if (desktopSettings) screen = "now";
     const mid = state.build === "desktop" ? "desktop-" : "";
     for (const side of ["before", "after"]) {
