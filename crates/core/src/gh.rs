@@ -1,4 +1,5 @@
-//! GitHub through the `gh` command line tool: the token for API calls, and a job's log.
+//! GitHub through the `gh` command line tool: the token for API calls, a job's log, and the
+//! few POSTs Pitwall makes (rerun a job, cancel a run).
 
 use crate::ssh::{last_line, quiet_command};
 use std::path::Path;
@@ -7,16 +8,21 @@ use std::path::Path;
 pub const LOG_TAIL: usize = 400_000;
 
 /// Apps opened from Finder get a minimal PATH, so look for Homebrew's `gh` directly.
-pub fn gh_path() -> &'static str {
+/// PITWALL_GH names another one (tests use a fake).
+pub fn gh_path() -> String {
+    if let Some(p) = std::env::var_os("PITWALL_GH").filter(|p| !p.is_empty()) {
+        return p.to_string_lossy().into_owned();
+    }
     ["/opt/homebrew/bin/gh", "/usr/local/bin/gh"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .unwrap_or("gh")
+        .to_string()
 }
 
 /// The token from `gh auth token`.
 pub fn token() -> Result<String, String> {
-    let o = quiet_command(gh_path())
+    let o = quiet_command(&gh_path())
         .args(["auth", "token"])
         .output()
         .map_err(|e| format!("Couldn't run gh ({e}). Is the GitHub CLI installed?"))?;
@@ -44,7 +50,7 @@ pub fn job_log(owner: &str, repo: &str, job_id: u64) -> Result<String, String> {
     // older ones don't know the flag, so retry without it.
     let path = format!("repos/{owner}/{repo}/actions/jobs/{job_id}/logs");
     let run = |args: &[&str]| {
-        quiet_command(gh_path())
+        quiet_command(&gh_path())
             .args(args)
             .output()
             .map_err(|e| format!("Couldn't run gh ({e})."))
@@ -63,6 +69,19 @@ pub fn job_log(owner: &str, repo: &str, job_id: u64) -> Result<String, String> {
     }
     let start = o.stdout.len().saturating_sub(LOG_TAIL);
     Ok(String::from_utf8_lossy(&o.stdout[start..]).into_owned())
+}
+
+/// A POST to GitHub's API through `gh` (rerun a job, cancel a run). `path` has no leading slash.
+pub fn post(path: &str) -> Result<(), String> {
+    let o = quiet_command(&gh_path())
+        .args(["api", "--method", "POST", path])
+        .output()
+        .map_err(|e| format!("Couldn't run gh ({e}). Is the GitHub CLI installed?"))?;
+    if o.status.success() {
+        Ok(())
+    } else {
+        Err(last_line(&o.stderr))
+    }
 }
 
 #[cfg(test)]

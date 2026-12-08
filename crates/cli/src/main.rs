@@ -1,0 +1,304 @@
+//! pitwall: Pitwall for scripts and agents. The same Rust core as the desktop app and the
+//! terminal UI, with answers as text or JSON, a few confirmed changes, and an MCP server.
+//!
+//!   pitwall status                 targets, bays, queue and the last six hours
+//!   pitwall jobs --status failed   recent failures, with job and run ids
+//!   pitwall mcp                    an MCP server on stdio, for Claude and other agents
+
+mod mcp;
+mod ops;
+mod text;
+
+use ops::{Change, Pitwall};
+use pitwall_core::{config, poller};
+use serde_json::Value;
+use std::io::{BufRead, IsTerminal, Write};
+use std::path::PathBuf;
+
+const HELP: &str = "\
+pitwall — your self-hosted GitHub Actions runners from the command line, and as an MCP server
+
+USAGE
+  pitwall <command> [options]
+
+LOOK
+  status                    Targets, bays busy/total, the queue, GitHub, the last six hours
+  queue                     Waiting jobs, with when each should start
+  jobs                      Recent jobs, running and queued first
+      --status <s>          all, active, running, queued, failed, passed or cancelled
+      --repo <name>         only this repo (owner/name or name)
+      --limit <n>           at most n jobs (default 25)
+  runners                   Each node's bays: what runs where, for how long
+  repos                     The repos with runners, their pass rate and latest job
+  prs                       Pull requests' runs: passing, failing or running
+  health                    The hosts' vitals and each node's CPU and memory use
+  log <job-id>              The end of a job's log (live while it runs)
+      --lines <n>           lines from the end (default 200, 0 for all)
+
+CHANGE (asks first; --yes to skip, needed when not at a terminal)
+  rerun <job-id>            Rerun a finished job
+  rerun-failed <run-id>     Rerun a finished run's failed jobs
+  cancel <run-id>           Cancel a queued or running run
+  repo add <owner/name>     Give a repo runners on a target
+  repo remove <owner/name>  Take a repo's runners away
+      --target <id>         which target, when there is more than one
+
+AGENTS
+  mcp                       Run as an MCP server on stdio (read-only)
+      --allow-write         also offer rerun, cancel and repo add/remove as tools
+
+OPTIONS
+  --json                    Print JSON instead of text
+  --demo                    Fictional data, nothing to set up (also PITWALL_DEMO=1)
+  --config <file>           The targets to watch (default: see below)
+  --history <file>          Finished-job history for estimates (default: beside the config)
+  -y, --yes                 Don't ask before changing something
+  -h, --help                Show this help
+  -V, --version             Show the version
+
+CONFIG
+  The same config.json the desktop app, browser version and pitwall-tui use. Looked for in
+  order: --config, $PITWALL_CONFIG, $PITWALL_DATA/config.json, the desktop app's config folder
+  (~/.config/dev.pitwall.desktop on Linux, ~/Library/Application Support/dev.pitwall.desktop
+  on macOS), then ./config.json. Like the app, it needs ssh to your targets and `gh auth login`.
+
+MCP
+  claude mcp add pitwall -- pitwall mcp
+";
+
+#[derive(Default)]
+struct Args {
+    command: Vec<String>,
+    json: bool,
+    demo: bool,
+    yes: bool,
+    allow_write: bool,
+    config: Option<PathBuf>,
+    history: Option<PathBuf>,
+    status: Option<String>,
+    repo: Option<String>,
+    target: Option<String>,
+    limit: Option<usize>,
+    lines: Option<usize>,
+}
+
+fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
+    let mut a = Args {
+        demo: std::env::var("PITWALL_DEMO").is_ok_and(|v| !v.is_empty() && v != "0"),
+        ..Args::default()
+    };
+    let mut it = raw;
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
+        let number = |name: &str, v: String| {
+            v.parse::<usize>()
+                .map_err(|_| format!("{name} takes a whole number"))
+        };
+        match arg.as_str() {
+            "--json" => a.json = true,
+            "--demo" => a.demo = true,
+            "-y" | "--yes" => a.yes = true,
+            "--allow-write" => a.allow_write = true,
+            "--config" => a.config = Some(value("--config")?.into()),
+            "--history" => a.history = Some(value("--history")?.into()),
+            "--status" => a.status = Some(value("--status")?),
+            "--repo" => a.repo = Some(value("--repo")?),
+            "--target" => a.target = Some(value("--target")?),
+            "--limit" => a.limit = Some(number("--limit", value("--limit")?)?),
+            "--lines" => a.lines = Some(number("--lines", value("--lines")?)?),
+            "-h" | "--help" | "help" => {
+                print!("{HELP}");
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("pitwall {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            s if s.starts_with('-') => return Err(format!("unknown option {s:?} (see --help)")),
+            _ => a.command.push(arg),
+        }
+    }
+    Ok(a)
+}
+
+fn open(args: &Args) -> Result<Pitwall, String> {
+    if args.demo {
+        return Ok(Pitwall::demo());
+    }
+    let path = config::resolve(args.config.clone());
+    let cfg = config::load(&path)?;
+    config::validate(&cfg).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !cfg.targets.iter().any(|t| t.enabled) {
+        return Err(format!(
+            "no targets in {}. Add one in the desktop app or the browser version's settings, \
+             point --config at a config.json, or try --demo.",
+            path.display()
+        ));
+    }
+    let history = std::fs::read_to_string(
+        args.history
+            .clone()
+            .unwrap_or_else(|| path.with_file_name("history.jsonl")),
+    )
+    .map(|t| poller::parse_history(&t))
+    .unwrap_or_default();
+    Ok(Pitwall::live(cfg, history))
+}
+
+/// A positive id from the command line.
+fn id_arg(v: Option<&String>, what: &str) -> Result<u64, String> {
+    v.and_then(|s| s.parse::<u64>().ok())
+        .filter(|n| *n > 0)
+        .ok_or(format!("give a {what} (see --help)"))
+}
+
+/// Ask before a change, unless --yes. Without a terminal to ask at, refuse.
+fn confirm(change: &Change, yes: bool) -> Result<(), String> {
+    if yes {
+        return Ok(());
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(format!(
+            "{}? Not changed: add --yes to do this without a prompt.",
+            change.describe()
+        ));
+    }
+    eprint!("{}? [y/N] ", change.describe());
+    let _ = std::io::stderr().flush();
+    let mut answer = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if matches!(answer.trim(), "y" | "Y" | "yes") {
+        Ok(())
+    } else {
+        Err("Nothing changed.".into())
+    }
+}
+
+fn run(args: Args) -> Result<(), String> {
+    let cmd: Vec<&str> = args.command.iter().map(String::as_str).collect();
+    let Some(&first) = cmd.first() else {
+        print!("{HELP}");
+        return Ok(());
+    };
+    let mut p = open(&args)?;
+    if first == "mcp" {
+        let mut server = mcp::Server::new(
+            p.in_background(),
+            args.allow_write,
+            Box::new(std::io::stdout()),
+        );
+        server.run(std::io::stdin().lock());
+        return Ok(());
+    }
+    let demo = p.is_demo();
+    let (value, draw): (Value, fn(&Value) -> String) = match first {
+        "status" => (ops::status(&p.snapshot(), demo), text::status),
+        "queue" => (ops::queue(&p.snapshot()), text::queue),
+        "jobs" => (
+            ops::jobs(
+                &p.snapshot(),
+                args.status.as_deref().unwrap_or("all"),
+                args.repo.as_deref(),
+                args.limit.unwrap_or(25).max(1),
+            )?,
+            text::jobs,
+        ),
+        "runners" => (ops::runners(&p.snapshot()), text::runners),
+        "repos" => (ops::repos(&p.snapshot()), text::repos),
+        "prs" => (ops::prs(&p.snapshot()), text::prs),
+        "health" => (ops::health(&p.snapshot()), text::health),
+        "log" => (
+            p.log(
+                id_arg(args.command.get(1), "job id")?,
+                args.lines.unwrap_or(200),
+            )?,
+            text::log,
+        ),
+        "rerun" | "rerun-failed" | "cancel" | "repo" => {
+            let change = match first {
+                "rerun" => p.check_rerun_job(id_arg(args.command.get(1), "job id")?)?,
+                "rerun-failed" => p.check_rerun_failed(id_arg(args.command.get(1), "run id")?)?,
+                "cancel" => p.check_cancel_run(id_arg(args.command.get(1), "run id")?)?,
+                _ => {
+                    let op = match cmd.get(1) {
+                        Some(&"add") => "add",
+                        Some(&"remove") => "remove",
+                        _ => return Err("repo add <owner/name> or repo remove <owner/name>".into()),
+                    };
+                    let repo = cmd.get(2).ok_or("give the repo as owner/name")?;
+                    p.check_repo(op, repo, args.target.as_deref())?
+                }
+            };
+            confirm(&change, args.yes)?;
+            let quiet = args.json;
+            let mut v = p.apply(&change, move |line| {
+                if !quiet {
+                    eprintln!("  {line}");
+                }
+            })?;
+            v["change"] = change.describe().into();
+            (v, text::done)
+        }
+        other => return Err(format!("unknown command {other:?} (see --help)")),
+    };
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).expect("JSON serializes")
+        );
+    } else {
+        print!("{}", draw(&value));
+    }
+    Ok(())
+}
+
+fn main() {
+    let args = match parse_args(std::env::args().skip(1)) {
+        Ok(a) => a,
+        Err(e) => {
+            eprintln!("pitwall: {e}");
+            std::process::exit(2);
+        }
+    };
+    if let Err(e) = run(args) {
+        eprintln!("pitwall: {e}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(s: &str) -> Args {
+        parse_args(s.split_whitespace().map(String::from)).unwrap()
+    }
+
+    #[test]
+    fn options_and_commands() {
+        let a = parse("jobs --status failed --repo api --limit 5 --json");
+        assert_eq!(a.command, ["jobs"]);
+        assert_eq!(a.status.as_deref(), Some("failed"));
+        assert_eq!(a.repo.as_deref(), Some("api"));
+        assert_eq!(a.limit, Some(5));
+        assert!(a.json);
+        let a = parse("repo add acme/web --target pi -y");
+        assert_eq!(a.command, ["repo", "add", "acme/web"]);
+        assert_eq!(a.target.as_deref(), Some("pi"));
+        assert!(a.yes);
+        assert!(parse_args(["--limit".to_string(), "x".into()].into_iter()).is_err());
+        assert!(parse_args(["--bogus".to_string()].into_iter()).is_err());
+        assert!(parse_args(["--repo".to_string()].into_iter()).is_err());
+    }
+
+    #[test]
+    fn ids() {
+        assert_eq!(id_arg(Some(&"42".into()), "job id"), Ok(42));
+        assert!(id_arg(Some(&"0".into()), "job id").is_err());
+        assert!(id_arg(Some(&"-3".into()), "job id").is_err());
+        assert!(id_arg(None, "job id").is_err());
+    }
+}

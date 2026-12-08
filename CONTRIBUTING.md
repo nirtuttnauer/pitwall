@@ -40,13 +40,14 @@ with Actions Runner Controller and a signed-in [GitHub CLI](https://cli.github.c
 ## Running it
 
 Every version has a demo mode with the same fictional data (`src/demo.js` for the page and the
-browser server, `crates/core/src/demo.rs` for the terminal UI). Use it for screenshots.
+browser server, `crates/core/src/demo.rs` for the terminal UI and the CLI). Use it for screenshots.
 
 | Version | Demo | Your targets |
 | ------- | ---- | ------------ |
 | Browser (`server.js`) | `npm run demo`, then open http://localhost:4377 | `npm start` |
 | Desktop app (Tauri) | `PITWALL_DEMO=1 npm run dev` (`PITWALL_DEMO=insights` opens on Insights) | `npm run dev` |
 | Terminal UI | `cargo run --manifest-path crates/Cargo.toml -p pitwall-tui -- --demo` | the same without `--demo` |
+| CLI and MCP server | `cargo run --manifest-path crates/Cargo.toml -p pitwall-cli -- --demo status` (or `mcp`) | the same without `--demo` |
 | Page with hot reload | `npm run dev:web`, alongside a running `npm start` or `npm run demo` | |
 
 Useful knobs:
@@ -57,6 +58,9 @@ Useful knobs:
 - `pitwall-tui --print --size 120x30` draws one frame as plain text and exits, which is the
   quickest way to check a terminal UI change. `--json` prints the collected state, `--help`
   lists the rest, and [crates/tui/README.md](crates/tui/README.md) has the keys.
+- `pitwall --demo <command> --json` shows exactly what the matching MCP tool returns.
+  `PITWALL_SSH=<file>`, `PITWALL_GH=<file>` and `PITWALL_GITHUB_API=<url>` point the Rust core
+  at a fake `ssh`, `gh` and GitHub API; `crates/cli/tests/fake_cluster.rs` uses both, with `test/fake-cluster/`.
 - `npm run build` builds the desktop app for your platform into `src-tauri/target/`.
 
 ## Project layout
@@ -69,6 +73,7 @@ server.js       the browser version: polls in the background and serves the page
 src-tauri/      the desktop app (Tauri 2): runs the same page, with a few Rust commands
 crates/core/    the shared Rust core: SSH, gh, targets; with `poll`, the poller and model
 crates/tui/     pitwall-tui, the terminal UI, on the shared core
+crates/cli/     pitwall, the command line tool and MCP server, on the shared core
 pi-*.sh         scripts that run on a target host over SSH
 runner-setup/   scripts for the runner side (Actions Runner Controller on k3s)
 test/           Node tests, plus test/fake-cluster (a pretend host, cluster and GitHub)
@@ -95,11 +100,15 @@ In more detail:
 - **The desktop app** (`src-tauri/src/`) exposes a few narrow commands, grouped by file
   (`ssh.rs`, `github.rs`, `config.rs`, `repos.rs`, `records.rs`, `tray.rs`, `updates.rs`);
   `main.rs` only wires them up. SSH, `gh` and config go through `pitwall-core`.
-- **The shared core** (`crates/`) is its own Cargo workspace with `core` and `tui`. The
+- **The shared core** (`crates/`) is its own Cargo workspace with `core`, `tui` and `cli`. The
   desktop app depends on `crates/core` by path, without the `poll` feature, and is not a
   member of that workspace (it keeps its own `Cargo.lock`). Behind `poll`, the core holds a
-  Rust port of `src/poller.js`, `src/model.js` and `src/demo.js` for the terminal UI. If you
-  change how those compute something, mirror it in `crates/core` so the terminal UI agrees.
+  Rust port of `src/poller.js`, `src/model.js` and `src/demo.js` for the terminal UI and the
+  CLI. If you change how those compute something, mirror it in `crates/core` so they agree.
+- **The CLI** (`crates/cli/`) answers each question once, as JSON (`ops.rs`), and both the
+  text output (`text.rs`) and the MCP tools (`mcp.rs`) are drawn from that, so they can't
+  disagree. Anything that changes something is checked against the live state first, asks
+  before acting on the command line, and is an MCP tool only with `--allow-write`.
 - **Remote scripts.** `pi-snapshot.sh` (the cluster, its nodes and the host's vitals as
   one JSON object), `pi-livelog.sh` (a running job's log) and `pi-repo.sh` (add or remove a
   repo's scale set) run on the target over SSH. `server.js` reads them and the Rust side
@@ -114,7 +123,7 @@ Run these before you push. CI runs the same ones.
 
 ```bash
 npm run test:js   # Biome lint, type check, page build, then the Node tests in test/
-cargo test --manifest-path crates/Cargo.toml        # the shared core and the terminal UI
+cargo test --manifest-path crates/Cargo.toml        # the shared core, the terminal UI and the CLI
 cargo test --manifest-path src-tauri/Cargo.toml     # the desktop app (needs Tauri's libraries)
 npm test          # test:js and the desktop app's Rust tests together
 ```
@@ -131,9 +140,10 @@ a real host. `test/registry.test.js` shows how to use it.
 
 [`ci.yml`](.github/workflows/ci.yml) runs on every push to `main` and every pull request:
 
-- **Tests** (Linux): `npm run test:js`, the desktop app's Rust tests, the shared core's and
-  terminal UI's tests, and a `pitwall-tui --demo --print` smoke run.
-- **Windows core and terminal UI**: the core and terminal UI tests on Windows, where the
+- **Tests** (Linux): `npm run test:js`, the desktop app's Rust tests, the shared core's,
+  terminal UI's and CLI's tests (the CLI's run end to end against `test/fake-cluster/`), and
+  `pitwall-tui --demo --print` and `pitwall --demo status` smoke runs.
+- **Windows core and terminal UI**: the core, terminal UI and CLI tests on Windows, where the
   core takes a different SSH path.
 - **macOS app builds**: only when started by hand (Actions › CI › Run workflow, with the box
   ticked).
@@ -175,5 +185,5 @@ Bugs and ideas are welcome as issues; the templates ask for what helps.
 
 Bump the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and
 `crates/Cargo.toml`, then push a `v*` tag. [`release.yml`](.github/workflows/release.yml)
-builds the desktop apps for macOS, Linux and Windows and the terminal UI binaries, and drafts
+builds the desktop apps for macOS, Linux and Windows and the terminal UI and CLI binaries, and drafts
 a GitHub Release with them.

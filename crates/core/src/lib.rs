@@ -11,6 +11,7 @@
 //!   model  — turns that state into bays, the queue with start estimates, and repo summaries (src/model.js)
 //!   demo   — fictional data, so the TUI can be tried without a cluster (src/demo.js)
 //!   format — durations and times as the page writes them (src/format.js)
+//!   logs   — a job's log: the runner pod's while it runs, GitHub's once it finished
 
 pub mod config;
 pub mod gh;
@@ -21,6 +22,8 @@ pub mod ssh;
 pub mod demo;
 #[cfg(feature = "poll")]
 pub mod format;
+#[cfg(feature = "poll")]
+pub mod logs;
 #[cfg(feature = "poll")]
 pub mod model;
 #[cfg(feature = "poll")]

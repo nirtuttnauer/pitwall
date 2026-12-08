@@ -252,6 +252,25 @@ pitwall-tui                         # your targets, from the desktop app's confi
 `pitwall-tui --print` draws the dashboard once as plain text (for scripts or a quick look),
 and `--help` lists the rest. [crates/tui/README.md](crates/tui/README.md) has the details.
 
+**From scripts and agents.** `pitwall` answers the same questions as a command line tool,
+and runs as an [MCP](https://modelcontextprotocol.io) server so Claude (or any MCP client) can
+ask what is queued, why a PR is red, or how hot the Pi is. Same Rust core, same `config.json`:
+
+```bash
+cargo install --path crates/cli     # or download a build from Releases
+pitwall status                      # targets, bays, the queue and the last six hours
+pitwall jobs --status failed        # recent failures, with job and run ids
+pitwall log 123456 --lines 50       # the end of a job's log, live while it runs
+pitwall rerun 123456                # asks first; --yes for scripts
+claude mcp add pitwall -- pitwall mcp
+```
+
+Every command takes `--json`, and `--demo` for fictional data. The MCP server is read-only
+unless started with `pitwall mcp --allow-write`, which adds rerun, cancel and adding or
+removing a repo's runners as tools your client asks about before each call.
+[crates/cli/README.md](crates/cli/README.md) lists the commands and tools, and how to add it
+to Claude Desktop.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.
@@ -274,7 +293,7 @@ The dashboard shows each target's error under its name. Common ones:
 
 ```bash
 npm test          # lint, type-check, build the page, then the JavaScript and Rust tests
-cargo test --manifest-path crates/Cargo.toml   # the shared core and the terminal UI
+cargo test --manifest-path crates/Cargo.toml   # the shared core, the terminal UI and the CLI
 npm run lint      # formatting, import order and lint rules (Biome), without changing anything
 npm run format    # the same, fixing what it can
 ```
@@ -317,10 +336,11 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   `github.rs` (`gh_token`, `job_log`), `config.rs` (`load_config`, `save_config`),
   `records.rs` (`log_load`, `log_append`, `log_save`), `tray.rs` (`update_tray`,
   `open_main`, the menu bar panel) and `updates.rs` (`check_update`, `install_update`)
-- `crates/` — the shared Rust core and the terminal UI. `core/` holds SSH (`ssh.rs`),
+- `crates/` — the shared Rust core, the terminal UI and the CLI. `core/` holds SSH (`ssh.rs`),
   `gh` (`gh.rs`) and the target format (`config.rs`) used by the desktop app, plus, behind
   its `poll` feature, a Rust port of the poller, model and demo data for the terminal UI.
-  `tui/` is `pitwall-tui`, a ratatui frontend on that core
+  `tui/` is `pitwall-tui`, a ratatui frontend on that core; `cli/` is `pitwall`, the
+  command line tool and MCP server
 - `server.js` — the browser version: runs the same poller, serves `dist/`, and saves
   targets and runs actions through `/api/config` and `/api/action` (accepted only from
   this page)

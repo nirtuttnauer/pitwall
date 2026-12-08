@@ -48,10 +48,11 @@ jobs:
             crates
       - name: Rust tests
         run: cargo test --manifest-path src-tauri/Cargo.toml
-      - name: Shared core and terminal UI tests
+      - name: Shared core, terminal UI and CLI tests
         run: |
           cargo test --manifest-path crates/Cargo.toml
           cargo run --quiet --manifest-path crates/Cargo.toml -p pitwall-tui -- --demo --print --size 120x30
+          cargo run --quiet --manifest-path crates/Cargo.toml -p pitwall-cli -- --demo status
 
   # Windows has no ssh connection sharing and flashes a console for every child process,
   # so the shared core takes a different path there. This keeps that path compiling and tested.
@@ -67,6 +68,7 @@ jobs:
           workspaces: crates
       - run: cargo test --manifest-path crates/Cargo.toml
       - run: cargo run --quiet --manifest-path crates/Cargo.toml -p pitwall-tui -- --demo --print --size 120x30
+      - run: cargo run --quiet --manifest-path crates/Cargo.toml -p pitwall-cli -- --demo status
 
   # The macOS build runs only when asked for (Actions › CI › Run workflow, with the box
   # ticked). Releases still build every app (release.yml).

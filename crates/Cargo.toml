@@ -1,9 +1,10 @@
-# The Rust side of Pitwall outside the desktop app: the shared core and the terminal UI.
+# The Rust side of Pitwall outside the desktop app: the shared core, the terminal UI, and the
+# `pitwall` command line tool and MCP server.
 # The desktop app (../src-tauri) uses the core crate by path; it isn't a member here, so
 # its own Cargo.lock and build stay as they were.
 [workspace]
 resolver = "2"
-members = ["core", "tui"]
+members = ["core", "tui", "cli"]
 
 [workspace.package]
 version = "0.2.0"

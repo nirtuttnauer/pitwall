@@ -1,0 +1,987 @@
+//! What `pitwall` can tell and do, shared by the command line and the MCP server. Each
+//! question returns plain JSON (the CLI's `--json`, the MCP tools' results); the CLI draws
+//! its tables from the same values, so the two never disagree.
+
+use pitwall_core::config::Config;
+use pitwall_core::model::{self, JobView, Kind, Model};
+use pitwall_core::poller::{HistoryRecord, Job, Poller, Settings, State};
+use pitwall_core::{demo, gh, logs, now_ms, repos};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// The window the metrics in `status` cover, like the dashboard's default.
+pub const WINDOW_MS: i64 = 6 * 3_600_000;
+
+/// How long a question waits for the first answer from the targets and GitHub.
+const FIRST_POLL: Duration = Duration::from_secs(45);
+
+pub const DEMO_REFUSAL: &str = "This is the demo: nothing is changed.";
+
+/// Where the answers come from: the demo's fictional data, or your targets.
+pub struct Pitwall {
+    demo: bool,
+    config: Config,
+    history: Vec<HistoryRecord>,
+    state: Arc<Mutex<State>>,
+    /// One-shot mode (the CLI): polled once, on the first question.
+    poller: Option<Poller>,
+    /// Background mode (the MCP server): a thread keeps polling; set this to ask again now.
+    refresh: Option<Arc<AtomicBool>>,
+    /// After a change, answers wait for a poll newer than this, so they show the change.
+    fresher_than: Option<i64>,
+}
+
+/// One look at everything: the poller's state and the dashboard model built from it.
+pub struct Snapshot {
+    pub now: i64,
+    pub state: State,
+    pub model: Model,
+}
+
+impl Pitwall {
+    pub fn demo() -> Self {
+        Pitwall {
+            demo: true,
+            config: Config::default(),
+            history: demo::history(now_ms()),
+            state: Arc::new(Mutex::new(State::default())),
+            poller: None,
+            refresh: None,
+            fresher_than: None,
+        }
+    }
+
+    pub fn live(config: Config, history: Vec<HistoryRecord>) -> Self {
+        let poller = Poller::new(config.clone(), Settings::default());
+        Pitwall {
+            demo: false,
+            config,
+            history,
+            state: poller.state.clone(),
+            poller: Some(poller),
+            refresh: None,
+            fresher_than: None,
+        }
+    }
+
+    pub fn is_demo(&self) -> bool {
+        self.demo
+    }
+
+    /// Keep polling on a background thread, so answers are quick and current.
+    pub fn in_background(mut self) -> Self {
+        if let Some(p) = self.poller.take() {
+            let refresh = Arc::new(AtomicBool::new(false));
+            self.state = p.spawn(refresh.clone());
+            self.refresh = Some(refresh);
+        }
+        self
+    }
+
+    /// Every target and GitHub have answered, since `since` when given.
+    fn loaded(s: &State, since: Option<i64>) -> bool {
+        let fresh = |at: Option<i64>| at.is_some_and(|t| since.is_none_or(|n| t >= n));
+        s.targets.iter().all(|t| fresh(t.checked_at))
+            && (fresh(s.github.checked_at) || (s.repos.is_empty() && !s.targets.is_empty()))
+    }
+
+    pub fn snapshot(&mut self) -> Snapshot {
+        let now = now_ms();
+        if self.demo {
+            let state = demo::state(now);
+            let model = model::build(&state, now, WINDOW_MS, &self.history);
+            return Snapshot { now, state, model };
+        }
+        if let Some(p) = self.poller.as_mut() {
+            if !Self::loaded(&p.state.lock().unwrap(), None) {
+                p.poll_targets();
+                p.poll_github();
+            }
+        } else {
+            let started = Instant::now();
+            while !Self::loaded(&self.state.lock().unwrap(), self.fresher_than)
+                && started.elapsed() < FIRST_POLL
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            self.fresher_than = None;
+        }
+        let state = self.state.lock().unwrap().clone();
+        let model = model::build(&state, now, WINDOW_MS, &self.history);
+        Snapshot { now, state, model }
+    }
+
+    /// After a change: poll again now (background mode) or on the next question (one-shot).
+    fn stale(&mut self) {
+        if let Some(r) = &self.refresh {
+            self.fresher_than = Some(now_ms());
+            r.store(true, Ordering::Relaxed);
+        } else if let Some(p) = self.poller.as_mut() {
+            p.state.lock().unwrap().github.checked_at = None;
+            for t in &mut p.state.lock().unwrap().targets {
+                t.checked_at = None;
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Reading
+
+/// Milliseconds since the epoch as an ISO 8601 UTC time, e.g. 2026-12-08T21:05:23Z.
+pub fn iso(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+fn time(ms: Option<i64>) -> Value {
+    ms.map_or(Value::Null, |t| iso(t).into())
+}
+
+fn secs(ms: Option<f64>) -> Value {
+    ms.filter(|m| m.is_finite())
+        .map_or(Value::Null, |m| ((m / 1000.0).round() as i64).into())
+}
+
+fn ratio(x: Option<f64>) -> Value {
+    x.filter(|x| x.is_finite())
+        .map_or(Value::Null, |x| ((x * 1000.0).round() / 1000.0).into())
+}
+
+pub fn kind_name(k: Kind) -> &'static str {
+    match k {
+        Kind::Running => "running",
+        Kind::Queued => "queued",
+        Kind::Success => "passed",
+        Kind::Failure => "failed",
+        Kind::Cancelled => "cancelled",
+        Kind::Skipped => "skipped",
+    }
+}
+
+fn view(full: &str, j: &Job) -> JobView {
+    JobView {
+        repo: full.split('/').nth(1).unwrap_or(full).to_string(),
+        repo_full: full.to_string(),
+        kind: Kind::of(j),
+        job: j.clone(),
+    }
+}
+
+fn all_jobs(state: &State) -> Vec<JobView> {
+    state
+        .jobs
+        .iter()
+        .flat_map(|(full, js)| js.iter().map(move |j| view(full, j)))
+        .collect()
+}
+
+/// One job, as every answer shows it.
+pub fn job_json(j: &JobView, now: i64) -> Value {
+    let job = &j.job;
+    let (step, failed_step) = match j.steps() {
+        Some((_, _, cur, failed)) => (cur.map(String::from), failed.map(String::from)),
+        None => (None, None),
+    };
+    let elapsed = match j.kind {
+        Kind::Running => job.started_at.map(|s| (now - s) as f64),
+        _ => j.run_ms().map(|m| m as f64),
+    };
+    let waited = match j.kind {
+        Kind::Queued => job.created_at.map(|c| (now - c) as f64),
+        _ => j.wait_ms().map(|m| m as f64),
+    };
+    json!({
+        "id": job.id,
+        "runId": job.run_id,
+        "repo": j.repo_full,
+        "workflow": job.workflow,
+        "name": job.name,
+        "status": kind_name(j.kind),
+        "title": job.title,
+        "branch": job.branch,
+        "pr": job.pr,
+        "event": job.event,
+        "actor": job.actor,
+        "attempt": job.attempt,
+        "target": job.target_id,
+        "runner": job.runner,
+        "createdAt": time(job.created_at),
+        "startedAt": time(job.started_at),
+        "completedAt": time(job.completed_at),
+        "waitedSeconds": secs(waited),
+        "ranSeconds": secs(elapsed),
+        "currentStep": step,
+        "failedStep": failed_step,
+        "url": job.url,
+    })
+}
+
+/// Everything at a glance: targets, bays, queue, GitHub, and the last six hours.
+pub fn status(s: &Snapshot, demo: bool) -> Value {
+    let m = &s.model;
+    let targets: Vec<Value> = m
+        .targets
+        .iter()
+        .map(|t| {
+            let ready = t.target.nodes.iter().filter(|n| n.ready).count();
+            json!({
+                "id": t.target.id,
+                "name": t.target.name,
+                "label": t.target.label,
+                "ok": t.target.ok,
+                "error": t.target.error,
+                "host": t.target.host,
+                "checkedAt": time(t.target.checked_at),
+                "nodes": t.target.nodes.len(),
+                "nodesReady": ready,
+                "bays": t.slots,
+                "busy": t.running_count,
+                "queued": t.queue.len(),
+                "repos": t.target.repos.len(),
+            })
+        })
+        .collect();
+    // Repos whose latest finished job failed: what usually needs a look first.
+    let failing: Vec<Value> = m
+        .active_repos
+        .iter()
+        .chain(&m.quiet_repos)
+        .filter_map(|r| {
+            let last = r.last.as_ref()?;
+            (last.kind == Kind::Failure).then(|| {
+                json!({ "repo": format!("{}/{}", r.owner, r.name), "job": last.job.name,
+                        "jobId": last.job.id, "url": last.job.url })
+            })
+        })
+        .collect();
+    json!({
+        "demo": demo,
+        "at": iso(s.now),
+        "targets": targets,
+        "github": {
+            "ok": s.state.github.ok,
+            "error": s.state.github.error,
+            "warning": s.state.github.warning,
+            "checkedAt": time(s.state.github.checked_at),
+            "rateRemaining": s.state.github.rate_remaining,
+        },
+        "running": m.running_count,
+        "queued": m.queue_count,
+        "bays": m.total_slots,
+        "staleJobs": m.stale_jobs,
+        "failingRepos": failing,
+        "last6h": {
+            "jobs": m.metrics.jobs,
+            "failed": m.metrics.failed,
+            "passRate": ratio(m.metrics.pass_rate),
+            "waitP50Seconds": secs(m.metrics.wait_p50),
+            "waitP90Seconds": secs(m.metrics.wait_p90),
+            "runP50Seconds": secs(m.metrics.run_p50),
+            "busy": ratio(Some(m.metrics.busy)),
+        },
+    })
+}
+
+/// Waiting jobs, oldest first, with when each should start.
+pub fn queue(s: &Snapshot) -> Value {
+    let now = s.now as f64;
+    let jobs: Vec<Value> = s
+        .model
+        .targets
+        .iter()
+        .flat_map(|t| t.queue.iter().map(move |q| (t, q)))
+        .map(|(t, q)| {
+            let mut v = job_json(&q.job, s.now);
+            v["targetName"] = t.target.name.clone().into();
+            v["startsInSeconds"] = secs(Some((q.starts_at - now).max(0.0)));
+            v["startsInRangeSeconds"] = json!([
+                secs(Some((q.starts_low - now).max(0.0))),
+                secs(Some((q.starts_high - now).max(0.0)))
+            ]);
+            v["expectedRunSeconds"] = secs(Some(q.run_ms));
+            v
+        })
+        .collect();
+    json!({ "queued": jobs.len(), "jobs": jobs })
+}
+
+pub const JOB_FILTERS: [&str; 7] = [
+    "all",
+    "active",
+    "running",
+    "queued",
+    "failed",
+    "passed",
+    "cancelled",
+];
+
+/// Recent jobs, active ones first, then newest first.
+pub fn jobs(s: &Snapshot, filter: &str, repo: Option<&str>, limit: usize) -> Result<Value, String> {
+    if !JOB_FILTERS.contains(&filter) {
+        return Err(format!(
+            "Unknown status {filter:?}: use one of {}.",
+            JOB_FILTERS.join(", ")
+        ));
+    }
+    let repo = repo.map(str::to_lowercase);
+    let mut all: Vec<JobView> = all_jobs(&s.state)
+        .into_iter()
+        .filter(|j| match filter {
+            "all" => true,
+            "active" => matches!(j.kind, Kind::Running | Kind::Queued),
+            f => kind_name(j.kind) == f,
+        })
+        .filter(|j| {
+            repo.as_deref().is_none_or(|r| {
+                let full = j.repo_full.to_lowercase();
+                full == r || j.repo.to_lowercase() == r
+            })
+        })
+        .collect();
+    let rank = |k: Kind| match k {
+        Kind::Running => 0,
+        Kind::Queued => 1,
+        _ => 2,
+    };
+    all.sort_by_key(|j| {
+        (
+            rank(j.kind),
+            std::cmp::Reverse(j.job.started_at.or(j.job.created_at)),
+        )
+    });
+    let total = all.len();
+    let jobs: Vec<Value> = all.iter().take(limit).map(|j| job_json(j, s.now)).collect();
+    Ok(json!({ "total": total, "shown": jobs.len(), "jobs": jobs }))
+}
+
+fn pct(used: Option<f64>, total: f64) -> Value {
+    ratio(used.filter(|_| total > 0.0).map(|u| u / total))
+}
+
+/// Each target's nodes and their bays: what runs where.
+pub fn runners(s: &Snapshot) -> Value {
+    let targets: Vec<Value> = s
+        .model
+        .targets
+        .iter()
+        .map(|t| {
+            let bay = |b: &model::Bay| {
+                if b.idle() {
+                    return json!({ "busy": false });
+                }
+                json!({
+                    "busy": true,
+                    "repo": b.job.as_ref().map(|j| j.repo_full.clone()).or(b.repo.clone()),
+                    "job": b.job.as_ref().map(|j| j.job.name.clone()),
+                    "jobId": b.job.as_ref().map(|j| j.job.id),
+                    "pod": b.pod.as_ref().map(|p| p.name.clone()),
+                    "phase": b.pod.as_ref().map(|p| p.phase.clone()),
+                    "since": time(b.since),
+                    "ranSeconds": secs(b.since.map(|t| (s.now - t) as f64)),
+                    "expectedRunSeconds": secs(b.expected),
+                })
+            };
+            let nodes: Vec<Value> = t
+                .nodes
+                .iter()
+                .map(|n| {
+                    json!({
+                        "name": n.node.name,
+                        "ready": n.node.ready,
+                        "schedulable": n.node.schedulable,
+                        "control": n.node.control,
+                        "arch": n.node.arch,
+                        "cpuUse": pct(n.node.usage.as_ref().map(|u| u.cpu_m), n.node.cpu_m),
+                        "memUse": pct(n.node.usage.as_ref().map(|u| u.mem), n.node.mem),
+                        "bays": n.slots.max(n.bays.len()),
+                        "busy": n.busy,
+                        "runners": n.bays.iter().map(bay).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            json!({
+                "target": t.target.id,
+                "name": t.target.name,
+                "ok": t.target.ok,
+                "error": t.target.error,
+                "bays": t.slots,
+                "busy": t.running_count,
+                "nodes": nodes,
+                "unscheduled": t.waiting.iter().map(bay).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({ "targets": targets })
+}
+
+/// The repos the targets serve, with their latest job and how they've been doing.
+pub fn repos(s: &Snapshot) -> Value {
+    let m = &s.model;
+    let mut out: Vec<Value> = m
+        .active_repos
+        .iter()
+        .chain(&m.quiet_repos)
+        .map(|r| {
+            let full = format!("{}/{}", r.owner, r.name);
+            let targets: Vec<String> = s
+                .state
+                .repos
+                .iter()
+                .find(|x| x.full() == full)
+                .map(|x| x.target_ids.clone())
+                .unwrap_or_default();
+            json!({
+                "repo": full,
+                "url": r.url,
+                "targets": targets,
+                "jobs": r.jobs,
+                "running": r.running,
+                "queued": r.queued,
+                "passRate": ratio(r.pass_rate),
+                "runP50Seconds": secs(r.run_p50),
+                "waitP50Seconds": secs(r.wait_p50),
+                "lastActivity": time(r.last_at),
+                "last": r.last.as_ref().map(|j| json!({
+                    "id": j.job.id, "name": j.job.name, "status": kind_name(j.kind), "url": j.job.url,
+                })),
+            })
+        })
+        .collect();
+    // Repos with runners but no jobs yet still belong on the list.
+    for r in &s.state.repos {
+        if !out.iter().any(|v| v["repo"] == r.full()) {
+            out.push(
+                json!({ "repo": r.full(), "url": r.url, "targets": r.target_ids, "jobs": 0,
+                             "running": 0, "queued": 0, "last": null }),
+            );
+        }
+    }
+    json!({ "repos": out })
+}
+
+/// Pull requests with jobs on the runners, and how each one's latest jobs stand.
+pub fn prs(s: &Snapshot) -> Value {
+    let mut by_pr: BTreeMap<(String, u64), Vec<JobView>> = BTreeMap::new();
+    for j in all_jobs(&s.state) {
+        if let Some(n) = j.job.pr {
+            by_pr.entry((j.repo_full.clone(), n)).or_default().push(j);
+        }
+    }
+    let mut out: Vec<(i64, Value)> = by_pr
+        .into_iter()
+        .map(|((repo, n), jobs)| {
+            // Only each job's latest attempt counts: a rerun that passed replaces the failure.
+            let mut latest: BTreeMap<(String, String), &JobView> = BTreeMap::new();
+            for j in &jobs {
+                let key = (j.job.workflow.clone(), j.job.name.clone());
+                let newer = latest.get(&key).is_none_or(|p| {
+                    (j.job.run_id, j.job.attempt) > (p.job.run_id, p.job.attempt)
+                });
+                if newer {
+                    latest.insert(key, j);
+                }
+            }
+            let count = |k: Kind| latest.values().filter(|j| j.kind == k).count();
+            let (running, queued, failed, passed) = (
+                count(Kind::Running),
+                count(Kind::Queued),
+                count(Kind::Failure),
+                count(Kind::Success),
+            );
+            let state = if failed > 0 {
+                "failing"
+            } else if running + queued > 0 {
+                "running"
+            } else if passed > 0 {
+                "passing"
+            } else {
+                "no result"
+            };
+            let newest = jobs
+                .iter()
+                .max_by_key(|j| j.job.created_at)
+                .expect("a PR here has jobs");
+            let at = jobs
+                .iter()
+                .filter_map(|j| j.job.completed_at.or(j.job.started_at).or(j.job.created_at))
+                .max()
+                .unwrap_or(0);
+            let failing: Vec<Value> = latest
+                .values()
+                .filter(|j| j.kind == Kind::Failure)
+                .map(|j| json!({ "id": j.job.id, "name": j.job.name, "failedStep": j.steps().and_then(|s| s.3.map(String::from)), "url": j.job.url }))
+                .collect();
+            let v = json!({
+                "repo": repo,
+                "pr": n,
+                "title": newest.job.title,
+                "branch": newest.job.branch,
+                "url": format!("https://github.com/{repo}/pull/{n}"),
+                "state": state,
+                "jobs": latest.len(),
+                "running": running,
+                "queued": queued,
+                "failed": failed,
+                "passed": passed,
+                "failingJobs": failing,
+                "lastActivity": time(Some(at).filter(|t| *t > 0)),
+            });
+            (at, v)
+        })
+        .collect();
+    out.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    json!({ "pullRequests": out.into_iter().map(|(_, v)| v).collect::<Vec<_>>() })
+}
+
+/// The hosts' vitals and each node's load, as the last snapshot saw them.
+pub fn health(s: &Snapshot) -> Value {
+    let targets: Vec<Value> = s
+        .state
+        .targets
+        .iter()
+        .map(|t| {
+            let vitals = t.vitals.as_ref().map(|v| {
+                let throttled = v.throttled.as_deref().filter(|x| *x != "0x0");
+                json!({
+                    "hostname": v.hostname,
+                    "load1": v.load,
+                    "cpus": v.cpus,
+                    "loadPerCpu": ratio(Some(v.load / v.cpus.max(1.0))),
+                    "tempC": v.temp_milli_c.map(|m| (m / 100.0).round() / 10.0),
+                    "memUse": pct(Some(v.mem_total - v.mem_available), v.mem_total),
+                    "memTotalBytes": v.mem_total,
+                    "uptimeHours": (v.uptime / 360.0).round() / 10.0,
+                    "throttled": throttled,
+                })
+            });
+            let nodes: Vec<Value> = t
+                .nodes
+                .iter()
+                .map(|n| {
+                    json!({
+                        "name": n.name,
+                        "ready": n.ready,
+                        "cpuUse": pct(n.usage.as_ref().map(|u| u.cpu_m), n.cpu_m),
+                        "memUse": pct(n.usage.as_ref().map(|u| u.mem), n.mem),
+                        "cpuMillicores": n.cpu_m,
+                        "memBytes": n.mem,
+                    })
+                })
+                .collect();
+            json!({
+                "target": t.id,
+                "name": t.name,
+                "ok": t.ok,
+                "error": t.error,
+                "host": t.host,
+                "checkedAt": time(t.checked_at),
+                "vitals": vitals,
+                "nodes": nodes,
+            })
+        })
+        .collect();
+    json!({ "targets": targets })
+}
+
+fn find_job(state: &State, job_id: u64) -> Result<JobView, String> {
+    all_jobs(state)
+        .into_iter()
+        .find(|j| j.job.id == job_id)
+        .ok_or_else(|| {
+            format!(
+                "No job {job_id} among the recent jobs on your runners. `pitwall jobs` lists them."
+            )
+        })
+}
+
+fn find_run(state: &State, run_id: u64) -> Result<Vec<JobView>, String> {
+    let jobs: Vec<JobView> = all_jobs(state)
+        .into_iter()
+        .filter(|j| j.job.run_id == run_id)
+        .collect();
+    if jobs.is_empty() {
+        return Err(format!(
+            "No run {run_id} among the recent runs on your runners. `pitwall jobs` shows run ids."
+        ));
+    }
+    Ok(jobs)
+}
+
+impl Pitwall {
+    /// The end of a job's log: `lines` lines at most (0 for all Pitwall fetched).
+    pub fn log(&mut self, job_id: u64, lines: usize) -> Result<Value, String> {
+        let snap = self.snapshot();
+        let j = find_job(&snap.state, job_id)?;
+        let text = if self.demo {
+            demo::log()
+        } else {
+            logs::fetch(&snap.state, &j)?
+        };
+        let all: Vec<&str> = text.lines().collect();
+        let from = if lines == 0 {
+            0
+        } else {
+            all.len().saturating_sub(lines)
+        };
+        Ok(json!({
+            "job": job_json(&j, snap.now),
+            "source": if logs::runner_pod(&snap.state, &j).is_some() { "runner pod (live)" } else { "GitHub" },
+            "lines": all.len() - from,
+            "truncated": from > 0,
+            "log": all[from..].join("\n"),
+        }))
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Changing things. Each checks what it acts on against the live state first, like the page.
+
+/// A change Pitwall can make, checked and described, for a confirmation prompt.
+pub enum Change {
+    RerunJob {
+        repo: String,
+        job: Box<JobView>,
+    },
+    RerunFailed {
+        repo: String,
+        run_id: u64,
+        failed: usize,
+    },
+    CancelRun {
+        repo: String,
+        run_id: u64,
+        active: usize,
+    },
+    Repo {
+        op: &'static str,
+        owner: String,
+        repo: String,
+        target: String,
+        hosts: Vec<String>,
+        label: String,
+    },
+}
+
+impl Change {
+    pub fn describe(&self) -> String {
+        match self {
+            Change::RerunJob { repo, job } => format!(
+                "Rerun job {} \"{}\" ({}) in {repo}",
+                job.job.id,
+                job.job.name,
+                kind_name(job.kind)
+            ),
+            Change::RerunFailed {
+                repo,
+                run_id,
+                failed,
+            } => format!("Rerun the {failed} failed job(s) of run {run_id} in {repo}"),
+            Change::CancelRun {
+                repo,
+                run_id,
+                active,
+            } => format!("Cancel run {run_id} in {repo} ({active} job(s) still queued or running)"),
+            Change::Repo {
+                op,
+                owner,
+                repo,
+                target,
+                ..
+            } => match *op {
+                "add" => format!("Give {owner}/{repo} runners on {target}"),
+                _ => format!("Take {owner}/{repo}'s runners away from {target}"),
+            },
+        }
+    }
+}
+
+impl Pitwall {
+    pub fn check_rerun_job(&mut self, job_id: u64) -> Result<Change, String> {
+        self.refuse_demo()?;
+        let job = find_job(&self.snapshot().state, job_id)?;
+        if matches!(job.kind, Kind::Running | Kind::Queued) {
+            return Err(format!(
+                "Job {job_id} is still {}; it can be rerun once it finishes.",
+                kind_name(job.kind)
+            ));
+        }
+        Ok(Change::RerunJob {
+            repo: job.repo_full.clone(),
+            job: Box::new(job),
+        })
+    }
+
+    pub fn check_rerun_failed(&mut self, run_id: u64) -> Result<Change, String> {
+        self.refuse_demo()?;
+        let jobs = find_run(&self.snapshot().state, run_id)?;
+        let failed = jobs.iter().filter(|j| j.kind == Kind::Failure).count();
+        if jobs
+            .iter()
+            .any(|j| matches!(j.kind, Kind::Running | Kind::Queued))
+        {
+            return Err(format!(
+                "Run {run_id} is still going; rerun its failed jobs once it finishes."
+            ));
+        }
+        if failed == 0 {
+            return Err(format!("Run {run_id} has no failed jobs."));
+        }
+        Ok(Change::RerunFailed {
+            repo: jobs[0].repo_full.clone(),
+            run_id,
+            failed,
+        })
+    }
+
+    pub fn check_cancel_run(&mut self, run_id: u64) -> Result<Change, String> {
+        self.refuse_demo()?;
+        let jobs = find_run(&self.snapshot().state, run_id)?;
+        let active = jobs
+            .iter()
+            .filter(|j| matches!(j.kind, Kind::Running | Kind::Queued))
+            .count();
+        if active == 0 {
+            return Err(format!("Run {run_id} has already finished."));
+        }
+        Ok(Change::CancelRun {
+            repo: jobs[0].repo_full.clone(),
+            run_id,
+            active,
+        })
+    }
+
+    /// `repo` is owner/name; `target` may be left out when there is only one.
+    pub fn check_repo(
+        &mut self,
+        op: &'static str,
+        repo: &str,
+        target: Option<&str>,
+    ) -> Result<Change, String> {
+        self.refuse_demo()?;
+        let (owner, name) = repo
+            .split_once('/')
+            .filter(|(o, n)| gh::valid_slug(o) && gh::valid_slug(n) && !n.ends_with(".git"))
+            .ok_or("Give the repo as owner/name, like acme/webshop.")?;
+        let enabled: Vec<_> = self
+            .config
+            .targets
+            .iter()
+            .filter(|t| t.enabled)
+            .cloned()
+            .collect();
+        let conf = match target {
+            Some(id) => enabled
+                .iter()
+                .find(|t| t.id == id || t.name == id)
+                .ok_or(format!("No enabled target {id:?}."))?,
+            None if enabled.len() == 1 => &enabled[0],
+            None => {
+                let ids: Vec<_> = enabled.iter().map(|t| t.id.as_str()).collect();
+                return Err(format!("Say which target: {}.", ids.join(", ")));
+            }
+        };
+        let snap = self.snapshot();
+        let live = snap
+            .state
+            .targets
+            .iter()
+            .find(|t| t.id == conf.id)
+            .ok_or("That target isn't configured.")?;
+        if !live.ok {
+            return Err(format!(
+                "{} isn't answering ({}), so nothing can change there now.",
+                conf.name,
+                live.error.as_deref().unwrap_or("no snapshot yet")
+            ));
+        }
+        let has = live
+            .repos
+            .iter()
+            .any(|r| r.owner.eq_ignore_ascii_case(owner) && r.name.eq_ignore_ascii_case(name));
+        if op == "add" && has {
+            return Err(format!(
+                "{owner}/{name} already has runners on {}.",
+                conf.name
+            ));
+        }
+        if op == "remove" && !has {
+            return Err(format!("{owner}/{name} has no runners on {}.", conf.name));
+        }
+        Ok(Change::Repo {
+            op,
+            owner: owner.into(),
+            repo: name.into(),
+            target: conf.name.clone(),
+            hosts: conf.hosts.clone(),
+            label: conf.label.clone(),
+        })
+    }
+
+    fn refuse_demo(&self) -> Result<(), String> {
+        if self.demo {
+            Err(DEMO_REFUSAL.into())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Make a checked change. Progress lines (repo changes take minutes) go to `on_line`.
+    pub fn apply(
+        &mut self,
+        change: &Change,
+        on_line: impl FnMut(String) + Send + 'static,
+    ) -> Result<Value, String> {
+        self.refuse_demo()?;
+        let done = match change {
+            Change::RerunJob { repo, job } => {
+                gh::post(&format!("repos/{repo}/actions/jobs/{}/rerun", job.job.id))?;
+                json!({ "ok": true, "message": format!("Job {} is queued again.", job.job.id) })
+            }
+            Change::RerunFailed { repo, run_id, .. } => {
+                gh::post(&format!(
+                    "repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs"
+                ))?;
+                json!({ "ok": true, "message": format!("Run {run_id}'s failed jobs are queued again.") })
+            }
+            Change::CancelRun { repo, run_id, .. } => {
+                gh::post(&format!("repos/{repo}/actions/runs/{run_id}/cancel"))?;
+                json!({ "ok": true, "message": format!("Asked GitHub to cancel run {run_id}.") })
+            }
+            Change::Repo {
+                op,
+                owner,
+                repo,
+                hosts,
+                label,
+                ..
+            } => {
+                let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+                let seen = lines.clone();
+                let mut on_line = on_line;
+                let result = repos::change(hosts, op, owner, repo, label, move |l| {
+                    seen.lock().unwrap().push(l.clone());
+                    on_line(l);
+                });
+                let steps = lines.lock().unwrap().clone();
+                let message = result?;
+                json!({ "ok": true, "message": message, "steps": steps })
+            }
+        };
+        self.stale();
+        Ok(done)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_times() {
+        assert_eq!(iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso(1_796_763_923_000), "2026-12-08T21:05:23Z");
+        assert_eq!(iso(951_782_400_000), "2000-02-29T00:00:00Z");
+    }
+
+    #[test]
+    fn demo_answers_every_question() {
+        let mut p = Pitwall::demo();
+        let s = p.snapshot();
+        let st = status(&s, true);
+        assert_eq!(st["demo"], true);
+        assert_eq!(st["targets"].as_array().unwrap().len(), 1);
+        assert!(st["bays"].as_u64().unwrap() > 0);
+
+        let q = queue(&s);
+        assert_eq!(q["queued"].as_u64().unwrap() as usize, s.model.queue_count);
+        for j in q["jobs"].as_array().unwrap() {
+            assert_eq!(j["status"], "queued");
+            assert!(j["startsInSeconds"].is_number());
+        }
+
+        let running = jobs(&s, "running", None, 50).unwrap();
+        assert!(running["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|j| j["status"] == "running"));
+        let one = jobs(&s, "all", Some("webshop"), 2).unwrap();
+        assert!(one["shown"].as_u64().unwrap() <= 2);
+        assert!(one["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|j| j["repo"] == "acme/webshop"));
+        assert!(jobs(&s, "exploded", None, 5).is_err());
+
+        let r = runners(&s);
+        let nodes = r["targets"][0]["nodes"].as_array().unwrap();
+        assert!(!nodes.is_empty());
+        assert!(repos(&s)["repos"].as_array().unwrap().len() >= 3);
+        assert!(health(&s)["targets"][0]["vitals"]["cpus"].is_number());
+        let _ = prs(&s);
+    }
+
+    #[test]
+    fn active_jobs_lead() {
+        let mut p = Pitwall::demo();
+        let s = p.snapshot();
+        let all = jobs(&s, "all", None, 500).unwrap();
+        let ranks: Vec<u8> = all["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| match j["status"].as_str().unwrap() {
+                "running" => 0,
+                "queued" => 1,
+                _ => 2,
+            })
+            .collect();
+        assert!(ranks.windows(2).all(|w| w[0] <= w[1]), "{ranks:?}");
+    }
+
+    #[test]
+    fn the_demo_changes_nothing() {
+        let mut p = Pitwall::demo();
+        let s = p.snapshot();
+        let any = all_jobs(&s.state)[0].job.clone();
+        for r in [
+            p.check_rerun_job(any.id).map(|_| ()),
+            p.check_cancel_run(any.run_id).map(|_| ()),
+            p.check_repo("add", "acme/new", None).map(|_| ()),
+        ] {
+            assert_eq!(r.unwrap_err(), DEMO_REFUSAL);
+        }
+    }
+
+    #[test]
+    fn demo_logs_are_tailed() {
+        let mut p = Pitwall::demo();
+        let s = p.snapshot();
+        let id = all_jobs(&s.state)[0].job.id;
+        let log = p.log(id, 3).unwrap();
+        assert_eq!(log["lines"], 3);
+        assert_eq!(log["log"].as_str().unwrap().lines().count(), 3);
+        assert!(p.log(1, 3).is_err());
+    }
+}

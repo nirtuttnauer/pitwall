@@ -49,11 +49,15 @@ pub fn valid_kube_name(s: &str) -> bool {
 }
 
 /// Apps opened from Finder get a minimal PATH, so prefer the system ssh by its full path.
-pub(crate) fn ssh_path() -> &'static str {
+/// PITWALL_SSH names another one (tests use a fake).
+pub(crate) fn ssh_path() -> String {
+    if let Some(p) = std::env::var_os("PITWALL_SSH").filter(|p| !p.is_empty()) {
+        return p.to_string_lossy().into_owned();
+    }
     if Path::new("/usr/bin/ssh").exists() {
-        "/usr/bin/ssh"
+        "/usr/bin/ssh".into()
     } else {
-        "ssh"
+        "ssh".into()
     }
 }
 
@@ -74,7 +78,7 @@ pub(crate) fn quiet_command(program: &str) -> Command {
 /// ssh to a host, non-interactive and with short keepalives. Where the ssh supports it,
 /// calls share one connection for two minutes; Windows' OpenSSH has no connection sharing.
 pub(crate) fn ssh_command(host: &str, command: &str) -> Command {
-    let mut cmd = quiet_command(ssh_path());
+    let mut cmd = quiet_command(&ssh_path());
     cmd.args([
         "-o",
         "BatchMode=yes",

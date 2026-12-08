@@ -56,8 +56,8 @@ jobs:
           releaseDraft: true
           args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }}
 
-  # The terminal UI: one binary per platform, attached to the same draft release.
-  # linux-arm64 is the one to copy to a Raspberry Pi.
+  # The terminal UI and the `pitwall` CLI (also the MCP server): one archive of each per
+  # platform, attached to the same draft release. linux-arm64 is the one to copy to a Raspberry Pi.
   tui:
     needs: build
     strategy:
@@ -65,13 +65,13 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
-            name: pitwall-tui-linux-x86_64
+            platform: linux-x86_64
           - os: ubuntu-22.04-arm
-            name: pitwall-tui-linux-arm64
+            platform: linux-arm64
           - os: macos-latest
-            name: pitwall-tui-macos-arm64
+            platform: macos-arm64
           - os: windows-latest
-            name: pitwall-tui-windows-x86_64
+            platform: windows-x86_64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -80,19 +80,22 @@ jobs:
         with:
           workspaces: crates
       - run: cargo test --manifest-path crates/Cargo.toml
-      - run: cargo build --release --manifest-path crates/Cargo.toml -p pitwall-tui
+      - run: cargo build --release --manifest-path crates/Cargo.toml -p pitwall-tui -p pitwall-cli
       - name: Attach to the release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then
-            cp crates/target/release/pitwall-tui.exe "${{ matrix.name }}.exe"
-            7z a "${{ matrix.name }}.zip" "${{ matrix.name }}.exe"
-            asset="${{ matrix.name }}.zip"
-          else
-            cp crates/target/release/pitwall-tui "${{ matrix.name }}"
-            tar czf "${{ matrix.name }}.tar.gz" "${{ matrix.name }}"
-            asset="${{ matrix.name }}.tar.gz"
-          fi
-          gh release upload "${{ github.ref_name }}" "$asset" --clobber
+          for bin in pitwall-tui pitwall; do
+            name="$bin-${{ matrix.platform }}"
+            if [ "$RUNNER_OS" = Windows ]; then
+              cp "crates/target/release/$bin.exe" "$name.exe"
+              7z a "$name.zip" "$name.exe"
+              asset="$name.zip"
+            else
+              cp "crates/target/release/$bin" "$name"
+              tar czf "$name.tar.gz" "$name"
+              asset="$name.tar.gz"
+            fi
+            gh release upload "${{ github.ref_name }}" "$asset" --clobber
+          done
