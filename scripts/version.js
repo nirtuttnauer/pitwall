@@ -7,8 +7,14 @@
 //   node scripts/version.js set 0.3.0       write 0.3.0 everywhere and date CHANGELOG.md's
 //                                           Unreleased section as 0.3.0
 //   node scripts/version.js notes 0.3.0     print CHANGELOG.md's section for 0.3.0 (release notes)
+//   node scripts/version.js prepare minor 0.2.0
+//                                           the next minor version after 0.2.0, set as above. Run
+//                                           again with another level, it redoes it from 0.2.0
 //
-// `npm run bump -- 0.3.0` runs `set`; `npm run test:js` runs the check.
+// A `release:patch`, `release:minor` or `release:major` label on a pull request runs `prepare`
+// in CI and pushes the result to the pull request (.github/workflows/release-label.yml);
+// merging it tags and publishes the release (tag-release.yml). `npm run bump -- 0.3.0` runs
+// `set` by hand; `npm run test:js` runs the check.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -88,6 +94,37 @@ export function rollChangelog(text, v, date, prev) {
   return out;
 }
 
+/** The version after `v` for a patch, minor or major release. */
+export function nextVersion(v, level) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(v);
+  if (!m) throw new Error(`${v} isn't a version like 1.2.3`);
+  const [a, b, c] = m.slice(1).map(Number);
+  if (level === "major") return `${a + 1}.0.0`;
+  if (level === "minor") return `${a}.${b + 1}.0`;
+  if (level === "patch") return `${a}.${b}.${c + 1}`;
+  throw new Error(`${level} isn't patch, minor or major`);
+}
+
+/** Undo rollChangelog for `v`: its section becomes Unreleased again, its link goes. */
+export function unrollChangelog(text, v) {
+  const esc = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const head = new RegExp(`## \\[Unreleased\\]\\n\\n## \\[${esc}\\] - [^\\n]*`);
+  if (!head.test(text)) throw new Error(`CHANGELOG.md's ${v} section isn't right under an empty Unreleased`);
+  return text.replace(head, "## [Unreleased]").replace(new RegExp(`^\\[${esc}\\]: .*\\n`, "m"), "");
+}
+
+/**
+ * Files' new text for the `level` release after `base` (the version on main). If they were
+ * already prepared for another version (the label changed), that is undone first.
+ */
+export function prepare(level, base, readFile = read, date = new Date().toISOString().slice(0, 10)) {
+  const v = nextVersion(base, level);
+  const current = survey(readFile).version;
+  let log = readFile("CHANGELOG.md");
+  if (current !== base) log = unrollChangelog(log, current);
+  return { version: v, files: [...setVersion(v, readFile), ["CHANGELOG.md", rollChangelog(log, v, date, base)]] };
+}
+
 /** The body of one CHANGELOG.md section, without its heading. */
 export function notes(text, v) {
   const lines = text.split("\n");
@@ -100,7 +137,7 @@ export function notes(text, v) {
     .trim();
 }
 
-function main([cmd, arg]) {
+function main([cmd, arg, arg2]) {
   const { version, mismatches } = survey();
   const fail = (msg) => {
     console.error(`version: ${msg}`);
@@ -131,7 +168,18 @@ function main([cmd, arg]) {
       const date = new Date().toISOString().slice(0, 10);
       writeFileSync(join(ROOT, "CHANGELOG.md"), rollChangelog(read("CHANGELOG.md"), v, date, version));
       console.log(`${version} → ${v} in ${FILES.length} files and CHANGELOG.md. Next:`);
-      console.log(`  git commit -am "Release ${v}" && git tag v${v} && git push --follow-tags`);
+      console.log(`  open a pull request with this, and merging it releases ${v} (tag-release.yml)`);
+      return;
+    }
+    case "prepare": {
+      let out;
+      try {
+        out = prepare(arg, arg2 ?? version);
+      } catch (e) {
+        fail(e.message);
+      }
+      for (const [file, text] of out.files) writeFileSync(join(ROOT, file), text);
+      console.log(out.version);
       return;
     }
     case "notes": {
@@ -141,7 +189,7 @@ function main([cmd, arg]) {
       return;
     }
     default:
-      fail(`unknown command ${cmd}: use check, set or notes`);
+      fail(`unknown command ${cmd}: use check, set, prepare or notes`);
   }
 }
 

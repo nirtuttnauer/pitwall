@@ -329,7 +329,8 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
 - `.github/workflows/` — `ci.yml` (tests on every push and pull request, and a macOS build on request) and `release.yml`
-  (push a `v*` tag to build the apps and draft a release; [CHANGELOG.md](CHANGELOG.md) has what changed in each)
+  (builds and publishes a release; a `release:patch/minor/major` label on a pull request starts it through
+  `release-label.yml` and `tag-release.yml`; [CHANGELOG.md](CHANGELOG.md) has what changed in each)
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands and re-checks every
   host and name before running `ssh` (through `crates/core`); the page calls GitHub directly. `src/main.rs` is the

@@ -6,7 +6,16 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { FILES, notes, rollChangelog, setVersion, survey } from "../scripts/version.js";
+import {
+  FILES,
+  nextVersion,
+  notes,
+  prepare,
+  rollChangelog,
+  setVersion,
+  survey,
+  unrollChangelog,
+} from "../scripts/version.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (f) => readFileSync(join(ROOT, f), "utf8");
@@ -79,4 +88,37 @@ test("a release needs something under Unreleased, and only once", () => {
   const empty = rollChangelog(LOG, "0.3.0", "2026-12-10", "0.2.0");
   assert.throws(() => rollChangelog(empty, "0.3.1", "2026-12-10", "0.3.0"), /empty/);
   assert.throws(() => rollChangelog(LOG, "0.2.0", "2026-12-10", "0.2.0"), /already/);
+});
+
+test("the next version for each label", () => {
+  assert.equal(nextVersion("0.2.0", "patch"), "0.2.1");
+  assert.equal(nextVersion("0.2.9", "minor"), "0.3.0");
+  assert.equal(nextVersion("0.9.3", "major"), "1.0.0");
+  assert.throws(() => nextVersion("0.2.0", "huge"), /patch, minor or major/);
+});
+
+test("unrolling undoes a roll exactly", () => {
+  assert.equal(
+    unrollChangelog(rollChangelog(LOG, "0.3.0", "2026-12-10", "0.2.0"), "0.3.0").replace(/^\[Unreleased\]: .*$/m, ""),
+    LOG.replace(/^\[Unreleased\]: .*$/m, ""),
+  );
+  assert.throws(() => unrollChangelog(LOG, "0.2.0"), /empty Unreleased/);
+});
+
+test("preparing a release, then changing the label, starts again from main's version", () => {
+  const disk = new Map(FILES.map(([f]) => [f, read(f)]));
+  disk.set("CHANGELOG.md", LOG);
+  const base = survey().version;
+  const apply = (out) => {
+    for (const [f, t] of out.files) disk.set(f, t);
+    return out.version;
+  };
+  assert.equal(apply(prepare("minor", base, (f) => disk.get(f), "2026-12-10")), nextVersion(base, "minor"));
+  const patch = nextVersion(base, "patch");
+  assert.equal(apply(prepare("patch", base, (f) => disk.get(f), "2026-12-11")), patch);
+  const log = disk.get("CHANGELOG.md");
+  assert.equal(notes(log, patch), "### Added\n\n- A thing.");
+  assert.equal(notes(log, nextVersion(base, "minor")), "", "the minor section is gone");
+  assert.equal((log.match(/^## \[/gm) ?? []).length, 3, "Unreleased, the patch and 0.2.0");
+  assert.deepEqual(survey((f) => disk.get(f)).mismatches, []);
 });
