@@ -9,7 +9,7 @@ export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.user
 export const MOD = isMac ? "⌘" : "Ctrl";
 
 const SHORTCUTS: [string, string][] = [
-  ["1 2 3 4", "Now, Pull requests, Insights, Machine health"],
+  ["1 2 3", "Now, Pull requests, Insights"],
   [`${MOD}+,`, "Settings"],
   ["Q", "Show or hide the queue"],
   ["/", "Search (pull requests, or the open log)"],
@@ -80,8 +80,6 @@ export function useShortcuts(queueOpen: boolean, wide: boolean) {
           return setScreen("prs");
         case "3":
           return setScreen("insights");
-        case "4":
-          return setScreen("machine");
         case "q":
           return setQueueOpen(!queueOpen, wide);
         case "?":

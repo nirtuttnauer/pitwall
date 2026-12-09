@@ -40,20 +40,20 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
   const cell = (name: string, frac: number, warm: number, hot: number, title: string) => {
     const tone = level(frac, warm, hot);
     return (
-      <span className="flex items-center gap-1.5" title={title}>
-        <span className="text-sidebar-foreground/55">{name}</span>
-        <span aria-hidden="true" className="h-1 min-w-4 flex-1 overflow-hidden rounded-full bg-sidebar-foreground/10">
+      <span className="flex min-w-0 items-center gap-2" title={title}>
+        <span className="w-7 shrink-0 text-sidebar-foreground/55">{name}</span>
+        <span aria-hidden="true" className="h-1 min-w-2 flex-1 overflow-hidden rounded-full bg-sidebar-foreground/10">
           <span
             className={cn("block h-full rounded-full", tone ? BAR[tone] : "bg-sidebar-foreground/45")}
             style={{ width: `${Math.max(4, Math.min(100, frac * 100))}%` }}
           />
         </span>
-        <span className={cn("w-7 text-right tabular-nums", TONE[tone])}>{pct(frac)}</span>
+        <span className={cn("w-8 shrink-0 text-right tabular-nums", TONE[tone])}>{pct(frac)}</span>
       </span>
     );
   };
   return (
-    <div className="grid gap-0.5 pl-[18px] text-[11px] leading-4 text-sidebar-foreground/80" title={facts}>
+    <div className="grid gap-0.5 pl-6 text-[11px] leading-4 text-sidebar-foreground/80" title={facts}>
       {named && (
         <div className="truncate font-mono">
           {n.name}
@@ -62,7 +62,7 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
       )}
       {!named && !n.ready && <div className="text-fail-ink">not ready</div>}
       {u && (
-        <div className="grid grid-cols-2 gap-x-3">
+        <div className="grid gap-0.5">
           {cell(
             "cpu",
             u.cpuM / n.cpuM,
