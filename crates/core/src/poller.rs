@@ -476,6 +476,16 @@ impl From<String> for GhError {
     }
 }
 
+/// GitHub's API. PITWALL_GITHUB_API points it elsewhere, for tests against a fake GitHub.
+pub fn api_base() -> String {
+    std::env::var("PITWALL_GITHUB_API")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| "https://api.github.com".into())
+        .trim_end_matches('/')
+        .to_string()
+}
+
 /// Talks to api.github.com with conditional requests, which don't spend rate limit.
 /// Shared by the threads that fetch runs' jobs in parallel, so its caches sit behind a lock.
 struct GitHub {
@@ -524,7 +534,7 @@ impl GitHub {
                 t
             }
         };
-        let url = format!("https://api.github.com{path}");
+        let url = format!("{}{path}", api_base());
         let cached_etag = {
             let mut c = self.lock();
             c.asked.insert(url.clone());

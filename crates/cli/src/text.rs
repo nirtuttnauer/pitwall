@@ -1,0 +1,474 @@
+//! The CLI's plain-text answers, drawn from the same JSON the `--json` flag and the MCP
+//! tools return. No colour, so it pipes and greps cleanly.
+
+use pitwall_core::format::{dur, pct};
+use serde_json::Value;
+use std::fmt::Write;
+
+fn s(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+fn n(v: &Value) -> u64 {
+    v.as_f64().map_or(0, |x| x.max(0.0).round() as u64)
+}
+/// Seconds as 1m 05s, or — when unknown.
+fn d(v: &Value) -> String {
+    dur(v.as_f64().map(|x| x * 1000.0))
+}
+fn p(v: &Value) -> String {
+    pct(v.as_f64())
+}
+
+/// Columns padded to their widest cell; the last one is left ragged.
+fn table(rows: &[Vec<String>]) -> String {
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..cols)
+        .map(|c| {
+            rows.iter()
+                .filter_map(|r| r.get(c))
+                .map(|x| x.chars().count())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let mut out = String::new();
+    for r in rows {
+        let mut line = String::new();
+        for (c, cell) in r.iter().enumerate() {
+            if c + 1 == r.len() {
+                line.push_str(cell);
+            } else {
+                let _ = write!(line, "{cell:<w$}  ", w = widths[c]);
+            }
+        }
+        out.push_str(line.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+fn job_state(j: &Value) -> String {
+    let st = s(&j["status"]);
+    match st {
+        "running" => match j["currentStep"].as_str() {
+            Some(step) => format!("running {} · {step}", d(&j["ranSeconds"])),
+            None => format!("running {}", d(&j["ranSeconds"])),
+        },
+        "queued" => format!("queued {}", d(&j["waitedSeconds"])),
+        "failed" => match j["failedStep"].as_str() {
+            Some(step) => format!("failed at {step}"),
+            None => "failed".into(),
+        },
+        other => format!("{other} in {}", d(&j["ranSeconds"])),
+    }
+}
+
+pub fn status(v: &Value) -> String {
+    let mut out = String::new();
+    if v["demo"] == true {
+        out.push_str("Demo data: fictional runners, nothing is real.\n\n");
+    }
+    let _ = writeln!(
+        out,
+        "{} running · {} queued · {} bays",
+        n(&v["running"]),
+        n(&v["queued"]),
+        n(&v["bays"])
+    );
+    let mut rows = vec![];
+    for t in v["targets"].as_array().into_iter().flatten() {
+        let state = if t["ok"] == true {
+            format!(
+                "up · {}/{} nodes ready · {}/{} bays busy · {} queued",
+                n(&t["nodesReady"]),
+                n(&t["nodes"]),
+                n(&t["busy"]),
+                n(&t["bays"]),
+                n(&t["queued"])
+            )
+        } else {
+            format!(
+                "DOWN · {}",
+                t["error"].as_str().unwrap_or("not checked yet")
+            )
+        };
+        rows.push(vec![
+            format!("  {}", s(&t["name"])),
+            s(&t["label"]).into(),
+            state,
+        ]);
+    }
+    out.push_str(&table(&rows));
+    let g = &v["github"];
+    if g["ok"] != true {
+        let _ = writeln!(
+            out,
+            "GitHub: {}",
+            g["error"].as_str().unwrap_or("not checked yet")
+        );
+    } else if let Some(w) = g["warning"].as_str() {
+        let _ = writeln!(out, "GitHub: {w}");
+    }
+    let m = &v["last6h"];
+    let _ = writeln!(
+        out,
+        "\nLast 6 hours: {} jobs, {} failed, {} passed · wait p50 {} (p90 {}) · run p50 {} · bays busy {}",
+        n(&m["jobs"]),
+        n(&m["failed"]),
+        p(&m["passRate"]),
+        d(&m["waitP50Seconds"]),
+        d(&m["waitP90Seconds"]),
+        d(&m["runP50Seconds"]),
+        p(&m["busy"])
+    );
+    if n(&v["staleJobs"]) > 0 {
+        let _ = writeln!(
+            out,
+            "{} job(s) still waiting or running after a newer run replaced them.",
+            n(&v["staleJobs"])
+        );
+    }
+    let failing = v["failingRepos"].as_array().cloned().unwrap_or_default();
+    if !failing.is_empty() {
+        out.push_str("\nLatest job failed:\n");
+        let rows: Vec<Vec<String>> = failing
+            .iter()
+            .map(|f| {
+                vec![
+                    format!("  {}", s(&f["repo"])),
+                    s(&f["job"]).into(),
+                    format!("job {}", n(&f["jobId"])),
+                ]
+            })
+            .collect();
+        out.push_str(&table(&rows));
+    }
+    out
+}
+
+pub fn queue(v: &Value) -> String {
+    let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
+    if jobs.is_empty() {
+        return "Nothing is waiting for a runner.\n".into();
+    }
+    let mut rows = vec![vec![
+        "JOB".into(),
+        "REPO".into(),
+        "NAME".into(),
+        "WAITED".into(),
+        "STARTS IN".into(),
+    ]];
+    for j in &jobs {
+        let range = &j["startsInRangeSeconds"];
+        rows.push(vec![
+            n(&j["id"]).to_string(),
+            s(&j["repo"]).into(),
+            s(&j["name"]).into(),
+            d(&j["waitedSeconds"]),
+            starts(&j["startsInSeconds"], &range[0], &range[1]),
+        ]);
+    }
+    table(&rows)
+}
+
+/// "now", "in ~4m", or "in ~4m (2m–9m)".
+fn starts(at: &Value, low: &Value, high: &Value) -> String {
+    let soon = |v: &Value| v.as_f64().unwrap_or(0.0) < 30.0;
+    if soon(at) && soon(high) {
+        return "now".into();
+    }
+    let approx = |v: &Value| match v.as_f64() {
+        Some(x) if x < 60.0 => "<1m".to_string(),
+        x => pitwall_core::format::approx(x.map(|x| x * 1000.0)),
+    };
+    let (a, l, h) = (approx(at), approx(low), approx(high));
+    if l == h {
+        format!("in ~{a}")
+    } else {
+        format!("in ~{a} ({l}–{h})")
+    }
+}
+
+pub fn jobs(v: &Value) -> String {
+    let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
+    if jobs.is_empty() {
+        return "No jobs match.\n".into();
+    }
+    let mut rows = vec![vec![
+        "JOB".into(),
+        "RUN".into(),
+        "REPO".into(),
+        "NAME".into(),
+        "BRANCH".into(),
+        "STATE".into(),
+    ]];
+    for j in &jobs {
+        rows.push(vec![
+            n(&j["id"]).to_string(),
+            n(&j["runId"]).to_string(),
+            s(&j["repo"]).into(),
+            s(&j["name"]).into(),
+            match j["pr"].as_u64() {
+                Some(pr) => format!("#{pr}"),
+                None => s(&j["branch"]).into(),
+            },
+            job_state(j),
+        ]);
+    }
+    let mut out = table(&rows);
+    if n(&v["total"]) > n(&v["shown"]) {
+        let _ = writeln!(out, "… {} more (--limit)", n(&v["total"]) - n(&v["shown"]));
+    }
+    out
+}
+
+pub fn runners(v: &Value) -> String {
+    let mut out = String::new();
+    for t in v["targets"].as_array().into_iter().flatten() {
+        let _ = writeln!(
+            out,
+            "{} · {}/{} bays busy{}",
+            s(&t["name"]),
+            n(&t["busy"]),
+            n(&t["bays"]),
+            if t["ok"] == true {
+                String::new()
+            } else {
+                format!(" · DOWN: {}", s(&t["error"]))
+            }
+        );
+        let mut rows = vec![];
+        for node in t["nodes"].as_array().into_iter().flatten() {
+            let health = if node["ready"] != true {
+                "not ready".to_string()
+            } else {
+                format!("cpu {} · mem {}", p(&node["cpuUse"]), p(&node["memUse"]))
+            };
+            rows.push(vec![
+                format!("  {}", s(&node["name"])),
+                health,
+                format!("{}/{} busy", n(&node["busy"]), n(&node["bays"])),
+            ]);
+            for b in node["runners"].as_array().into_iter().flatten() {
+                rows.push(bay_row(b));
+            }
+        }
+        for b in t["unscheduled"].as_array().into_iter().flatten() {
+            let mut r = bay_row(b);
+            r[1] = format!("unscheduled · {}", r[1]);
+            rows.push(r);
+        }
+        out.push_str(&table(&rows));
+        out.push('\n');
+    }
+    out
+}
+
+fn bay_row(b: &Value) -> Vec<String> {
+    if b["busy"] != true {
+        return vec!["    ·".into(), "idle".into(), String::new()];
+    }
+    let what = match (b["repo"].as_str(), b["job"].as_str()) {
+        (Some(r), Some(j)) => format!("{r} · {j}"),
+        (Some(r), None) => format!("{r} · starting"),
+        _ => "runner".into(),
+    };
+    let time = match b["expectedRunSeconds"].as_f64() {
+        Some(_) => format!(
+            "{} of ~{}",
+            d(&b["ranSeconds"]),
+            d(&b["expectedRunSeconds"])
+        ),
+        None => d(&b["ranSeconds"]),
+    };
+    vec!["    ▪".into(), what, time]
+}
+
+pub fn repos(v: &Value) -> String {
+    let mut rows = vec![vec![
+        "REPO".into(),
+        "ACTIVE".into(),
+        "PASS".into(),
+        "RUN P50".into(),
+        "WAIT P50".into(),
+        "LATEST".into(),
+    ]];
+    for r in v["repos"].as_array().into_iter().flatten() {
+        let active = match (n(&r["running"]), n(&r["queued"])) {
+            (0, 0) => "—".to_string(),
+            (a, 0) => format!("{a} running"),
+            (0, q) => format!("{q} queued"),
+            (a, q) => format!("{a} running, {q} queued"),
+        };
+        rows.push(vec![
+            s(&r["repo"]).into(),
+            active,
+            p(&r["passRate"]),
+            d(&r["runP50Seconds"]),
+            d(&r["waitP50Seconds"]),
+            match r["last"].as_object() {
+                Some(l) => format!(
+                    "{} · {}",
+                    l["name"].as_str().unwrap_or(""),
+                    l["status"].as_str().unwrap_or("")
+                ),
+                None => "no jobs yet".into(),
+            },
+        ]);
+    }
+    table(&rows)
+}
+
+pub fn prs(v: &Value) -> String {
+    let prs = v["pullRequests"].as_array().cloned().unwrap_or_default();
+    if prs.is_empty() {
+        return "No pull requests have recent jobs on your runners.\n".into();
+    }
+    let mut rows = vec![vec![
+        "PR".into(),
+        "STATE".into(),
+        "JOBS".into(),
+        "TITLE".into(),
+    ]];
+    for pr in &prs {
+        let jobs = format!(
+            "{} passed, {} failed, {} active",
+            n(&pr["passed"]),
+            n(&pr["failed"]),
+            n(&pr["running"]) + n(&pr["queued"])
+        );
+        rows.push(vec![
+            format!("{}#{}", s(&pr["repo"]), n(&pr["pr"])),
+            s(&pr["state"]).into(),
+            jobs,
+            s(&pr["title"]).into(),
+        ]);
+        for f in pr["failingJobs"].as_array().into_iter().flatten() {
+            let at = f["failedStep"]
+                .as_str()
+                .map(|x| format!(" at {x}"))
+                .unwrap_or_default();
+            rows.push(vec![
+                String::new(),
+                format!("✗ job {}", n(&f["id"])),
+                format!("{}{at}", s(&f["name"])),
+            ]);
+        }
+    }
+    table(&rows)
+}
+
+pub fn health(v: &Value) -> String {
+    let mut out = String::new();
+    for t in v["targets"].as_array().into_iter().flatten() {
+        let _ = writeln!(
+            out,
+            "{} ({})",
+            s(&t["name"]),
+            t["host"].as_str().unwrap_or("not reached")
+        );
+        if t["ok"] != true {
+            let _ = writeln!(out, "  DOWN: {}", s(&t["error"]));
+        }
+        if let Some(vt) = t["vitals"].as_object() {
+            let mut bits = vec![
+                format!(
+                    "load {:.2} on {} CPUs ({})",
+                    vt["load1"].as_f64().unwrap_or(0.0),
+                    n(&vt["cpus"]),
+                    p(&vt["loadPerCpu"])
+                ),
+                format!("mem {}", p(&vt["memUse"])),
+            ];
+            if let Some(c) = vt["tempC"].as_f64() {
+                bits.push(format!("{c:.1}°C"));
+            }
+            bits.push(format!(
+                "up {}",
+                d(&Value::from(
+                    vt["uptimeHours"].as_f64().unwrap_or(0.0) * 3600.0
+                ))
+            ));
+            if let Some(th) = vt["throttled"].as_str() {
+                bits.push(format!("THROTTLED {th}"));
+            }
+            let _ = writeln!(out, "  {}", bits.join(" · "));
+        }
+        let rows: Vec<Vec<String>> = t["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|node| {
+                vec![
+                    format!("  {}", s(&node["name"])),
+                    if node["ready"] == true {
+                        "ready"
+                    } else {
+                        "NOT READY"
+                    }
+                    .into(),
+                    format!("cpu {}", p(&node["cpuUse"])),
+                    format!("mem {}", p(&node["memUse"])),
+                ]
+            })
+            .collect();
+        out.push_str(&table(&rows));
+        out.push('\n');
+    }
+    out
+}
+
+pub fn log(v: &Value) -> String {
+    let j = &v["job"];
+    let mut out = format!(
+        "# {} · {} · {} · {} ({}{})\n",
+        s(&j["repo"]),
+        s(&j["name"]),
+        job_state(j),
+        s(&v["source"]),
+        n(&v["lines"]),
+        if v["truncated"] == true {
+            " last lines"
+        } else {
+            " lines"
+        }
+    );
+    out.push_str(s(&v["log"]));
+    out.push('\n');
+    out
+}
+
+pub fn done(v: &Value) -> String {
+    format!("{}: {}\n", s(&v["change"]), s(&v["message"]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ops::{self, Pitwall};
+
+    #[test]
+    fn tables_line_up() {
+        let t = table(&[
+            vec!["a".into(), "bb".into(), "c".into()],
+            vec!["aaa".into(), "b".into(), "c".into()],
+        ]);
+        assert_eq!(t, "a    bb  c\naaa  b   c\n");
+    }
+
+    #[test]
+    fn every_command_draws_the_demo() {
+        let mut p = Pitwall::demo();
+        let snap = p.snapshot();
+        let st = status(&ops::status(&snap, true));
+        assert!(st.starts_with("Demo data"));
+        assert!(st.contains("garage"));
+        assert!(st.contains("Last 6 hours"));
+        assert!(queue(&ops::queue(&snap)).contains("STARTS IN"));
+        assert!(jobs(&ops::jobs(&snap, "all", None, 5).unwrap()).contains("more (--limit)"));
+        assert!(runners(&ops::runners(&snap)).contains("bays busy"));
+        assert!(repos(&ops::repos(&snap)).contains("acme/webshop"));
+        assert!(health(&ops::health(&snap)).contains("CPUs"));
+        let _ = prs(&ops::prs(&snap));
+    }
+}

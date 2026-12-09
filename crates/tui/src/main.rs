@@ -107,18 +107,6 @@ fn parse_args() -> Result<Args, String> {
     Ok(a)
 }
 
-fn config_path(flag: Option<PathBuf>) -> PathBuf {
-    let env = |k: &str| {
-        std::env::var_os(k)
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-    };
-    flag.or_else(|| env("PITWALL_CONFIG"))
-        .or_else(|| env("PITWALL_DATA").map(|d| d.join("config.json")))
-        .or_else(|| config::desktop_config_path().filter(|p| p.exists()))
-        .unwrap_or_else(|| PathBuf::from("config.json"))
-}
-
 fn main() {
     let args = match parse_args() {
         Ok(a) => a,
@@ -131,7 +119,7 @@ fn main() {
     let source = if args.demo {
         Source::Demo
     } else {
-        let path = config_path(args.config);
+        let path = config::resolve(args.config);
         let cfg = match config::load(&path) {
             Ok(c) => c,
             Err(e) => {

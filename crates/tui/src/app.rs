@@ -3,7 +3,7 @@
 
 use pitwall_core::model::{self, JobView, Model};
 use pitwall_core::poller::{HistoryRecord, State};
-use pitwall_core::{demo, gh, now_ms, ssh};
+use pitwall_core::{demo, logs, now_ms};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -193,70 +193,16 @@ impl App {
             return;
         }
         let job = j.clone();
-        let pod = (job.kind == model::Kind::Running)
-            .then(|| {
-                let runner = job.job.runner.as_deref()?;
-                self.state.targets.iter().find_map(|t| {
-                    let p = t.pods.iter().find(|p| p.name == runner)?;
-                    let hosts = t.host.clone().map_or(t.hosts.clone(), |h| vec![h]);
-                    Some((hosts, p.namespace.clone(), p.name.clone()))
-                })
-            })
-            .flatten();
+        let state = self.state.clone();
         std::thread::spawn(move || {
-            let result = match pod {
-                Some((hosts, ns, name)) => ssh::live_log(&hosts, &ns, &name),
-                None => {
-                    let (owner, repo) = job.repo_full.split_once('/').unwrap_or(("", ""));
-                    gh::job_log(owner, repo, job.job.id)
-                }
-            };
-            *text.lock().unwrap() = Some(result.map(|t| clean_log(&t)));
+            *text.lock().unwrap() = Some(logs::fetch(&state, &job));
         });
     }
-}
-
-/// Drop color codes and GitHub's timestamp at the start of each line, so the log reads plainly.
-pub fn clean_log(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for line in text.lines() {
-        let line = match line.split_once(' ') {
-            Some((ts, rest)) if ts.len() >= 20 && ts.as_bytes()[4] == b'-' && ts.ends_with('Z') => {
-                rest
-            }
-            _ => line,
-        };
-        let mut chars = line.chars().peekable();
-        while let Some(c) = chars.next() {
-            if c == '\u{1b}' {
-                if chars.peek() == Some(&'[') {
-                    chars.next();
-                    for c in chars.by_ref() {
-                        if c.is_ascii_alphabetic() {
-                            break;
-                        }
-                    }
-                }
-                continue;
-            }
-            if c != '\r' {
-                out.push(c);
-            }
-        }
-        out.push('\n');
-    }
-    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn logs_read_plainly() {
-        let raw = "2026-12-07T00:29:14.1234567Z \u{1b}[36;1mnpm test\u{1b}[0m\r\nplain line";
-        assert_eq!(clean_log(raw), "npm test\nplain line\n");
-    }
 
     #[test]
     fn keys_move_and_switch() {

@@ -77,6 +77,21 @@ pub fn save(path: &Path, config: &Config) -> Result<(), String> {
     std::fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+/// Which config.json to read: `flag` (a --config option), else $PITWALL_CONFIG, else
+/// $PITWALL_DATA/config.json, else the desktop app's when it exists, else ./config.json.
+/// The terminal UI and the `pitwall` CLI look in the same places.
+pub fn resolve(flag: Option<PathBuf>) -> PathBuf {
+    let env = |k: &str| {
+        std::env::var_os(k)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    flag.or_else(|| env("PITWALL_CONFIG"))
+        .or_else(|| env("PITWALL_DATA").map(|d| d.join("config.json")))
+        .or_else(|| desktop_config_path().filter(|p| p.exists()))
+        .unwrap_or_else(|| PathBuf::from("config.json"))
+}
+
 /// The desktop app's identifier (src-tauri/tauri.conf.json), which names its config folder.
 pub const APP_ID: &str = "dev.pitwall.desktop";
 
