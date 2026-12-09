@@ -19,6 +19,9 @@ Everything since 0.2.0. The first release published on GitHub.
   `pitwall update` and `pitwall-tui`'s footer tell you when a newer release is out, and
   `pitwall update` installs it (checksum-verified, `pitwall-tui` beside it included). The browser
   version says when a newer release is out, in the sidebar and in Settings. This changelog.
+  ([#17])
+- **Releases from a label.** A `release:patch`, `release:minor` or `release:major` label on a
+  pull request bumps the version in it; merging it tags, builds and publishes the release.
 - **`pitwall`, a command line tool and MCP server** on the shared Rust core: `status`, `queue`,
   `jobs`, `runners`, `repos`, `prs`, `health` and `log`, with `--json`; `rerun`, `cancel` and
   adding or removing a repo's runners after asking; `pitwall mcp` for Claude and other agents,
@@ -83,3 +86,4 @@ Not tagged or published: the version the app reported before releases began.
 [#14]: https://github.com/nirtuttnauer/pitwall/pull/14
 [#15]: https://github.com/nirtuttnauer/pitwall/pull/15
 [#16]: https://github.com/nirtuttnauer/pitwall/pull/16
+[#17]: https://github.com/nirtuttnauer/pitwall/pull/17

@@ -3,7 +3,7 @@ name: Docker image
 # Builds the browser version into ghcr.io/nirtuttnauer/pitwall for amd64 and arm64
 # (Macs, PCs and a Raspberry Pi). GitHub-hosted runners and GHCR are free for public repos.
 #   main      → :latest (what `docker run ghcr.io/nirtuttnauer/pitwall` gets)
-#   v1.2.3    → :1.2.3 and :1.2, to pin a version
+#   v1.2.3    → :1.2.3 and :1.2, to pin a version (also when tag-release.yml calls this)
 on:
   push:
     branches: [main]
@@ -12,6 +12,12 @@ on:
   pull_request:
     paths: ["Dockerfile", ".dockerignore", "docker-entrypoint.sh", ".github/workflows/docker.yml"]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag to build, like v0.3.0
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -26,6 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - uses: docker/setup-qemu-action@v3
       - uses: docker/setup-buildx-action@v3
 
@@ -60,8 +68,8 @@ jobs:
           flavor: latest=false
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{version}},value=${{ inputs.tag || github.ref_name }},enable=${{ inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.tag || github.ref_name }},enable=${{ inputs.tag != '' || startsWith(github.ref, 'refs/tags/v') }}
       - if: github.event_name != 'pull_request'
         uses: docker/build-push-action@v6
         with:

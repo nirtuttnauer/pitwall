@@ -196,7 +196,7 @@ a breaking change to `config.json`, the CLI's output or the MCP tools bumps the 
 `package.json` holds it. [`scripts/version.js`](scripts/version.js) knows every other file that
 carries a copy (`package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`,
 `crates/Cargo.toml` and both `Cargo.lock`s) and keeps them in step, and `npm run test:js` fails
-if any of them disagrees. Don't edit them by hand: `npm run bump` does it.
+if any of them disagrees. Don't edit them by hand: a release label (below) or `npm run bump` does it.
 
 **[CHANGELOG.md](CHANGELOG.md)** says what changed for the people using Pitwall. A pull request
 that changes something they would notice adds a line under **Unreleased**, in the section that
@@ -205,30 +205,30 @@ no line unless they change how Pitwall is installed or used.
 
 ## Releasing
 
-1. Make sure `main` is green and CHANGELOG.md's Unreleased section says everything worth saying.
-2. Bump the version, on a branch or straight on `main`:
+Releases come from a label on a pull request:
 
-   ```bash
-   npm run bump -- 0.3.0
-   ```
+1. Put **`release:patch`**, **`release:minor`** or **`release:major`** on the pull request that
+   should ship (it can be the one with the change itself, or a pull request that only releases
+   what is already under Unreleased). [`release-label.yml`](.github/workflows/release-label.yml)
+   commits the bump to it: the next version after `main`'s in every file, and CHANGELOG.md's
+   Unreleased section dated as that version. The label needs something under Unreleased, and
+   only one release label at a time. Changing the label redoes the bump.
+2. **Merge it.** [`tag-release.yml`](.github/workflows/tag-release.yml) sees that the version on
+   `main` changed, tags the commit `v0.3.0`, and runs the release:
+   [`release.yml`](.github/workflows/release.yml) checks the tag against the version, builds
+   the desktop apps for macOS, Linux and Windows with their signed update packages and
+   `latest.json`, and the `pitwall` and `pitwall-tui` archives for each platform with a
+   `.sha256` beside each, attaches them to a release whose notes come from CHANGELOG.md, and
+   **publishes** it once every build is attached. [`docker.yml`](.github/workflows/docker.yml)
+   pushes the image as `:0.3.0` and `:0.3`.
+3. That's it: the apps, `pitwall update` and the browser version offer the update from then on.
+   If a build fails, the release stays a draft: fix it, then re-run the failed jobs.
 
-   That writes 0.3.0 into every file above and turns Unreleased into `## [0.3.0] - <today>`
-   with a fresh, empty Unreleased above it. Check the diff, then commit, tag and push:
-
-   ```bash
-   git commit -am "Release 0.3.0"
-   git tag v0.3.0
-   git push --follow-tags
-   ```
-
-3. The tag starts [`release.yml`](.github/workflows/release.yml). It first checks that the tag
-   matches the version (a mismatch stops it before anything is built), then builds the desktop
-   apps for macOS, Linux and Windows with their signed update packages and `latest.json`,
-   and the `pitwall` and `pitwall-tui` archives for each platform with a `.sha256` beside each.
-   It drafts a GitHub Release with all of them, its notes taken from CHANGELOG.md.
-   [`docker.yml`](.github/workflows/docker.yml) pushes the image as `:0.3.0` and `:0.3`.
-4. Read the draft and **publish** it. Until then nobody is offered the update: every update
-   check only looks at the latest published release.
+The bump commit is made by GitHub Actions, so CI doesn't run on it in the pull request; the
+version check runs on `main` after the merge. Pull requests from forks can't be pushed to, so a
+maintainer releases from a branch of their own. By hand, `npm run bump -- 0.3.0` does the same
+bump locally, and merging that releases too; pushing a `v0.3.0` tag on a commit that already
+has that version also starts `release.yml`.
 
 The signing key for desktop updates is the repository secret `TAURI_SIGNING_PRIVATE_KEY`; its
 public half is in `src-tauri/tauri.conf.json`. Losing it means installed apps can't verify, and

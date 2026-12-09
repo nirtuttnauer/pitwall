@@ -1,0 +1,63 @@
+name: Release label
+
+# Label a pull request release:patch, release:minor or release:major and this commits the
+# version bump to it: every file's version, and CHANGELOG.md's Unreleased section dated as the
+# new version. Change the label and it redoes the bump; merging the pull request releases it
+# (tag-release.yml). Pull requests from forks can't be pushed to, so a maintainer labels a
+# branch of their own for those.
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-label-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bump:
+    if: startsWith(github.event.label.name, 'release:')
+    runs-on: ubuntu-latest
+    steps:
+      - name: One release label, from this repository
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          n=$(echo "$LABELS" | jq '[.[] | select(startswith("release:"))] | length')
+          if [ "$n" -gt 1 ]; then
+            echo "::error::More than one release label. Keep one of release:patch, release:minor or release:major."
+            exit 1
+          fi
+          if [ "$FORK" = true ]; then
+            echo "::error::This pull request is from a fork, which CI can't push to. Run npm run bump -- <version> on it by hand instead."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Bump from main's version
+        id: bump
+        env:
+          LEVEL: ${{ github.event.label.name }}
+        run: |
+          git fetch -q origin main
+          base=$(git show origin/main:package.json | jq -r .version)
+          v=$(node scripts/version.js prepare "${LEVEL#release:}" "$base")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "$base → $v"
+      - name: Commit to the pull request
+        env:
+          V: ${{ steps.bump.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "Release $V"
+          git push origin HEAD
+          echo "### Merging this pull request releases $V" >> "$GITHUB_STEP_SUMMARY"
