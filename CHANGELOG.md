@@ -1,0 +1,85 @@
+# Changelog
+
+What changed in each release of Pitwall: the desktop app, the browser version (and its Docker
+image), `pitwall-tui` and the `pitwall` CLI. They share one version number.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Add a line under **Unreleased** in
+the pull request that makes the change; `npm run bump -- <version>` turns that section into the
+release's. [CONTRIBUTING.md](CONTRIBUTING.md#releasing) has the whole release process.
+
+## [Unreleased]
+
+Everything since 0.2.0. The first release published on GitHub.
+
+### Added
+
+- **Versioning and updates.** One version for every part of Pitwall, kept in step by
+  `npm run bump`; tags are checked against it and release notes come from this file.
+  `pitwall update` and `pitwall-tui`'s footer tell you when a newer release is out, and
+  `pitwall update` installs it (checksum-verified, `pitwall-tui` beside it included). The browser
+  version says when a newer release is out, in the sidebar and in Settings. This changelog.
+- **`pitwall`, a command line tool and MCP server** on the shared Rust core: `status`, `queue`,
+  `jobs`, `runners`, `repos`, `prs`, `health` and `log`, with `--json`; `rerun`, `cancel` and
+  adding or removing a repo's runners after asking; `pitwall mcp` for Claude and other agents,
+  read-only unless started with `--allow-write`. ([#16])
+- **Machine health page**, opened from the node in the sidebar: live tiles for CPU, memory,
+  temperature, disk, runner pods and power, and graphs of the host over 1h to 30d ([#7]),
+  then restyled after Beszel with meters, one card per graph and an Average / Peak switch ([#13]).
+- **Add and remove repos' runners from the dashboard.** An Add repo button lists the repos you
+  administer, gives the one you pick its own runner scale set and shows each step; removing
+  asks first. In the desktop app and the browser version. ([#8])
+- **`pitwall-tui`, a terminal UI**, on a new shared Rust core (`crates/core`) that the desktop
+  app uses too, with release builds for Linux (x86_64 and arm64), macOS and Windows. ([#6])
+- **Windows**: an installer (`.msi` and setup `.exe`) with updates, and a `pitwall-tui` build. ([#10])
+- **The browser version in one `docker run`**, from `ghcr.io/nirtuttnauer/pitwall` for amd64
+  and arm64. ([#9])
+- **The browser version matches the desktop app**: notifications, the tab title and favicon
+  badge in place of the window title and Dock badge, a demo mode, and installing it as an app. ([#2])
+- README translations in 17 languages with a language switcher ([#4]), a demo loop at the top
+  of the README ([#11]) and a link to the Pitwall page on tutn.io ([#14]).
+- SECURITY.md, with how to report a vulnerability privately. ([#1])
+
+### Changed
+
+- Now, Pull requests, Insights, Settings and the sidebar polished to the machine health page's
+  level; the queue is remembered per screen, and the sidebar slides out on narrow windows. ([#15])
+- CI runs on GitHub-hosted runners, so pull requests from forks never reach a self-hosted one. ([#3])
+- CONTRIBUTING.md brought up to date with the code. ([#12])
+
+### Fixed
+
+- Runner cards stuck on "Starting runner…", stats left as dashes, and bay time shown as 0% with
+  every bay taken. A target or GitHub request that doesn't answer is given up on, so a hung poll
+  can't freeze the dashboard, even after a Mac wakes from sleep. ([#5])
+- The app keeps its local network permission on macOS across builds.
+
+## [0.2.0] - 2026-12-01
+
+Not tagged or published: the version the app reported before releases began.
+
+- The desktop app (Tauri, macOS and Linux) and the browser version on one React page.
+- **Now**: who holds each bay, how far along their job is and when it frees up, the queue
+  with start estimates, and node vitals in the sidebar.
+- **Jobs** and **Pull requests** pages, with live logs and a step-by-step log for every
+  finished job, and following a pull request.
+- **Insights**: health history, failure reasons and what to fix first.
+- **Settings**, signed updates for the desktop app, keyboard shortcuts and a menu bar panel.
+
+[Unreleased]: https://github.com/nirtuttnauer/pitwall/commits/main
+[#1]: https://github.com/nirtuttnauer/pitwall/pull/1
+[#2]: https://github.com/nirtuttnauer/pitwall/pull/2
+[#3]: https://github.com/nirtuttnauer/pitwall/pull/3
+[#4]: https://github.com/nirtuttnauer/pitwall/pull/4
+[#5]: https://github.com/nirtuttnauer/pitwall/pull/5
+[#6]: https://github.com/nirtuttnauer/pitwall/pull/6
+[#7]: https://github.com/nirtuttnauer/pitwall/pull/7
+[#8]: https://github.com/nirtuttnauer/pitwall/pull/8
+[#9]: https://github.com/nirtuttnauer/pitwall/pull/9
+[#10]: https://github.com/nirtuttnauer/pitwall/pull/10
+[#11]: https://github.com/nirtuttnauer/pitwall/pull/11
+[#12]: https://github.com/nirtuttnauer/pitwall/pull/12
+[#13]: https://github.com/nirtuttnauer/pitwall/pull/13
+[#14]: https://github.com/nirtuttnauer/pitwall/pull/14
+[#15]: https://github.com/nirtuttnauer/pitwall/pull/15
+[#16]: https://github.com/nirtuttnauer/pitwall/pull/16

@@ -12,6 +12,7 @@
 //!   demo   — fictional data, so the TUI can be tried without a cluster (src/demo.js)
 //!   format — durations and times as the page writes them (src/format.js)
 //!   logs   — a job's log: the runner pod's while it runs, GitHub's once it finished
+//!   release — Pitwall's own releases: a newer version, and installing the CLI/TUI from one
 
 pub mod config;
 pub mod gh;
@@ -28,6 +29,8 @@ pub mod logs;
 pub mod model;
 #[cfg(feature = "poll")]
 pub mod poller;
+#[cfg(feature = "poll")]
+pub mod release;
 
 /// Milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {

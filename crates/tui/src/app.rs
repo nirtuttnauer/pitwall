@@ -43,6 +43,8 @@ pub struct App {
     pub now: i64,
     pub model: Option<Model>,
     pub state: State,
+    /// A newer release's version, once a background check finds one.
+    pub update: Arc<Mutex<Option<String>>>,
 }
 
 impl App {
@@ -61,6 +63,7 @@ impl App {
             now,
             model: None,
             state: State::default(),
+            update: Arc::default(),
         }
     }
 

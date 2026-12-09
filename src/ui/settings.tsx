@@ -355,6 +355,8 @@ function NotifyNote({ permission, off }: { permission: State["notifyPermission"]
   );
 }
 
+const RELEASES = "https://github.com/nirtuttnauer/pitwall/releases";
+
 const CHECK_NOTE = {
   idle: "",
   checking: "Checking…",
@@ -441,9 +443,37 @@ export function SettingsScreen({ m }: { m: Model | null }) {
                   GitHub
                 </ExtLink>
                 .
+                {!tauri && s.update && (
+                  <>
+                    {" "}
+                    To update with Docker, <code>docker pull ghcr.io/nirtuttnauer/pitwall</code> and run the container
+                    again; from source, <code>git pull</code>, <code>npm install</code> and <code>npm start</code>.
+                  </>
+                )}
               </>
             }
           >
+            {!tauri && !s.demo && (
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                <span className="text-xs text-muted-foreground">
+                  {s.update ? (
+                    <>
+                      Version {s.update.version} is available.{" "}
+                      <ExtLink href={s.update.url ?? RELEASES} className="text-foreground/80">
+                        What's new
+                      </ExtLink>
+                    </>
+                  ) : (
+                    CHECK_NOTE[s.updateCheck]
+                  )}
+                </span>
+                {!s.update && (
+                  <Button size="sm" variant="outline" disabled={s.updateCheck === "checking"} onClick={checkNow}>
+                    Check for updates
+                  </Button>
+                )}
+              </div>
+            )}
             {tauri && !s.demo && (
               <div className="flex items-center gap-3">
                 <span className="text-xs text-muted-foreground">

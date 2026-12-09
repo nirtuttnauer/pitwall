@@ -62,6 +62,8 @@ Useful knobs:
   `PITWALL_SSH=<file>`, `PITWALL_GH=<file>` and `PITWALL_GITHUB_API=<url>` point the Rust core
   at a fake `ssh`, `gh` and GitHub API; `crates/cli/tests/fake_cluster.rs` uses both, with `test/fake-cluster/`.
 - `npm run build` builds the desktop app for your platform into `src-tauri/target/`.
+- `PITWALL_NO_UPDATE_CHECK=1` keeps the browser version, the CLI and the terminal UI from
+  asking GitHub whether a newer release is out.
 
 ## Project layout
 
@@ -77,6 +79,7 @@ crates/cli/     pitwall, the command line tool and MCP server, on the shared cor
 pi-*.sh         scripts that run on a target host over SSH
 runner-setup/   scripts for the runner side (Actions Runner Controller on k3s)
 test/           Node tests, plus test/fake-cluster (a pretend host, cluster and GitHub)
+scripts/        version.js: the one version, kept in step across every file that carries it
 ```
 
 In more detail:
@@ -163,6 +166,8 @@ when you edit the workflow.
   real cluster).
 - **Screenshots** for anything visible, from the demo data. If it touches the page, show it
   in both the browser and the desktop app, and in light and dark when colours change.
+- **Changelog**: add a line under Unreleased in [CHANGELOG.md](CHANGELOG.md) for anything a
+  person using Pitwall would notice (see [Versions and the changelog](#versions-and-the-changelog)).
 - **Tests** go with logic changes, and CI must be green before merging. Pull requests are
   squash-merged, so the title becomes the commit on `main`.
 - **Docs**: update the README when you change how Pitwall is installed or used. The README
@@ -181,9 +186,63 @@ Bugs and ideas are welcome as issues; the templates ask for what helps.
 - Charts follow one rule set: a single series colour, one scale per chart, values available
   as text.
 
+## Versions and the changelog
+
+Every part of Pitwall (the desktop app, the browser version and its Docker image,
+`pitwall-tui` and `pitwall`) shares **one version**, following [Semantic Versioning](https://semver.org):
+a breaking change to `config.json`, the CLI's output or the MCP tools bumps the major version
+(the minor while it is 0.x), a new feature the minor, a fix the patch.
+
+`package.json` holds it. [`scripts/version.js`](scripts/version.js) knows every other file that
+carries a copy (`package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`,
+`crates/Cargo.toml` and both `Cargo.lock`s) and keeps them in step, and `npm run test:js` fails
+if any of them disagrees. Don't edit them by hand: `npm run bump` does it.
+
+**[CHANGELOG.md](CHANGELOG.md)** says what changed for the people using Pitwall. A pull request
+that changes something they would notice adds a line under **Unreleased**, in the section that
+fits (Added, Changed, Fixed, Removed), linked to the pull request. Docs, CI and refactors need
+no line unless they change how Pitwall is installed or used.
+
 ## Releasing
 
-Bump the version in `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and
-`crates/Cargo.toml`, then push a `v*` tag. [`release.yml`](.github/workflows/release.yml)
-builds the desktop apps for macOS, Linux and Windows and the terminal UI and CLI binaries, and drafts
-a GitHub Release with them.
+1. Make sure `main` is green and CHANGELOG.md's Unreleased section says everything worth saying.
+2. Bump the version, on a branch or straight on `main`:
+
+   ```bash
+   npm run bump -- 0.3.0
+   ```
+
+   That writes 0.3.0 into every file above and turns Unreleased into `## [0.3.0] - <today>`
+   with a fresh, empty Unreleased above it. Check the diff, then commit, tag and push:
+
+   ```bash
+   git commit -am "Release 0.3.0"
+   git tag v0.3.0
+   git push --follow-tags
+   ```
+
+3. The tag starts [`release.yml`](.github/workflows/release.yml). It first checks that the tag
+   matches the version (a mismatch stops it before anything is built), then builds the desktop
+   apps for macOS, Linux and Windows with their signed update packages and `latest.json`,
+   and the `pitwall` and `pitwall-tui` archives for each platform with a `.sha256` beside each.
+   It drafts a GitHub Release with all of them, its notes taken from CHANGELOG.md.
+   [`docker.yml`](.github/workflows/docker.yml) pushes the image as `:0.3.0` and `:0.3`.
+4. Read the draft and **publish** it. Until then nobody is offered the update: every update
+   check only looks at the latest published release.
+
+The signing key for desktop updates is the repository secret `TAURI_SIGNING_PRIVATE_KEY`; its
+public half is in `src-tauri/tauri.conf.json`. Losing it means installed apps can't verify, and
+so won't install, any later update, so keep a copy somewhere safe.
+
+### How each version updates
+
+| Version | How it finds out | How it updates |
+| ------- | ---------------- | -------------- |
+| Desktop app | Tauri's updater reads `latest.json` from the latest release, at start and every 6 hours | Settings › About, or the sidebar button: downloads, checks the signature, installs and restarts |
+| Browser version | `server.js` asks GitHub at start and every 6 hours (`src/updates.js`) | Can't update itself: the sidebar and Settings say a release is out and how to update (`docker pull`, or `git pull`) |
+| `pitwall` | `pitwall update --check` | `pitwall update`: downloads this platform's archive, checks its `.sha256`, replaces the binary (and `pitwall-tui` beside it) |
+| `pitwall-tui` | Asks once at start, says so in the footer | `pitwall update`, or a new download |
+
+None of them ask in demo mode, and `PITWALL_NO_UPDATE_CHECK=1` stops the browser version, the
+CLI and the terminal UI from asking on their own. `PITWALL_GITHUB_API` points those checks at a
+fake GitHub: `crates/cli/tests/update.rs` and `test/updates.test.js` do that.

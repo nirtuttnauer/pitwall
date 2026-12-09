@@ -8,6 +8,7 @@
 mod mcp;
 mod ops;
 mod text;
+mod update;
 
 use ops::{Change, Pitwall};
 use pitwall_core::{config, poller};
@@ -43,6 +44,12 @@ CHANGE (asks first; --yes to skip, needed when not at a terminal)
   repo remove <owner/name>  Take a repo's runners away
       --target <id>         which target, when there is more than one
 
+UPDATES
+  update                    Install the latest release, if newer (asks first; --yes to skip).
+                            Also updates pitwall-tui when it sits in the same folder
+      --check               only say whether there is a newer release
+  version                   Show this build's version
+
 AGENTS
   mcp                       Run as an MCP server on stdio (read-only)
       --allow-write         also offer rerun, cancel and repo add/remove as tools
@@ -73,6 +80,7 @@ struct Args {
     demo: bool,
     yes: bool,
     allow_write: bool,
+    check: bool,
     config: Option<PathBuf>,
     history: Option<PathBuf>,
     status: Option<String>,
@@ -99,6 +107,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--demo" => a.demo = true,
             "-y" | "--yes" => a.yes = true,
             "--allow-write" => a.allow_write = true,
+            "--check" => a.check = true,
             "--config" => a.config = Some(value("--config")?.into()),
             "--history" => a.history = Some(value("--history")?.into()),
             "--status" => a.status = Some(value("--status")?),
@@ -154,16 +163,20 @@ fn id_arg(v: Option<&String>, what: &str) -> Result<u64, String> {
 
 /// Ask before a change, unless --yes. Without a terminal to ask at, refuse.
 fn confirm(change: &Change, yes: bool) -> Result<(), String> {
+    ask(&change.describe(), yes)
+}
+
+/// Ask "<question>? [y/N]" on the terminal, unless --yes.
+pub(crate) fn ask(question: &str, yes: bool) -> Result<(), String> {
     if yes {
         return Ok(());
     }
     if !std::io::stdin().is_terminal() {
         return Err(format!(
-            "{}? Not changed: add --yes to do this without a prompt.",
-            change.describe()
+            "{question}? Not changed: add --yes to do this without a prompt."
         ));
     }
-    eprint!("{}? [y/N] ", change.describe());
+    eprint!("{question}? [y/N] ");
     let _ = std::io::stderr().flush();
     let mut answer = String::new();
     std::io::stdin()
@@ -183,6 +196,20 @@ fn run(args: Args) -> Result<(), String> {
         print!("{HELP}");
         return Ok(());
     };
+    // These two need no config or targets.
+    match first {
+        "version" => {
+            let v = env!("CARGO_PKG_VERSION");
+            if args.json {
+                println!("{}", serde_json::json!({ "version": v }));
+            } else {
+                println!("pitwall {v}");
+            }
+            return Ok(());
+        }
+        "update" => return update::run(args.check, args.yes, args.json),
+        _ => {}
+    }
     let mut p = open(&args)?;
     if first == "mcp" {
         let mut server = mcp::Server::new(

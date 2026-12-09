@@ -75,7 +75,8 @@ export interface State {
   /** Outdated runs are being cancelled. */
   sweeping: boolean;
   shortcutsOpen: boolean;
-  update: { version: string; busy: boolean; failed: boolean } | null;
+  /** A newer release. `url` (its page) is set in the browser version, which can't install it. */
+  update: { version: string; busy: boolean; failed: boolean; url?: string } | null;
   /** The last manual "check for updates". */
   updateCheck: "idle" | "checking" | "current" | "failed";
   demo: boolean;
