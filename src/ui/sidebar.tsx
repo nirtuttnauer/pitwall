@@ -1,7 +1,7 @@
 // The sidebar: the screens, then at the bottom the connections with each node's vitals,
 // an update when there is one, and Settings.
 
-import { Activity, ChartColumn, Download, GitPullRequest, Keyboard, Server, Settings, X } from "lucide-react";
+import { Activity, ChartColumn, Download, GitPullRequest, Keyboard, Settings, X } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -147,37 +147,26 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                   Insights
                 </SidebarMenuButton>
               </SidebarMenuItem>
-              {/* The machine page is a screen of its own, not only a place the connections below lead to. */}
-              {/* Kept in place while loading, so the list does not shift once the targets are known. */}
-              {(!m || m.targets.length > 0) && (
-                <SidebarMenuItem>
-                  <SidebarMenuButton
-                    isActive={s.screen === "machine"}
-                    title="Machine health (4)"
-                    onClick={go(() => setScreen("machine"))}
-                  >
-                    <Server />
-                    Machine health
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              )}
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
       </SidebarContent>
       <SidebarFooter>
         {/* Connection status sits at the bottom, out of the way until something is wrong. */}
-        <ul className="grid gap-0.5 px-2 pb-1 text-[13px]" aria-label="Connections">
+        <ul className="grid gap-0.5 pb-1 text-[13px]" aria-label="Connections">
           {links.map((l) => {
             const status = (
               <div
                 title={l.title}
                 className={cn(
-                  "flex h-6 items-center gap-2.5 text-sidebar-foreground/80",
+                  "flex h-6 items-center gap-2 text-sidebar-foreground/80",
                   l.state === "bad" && "text-sidebar-foreground/70",
                 )}
               >
-                <Dot state={l.state} />
+                {/* The dot sits where the screens above have their icons, so the names line up with theirs. */}
+                <span className="flex size-4 shrink-0 items-center justify-center">
+                  <Dot state={l.state} />
+                </span>
                 <span className="truncate">{l.name}</span>
                 {/* Trouble is spelled out; "connected" is the quiet default and only read aloud. */}
                 {l.state === "ok" ? (
@@ -196,23 +185,18 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
               </div>
             );
             const target = l.target;
-            // A target and its nodes open its machine health page.
+            const here = s.screen === "machine" && (s.machine ?? m?.targets[0]?.id) === target;
+            // A target and its nodes are the way to its machine health page, and look like the screens above when open.
             return (
-              <li key={l.name} className="grid gap-0.5 pb-1">
+              <li key={l.name}>
                 {target ? (
                   <button
                     type="button"
                     title={`${l.title}. Open machine health`}
-                    aria-current={
-                      s.screen === "machine" && (s.machine ?? m?.targets[0]?.id) === target ? "page" : undefined
-                    }
+                    aria-current={here ? "page" : undefined}
+                    data-active={here}
                     onClick={go(() => openMachine(target))}
-                    className={cn(
-                      "-mx-1.5 grid gap-0.5 rounded-md px-1.5 pb-1 text-left outline-hidden transition-colors hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring",
-                      s.screen === "machine" &&
-                        (s.machine ?? m?.targets[0]?.id) === target &&
-                        "bg-sidebar-accent text-sidebar-accent-foreground",
-                    )}
+                    className="grid w-full gap-0.5 rounded-md px-2 py-1.5 text-left ring-sidebar-ring outline-hidden transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 data-[active=true]:bg-sidebar-accent data-[active=true]:text-sidebar-accent-foreground data-[active=true]:[&>div:first-child]:font-medium"
                   >
                     {status}
                     {l.nodes.map((n) => (
@@ -220,7 +204,7 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                     ))}
                   </button>
                 ) : (
-                  status
+                  <div className="px-2">{status}</div>
                 )}
               </li>
             );
