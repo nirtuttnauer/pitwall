@@ -44,6 +44,16 @@
   --fail: #d9472b;
   --fail-ink: #b8361d;
   --idle: #8c877e;
+
+  /* Motion, on the transitions.dev token scale. Surface motion (a screen arriving, a row
+     opening, a meter moving) eases out smoothly; closes and hovers stay quick. */
+  --duration-quick: 150ms;
+  --duration-fast: 250ms;
+  --duration-medium: 350ms;
+  --duration-slow: 400ms;
+  --ease-smooth-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --distance-micro: 4px;
+  --blur-small: 2px;
 }
 
 .dark {
@@ -87,6 +97,9 @@
 }
 
 @theme inline {
+  /* Every transition-* utility eases out smoothly unless it says otherwise. */
+  --default-transition-duration: var(--duration-quick);
+  --default-transition-timing-function: var(--ease-smooth-out);
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
   --radius-sm: calc(var(--radius) - 4px);
@@ -147,6 +160,23 @@
   .selectable {
     @apply cursor-text select-text;
   }
+  /* The parts the browser draws carry the palette too: selection, scrollbars and figures. */
+  ::selection {
+    background: color-mix(in oklab, var(--series-1) 26%, transparent);
+  }
+  html {
+    scrollbar-color: color-mix(in oklab, var(--foreground) 22%, transparent) transparent;
+    scrollbar-width: thin;
+  }
+  table,
+  time {
+    font-variant-numeric: tabular-nums;
+  }
+  /* A keyboard focus ring that is visible on every surface, not only on the shadcn controls. */
+  :where(a, button, [role="button"], [tabindex]):focus-visible {
+    outline: 2px solid color-mix(in oklab, var(--ring) 70%, transparent);
+    outline-offset: 2px;
+  }
   /* The menu bar panel is a rounded card on a transparent window. */
   .panel-doc,
   .panel-doc body {
@@ -160,19 +190,29 @@
 @keyframes screen-in {
   from {
     opacity: 0;
+    transform: translateY(var(--distance-micro));
+    filter: blur(var(--blur-small));
   }
 }
 @keyframes reveal {
   from {
     opacity: 0;
-    transform: translateY(-4px);
+    transform: translateY(calc(var(--distance-micro) * -1));
   }
 }
+/* A screen settles up into place; an opened row drops in. Both take one accordion beat. */
 .screen-in {
-  animation: screen-in 0.14s ease-out;
+  animation: screen-in var(--duration-fast) var(--ease-smooth-out);
 }
 .reveal {
-  animation: reveal 0.16s ease-out;
+  animation: reveal var(--duration-fast) var(--ease-smooth-out);
+}
+/* Disclosure chevrons turn on the same beat as the row they open. */
+.turn {
+  /* Tailwind's rotate-* sets the rotate property, so both are listed. */
+  transition-property: rotate, transform;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-smooth-out);
 }
 
 @media (prefers-reduced-motion: reduce) {

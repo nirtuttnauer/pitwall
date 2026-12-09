@@ -1,6 +1,7 @@
 // What is on screen and how: the screen, the time window, the queue, the appearance, and the
 // Pull requests screen's own state. The lasting ones are saved between visits.
 
+import { QUEUE_BESIDE, queueKey, queueOnScreen } from "../../layout.js";
 import { changeKey } from "../changes";
 import { saveTheme } from "../theme";
 import type { Notify, Screen, Theme, WindowKey } from "../types";
@@ -14,25 +15,32 @@ export function setWindow(windowKey: WindowKey) {
   set({ windowKey });
   sendPanel(true);
 }
+/** Whether the queue sits beside the page (wide windows) rather than in a drawer over it. */
+export const queueBeside = () =>
+  typeof matchMedia === "function" && matchMedia(`(min-width: ${QUEUE_BESIDE}px)`).matches;
+/** Moving to a screen brings back the queue as it was last left on that screen. */
+const onScreen = (screen: Screen) => ({ screen, queueOpen: queueOnScreen(saved.get, screen, queueBeside()) });
+
 export function setScreen(screen: Screen) {
   if (demo !== "insights" && screen !== "settings") saved.set("pitwall:screen", screen);
-  set({ screen });
+  set(onScreen(screen));
 }
 /** Show a target's machine health: what a node in the sidebar opens. */
 export function openMachine(target: string) {
   saved.set("pitwall:machine", target);
   if (demo !== "insights") saved.set("pitwall:screen", "machine");
-  set({ screen: "machine", machine: target });
+  set({ ...onScreen("machine"), machine: target });
 }
-export function setQueueOpen(queueOpen: boolean, remember = true) {
-  if (remember) saved.set("pitwall:rail", queueOpen ? "open" : "closed");
+/** Open or close the queue. Beside the page the choice is kept for the screen it was made on; a drawer is not remembered. */
+export function setQueueOpen(queueOpen: boolean, remember = queueBeside()) {
+  if (remember) saved.set(queueKey(state.screen), queueOpen ? "open" : "closed");
   set({ queueOpen });
 }
 export const setShortcutsOpen = (shortcutsOpen: boolean) => set({ shortcutsOpen });
 export const setTargetDialog = (targetDialog: State["targetDialog"]) => set({ targetDialog });
 /** Go to Settings, optionally straight into adding a target. */
 export const openSettings = (addTarget = false) =>
-  set({ screen: "settings", ...(addTarget ? { targetDialog: "new" as const } : {}) });
+  set({ ...onScreen("settings"), ...(addTarget ? { targetDialog: "new" as const } : {}) });
 export function setTheme(theme: Theme) {
   saveTheme(theme);
   set({ theme });
@@ -54,7 +62,10 @@ export function togglePr(key: string) {
 /** Jump to a pull request from anywhere: its row is shown, opened and scrolled to. */
 export function openPullRequest(job: { repoFull: string; pr?: number | null; branch: string }) {
   const key = changeKey(job);
-  set({ screen: "prs", prs: { filter: "all", search: "", open: [...new Set([...state.prs.open, key])], focus: key } });
+  set({
+    ...onScreen("prs"),
+    prs: { filter: "all", search: "", open: [...new Set([...state.prs.open, key])], focus: key },
+  });
 }
 
 export function setFollowed(followed: string | null) {

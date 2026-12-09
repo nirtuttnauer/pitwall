@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitwall design pass: before and after</title>
+<style>
+  :root { --bg:#f4f3ef; --fg:#1c1b18; --card:#fff; --muted:#716c63; --border:rgba(28,24,14,.1); --accent:#257de0; --pass:#1f7a48; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0f0f0e; --fg:#f0eee8; --card:#181816; --muted:#a09c93; --border:rgba(255,250,240,.1); --accent:#338ced; --pass:#5fc48d; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+  main { max-width:1500px; margin:0 auto; padding:40px 24px 80px; display:grid; gap:32px; }
+  h1 { font-size:26px; letter-spacing:-.02em; margin:0 0 6px; text-wrap:balance; }
+  h2 { font-size:15px; letter-spacing:-.01em; margin:0 0 12px; }
+  p { margin:0; color:var(--muted); max-width:72ch; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px 22px; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .controls { border:0; margin:0; min-width:0; display:flex; flex-wrap:wrap; gap:12px; align-items:center; position:sticky; top:0; padding:12px 0; background:var(--bg); z-index:2; }
+  .seg { display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--card); }
+  .seg button { font:inherit; font-size:13px; border:0; background:none; color:var(--fg); padding:6px 12px; cursor:pointer; }
+  .seg button + button { border-left:1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background:color-mix(in oklab, var(--fg) 10%, transparent); font-weight:600; }
+  .seg button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
+  .pair { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:900px) { .pair { grid-template-columns:1fr; } }
+  figure { margin:0; display:grid; gap:8px; }
+  figcaption { font-size:12px; color:var(--muted); font-weight:500; letter-spacing:.02em; }
+  figure img { width:100%; height:auto; display:block; border-radius:10px; border:1px solid var(--border); background:var(--card); }
+  ul { margin:0; padding-left:18px; display:grid; gap:8px; }
+  li { max-width:90ch; }
+  li b { font-weight:600; }
+  .tool { display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:999px; border:1px solid var(--border); color:var(--muted); margin-left:4px; white-space:nowrap; }
+  pre { margin:0; font:12px/1.55 ui-monospace, "SF Mono", Menlo, monospace; background:color-mix(in oklab, var(--fg) 4%, var(--card)); border:1px solid var(--border); border-radius:10px; padding:14px 16px; overflow:auto; }
+  .ok { color:var(--pass); font-weight:600; }
+  .note { font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pitwall design pass: before and after</h1>
+    <p>Three design passes that bring Now, Pull requests, Insights, Settings and the sidebar up to the Machine health page restyled in #13. The look stays the same: warm neutrals, the same cards and tokens. The first pass unified hierarchy, tiles and motion. The second reworks layout and information: node headers on Now, an attention-ordered pull request list, Machine health in the navigation, and calmer settings, queue and dialog states. The third makes the app hold up at the edges: narrow windows, the first second before data arrives, the keyboard, and Insights' charts. Screenshots use the demo data, from <code>origin/main</code> (before) and this branch (after), in the browser version and the desktop app, light and dark.</p>
+  </header>
+
+  <section class="card">
+    <h2>Third pass: what changed, and which tool informed it</h2>
+    <ul>
+      <li><b>The queue remembers itself on each screen.</b> Closing it on Now and opening it on Insights sticks, across reloads. It starts open on Now and Pull requests, where it is the point, and closed beside the Insights and Machine health charts; anyone who closed it in an earlier version keeps that choice until they pick one on a screen. As a drawer on narrower windows it still starts closed. <span class="tool">Brief</span></li>
+      <li><b>A slide-out sidebar below 1024px.</b> Between 768 and 1024px the sidebar used to stay docked and squeeze the page (see “Narrow window”, before); now it slides out over the page from the toggle, which says “Show the sidebar” or “Hide the sidebar”. Escape, a click on the page behind it, its own close button or choosing a screen put it away, and focus goes back to the toggle. It eases in over 400ms and out over 350ms on the motion tokens, with no motion under reduced motion. The same code runs in the desktop window. <span class="tool">Transitions</span><span class="tool">Impeccable audit</span></li>
+      <li><b>Every screen has a shape while it loads.</b> Now, Pull requests, Machine health and the queue were blank until the first answer from the server; they now show their own cards and rows in grey, and the Machine health link stays in the sidebar instead of popping in. Insights' skeleton uses the screen's real grid, so nothing jumps. The log loads as grey lines. <span class="tool">Impeccable critique</span></li>
+      <li><b>Insights charts read like the Machine health charts.</b> A y axis with short labels (100%, 5m), a dashed grid and the same blue. Load and temperature draw their limits (“1 per core”, “soft limit”) and under-voltage hours turn amber, with a legend. Pass rate tops out at 100%. Fix-first and slowest-step bars end at one line, and a log icon marks the rows that open a log. “More bays?” no longer shows three identical rows of zeros: when no job ever waited for a bay, it says so in a sentence and says what the measured wait is made of. <span class="tool">Impeccable critique</span><span class="tool">Refero</span></li>
+      <li><b>The keyboard reaches the page quickly.</b> A “Skip to content” link; one tab stop per timeline lane and for the hour strip, with the arrow keys moving inside (they used to be 20 and 24 stops); charts are announced as one labelled picture with their range and highest value; the screen links carry <code>aria-current</code>; the pull request groups are headings. The shortcuts list shows its keys as key chips. <span class="tool">Impeccable audit</span></li>
+      <li><b>Narrow and wide windows.</b> Pull request job rows put their run time, wait and age under the name when the columns do not fit; the log's header wraps instead of cutting the failing step, and its search stays on small windows; stat titles wrap; secondary table columns step aside; the filter bar fades at its edge; the timeline thins its hour labels. Insights and Machine health use up to 1440px on wide windows. <span class="tool">Impeccable critique</span><span class="tool">Nicelydone</span></li>
+      <li><b>State not by colour alone, one icon per idea.</b> A connection that is down shows a slashed ring and “not reachable”, one that is connecting a hollow ring and “connecting”. Now has its own icon (it shared the gauge with runner pods), runner pods use boxes, and uptime a clock (it shared the timer with run time). <span class="tool">Impeccable critique</span></li>
+    </ul>
+    <p class="note" style="margin-top:12px">Knowns UI was not needed this pass either (1 search in total across the three passes). Impeccable's detector reports no findings. New tests in <code>test/layout.test.js</code> cover the per-screen queue memory and the sidebar's open and close rules.</p>
+  </section>
+
+  <section class="card">
+    <h2>Second pass: what changed, and which tool informed it</h2>
+    <ul>
+      <li><b>Each node on Now has a header, like the machine page's host header.</b> The node name, “2 of 3 bays busy”, CPU, memory and temperature as small meters in the machine page's blue (amber or red only when warm or hot), and a “Machine health ›” link on the right. Single-node targets get it too, so capacity reads at a glance without the sidebar. <span class="tool">Impeccable critique</span></li>
+      <li><b>Pull requests lead with what needs attention.</b> Unfiltered, the list is grouped into “Needs attention” (failed), “Running or waiting” and “Recent”, each with a count; a filter or search lists by time. The lone job square (which repeated the state a third time) is gone unless a run has several jobs; in its place, a run-time column (“10m 51s run time”, “9m 01s so far” in amber, or “waiting”). The hover action now floats over the time columns instead of reserving an empty column, and an open row no longer shows “Cancel run” twice. <span class="tool">Impeccable critique</span><span class="tool">Nicelydone (GitHub)</span></li>
+      <li><b>Machine health is in the navigation.</b> A fourth nav item with the server icon and shortcut <code>4</code>; the shortcuts list says so. The sidebar footer's node vitals shrink to one line of CPU and memory meters per node, with load and temperature in the tooltip. <span class="tool">Impeccable critique</span></li>
+      <li><b>Now keeps to what is running.</b> Activity's five-tile stat grid (which repeated Insights' pass rate, wait and run) becomes one quiet summary line over the bay timeline: jobs, failed, passed, typical wait and run, and bay time used, with the slowest 10% in a tooltip. The timeline moves up. <span class="tool">Impeccable critique</span><span class="tool">Refero</span></li>
+      <li><b>Settings read like settings.</b> The column keeps a form's measure (max 768px). Each runner target gets a server tile and a status pill (“Connected”, “Connecting…”, “Can't reach it”, “Not watched”) beside its name, with nodes and bays next to it. <span class="tool">Nicelydone (Attio settings)</span></li>
+      <li><b>Quieter queue and honest states.</b> The queue's always-on help paragraph moved into an info tooltip by its heading. In the add-repo dialog, the browser demo now says “This is the demo: there are no GitHub repos to add.” as a neutral note instead of a red “server 400 on /api/repos/addable…”, and any server error message now reaches the screen instead of a bare status code. Runner card meters are thicker, and “Using now” reads “of 1.2 reserved” without being cut off. <span class="tool">Impeccable critique</span><span class="tool">Transitions</span></li>
+    </ul>
+    <p class="note" style="margin-top:12px">Knowns UI was not needed this pass (no searches spent). Impeccable's detector reports no findings on the changed files.</p>
+  </section>
+
+  <section class="card">
+    <h2>First pass: what changed, and which tool informed it</h2>
+    <ul>
+      <li><b>One section heading everywhere.</b> Section titles go from 14px to the 15px semibold, tight-tracked title the Machine health cards use, with the note on the same baseline. The machine page's “Runner pods now” now uses the shared <code>Section</code> instead of its own copy. <span class="tool">Impeccable audit</span><span class="tool">Nicelydone</span></li>
+      <li><b>Insights headline tiles match Machine health readings.</b> Icon and name on top, value, then one quiet line; the same padding, 2xl value and 12px gap as the machine meters, four across as soon as there is room. The ▲/▼ text glyphs became Lucide trend icons. <span class="tool">Impeccable craft floor</span><span class="tool">Knowns UI</span><span class="tool">Refero</span></li>
+      <li><b>Activity stats read in the same order.</b> Name above value, as in the runner cards' footers and the machine page (the second pass then folded them into one line). <span class="tool">Impeccable polish</span></li>
+      <li><b>Motion on one token scale.</b> Duration and easing tokens (<code>--duration-quick/fast/slow</code>, <code>--ease-smooth-out</code>) in <code>index.css</code>; every Tailwind transition now eases out smoothly by default. A screen settles up 4px out of a 2px blur in 250ms instead of a 140ms plain fade; opened rows and their chevrons move on the same 250ms beat (the chevrons also animate Tailwind v4's <code>rotate</code> property, which <code>transition-transform</code> did not cover); list rows fade their hover; meter bars glide over 400ms. Reduced motion still switches all of it off. <span class="tool">Transitions polish</span></li>
+      <li><b>The parts the browser draws.</b> Text selection takes the series blue, scrollbars are thin and tinted from the foreground, tables and times use tabular figures, and links, buttons and focusable rows get a visible focus ring. <span class="tool">Impeccable craft floor</span><span class="tool">Refero craft refs</span></li>
+    </ul>
+    <p class="note" style="margin-top:12px">Web and desktop share one React page (<code>src/ui</code>); none of these changes touch <code>tauri.ts</code> branches, so the two builds stay identical, as the paired captures below show. Impeccable's detector reports no findings on the changed files.</p>
+  </section>
+
+  <fieldset class="controls"><legend class="sr">Choose what to compare</legend>
+    <div class="seg" id="build"><button type="button" aria-pressed="true" data-v="web">Browser</button><button type="button" aria-pressed="false" data-v="desktop">Desktop app</button></div>
+    <div class="seg" id="theme"><button type="button" aria-pressed="true" data-v="light">Light</button><button type="button" aria-pressed="false" data-v="dark">Dark</button></div>
+    <div class="seg" id="screen"><button type="button" aria-pressed="true" data-v="now">Now</button><button type="button" aria-pressed="false" data-v="prs">Pull requests</button><button type="button" aria-pressed="false" data-v="insights">Insights</button><button type="button" aria-pressed="false" data-v="machine">Machine health</button><button type="button" aria-pressed="false" data-v="settings">Settings</button><button type="button" aria-pressed="false" data-v="addrepo">Add repo dialog</button><button type="button" aria-pressed="false" data-v="narrow">Narrow window</button><button type="button" aria-pressed="false" data-v="narrowopen">Narrow, sidebar open</button><button type="button" aria-pressed="false" data-v="loading">Loading</button></div>
+  </fieldset>
+
+  <section class="pair" aria-live="polite">
+    <figure><figcaption>BEFORE · origin/main</figcaption><img id="before" alt=""></figure>
+    <figure><figcaption>AFTER · this branch</figcaption><img id="after" alt=""></figure>
+  </section>
+  <p class="note" id="missing" hidden>Settings, the add-repo dialog, the narrow window and the loading state were captured in the browser only (the desktop captures preset the screen through saved state and cannot resize the window). The desktop app runs the same page. Showing Now instead.</p>
+  <p class="note" id="narrownote" hidden>At 900px wide, origin/main keeps the sidebar docked beside the page, so there is no slide-out to open; the branch slides it out over the page.</p>
+
+  <section class="card">
+    <h2>Checks</h2>
+    <p style="margin-bottom:10px"><code>npm run test:js</code> (lint, type-check, web build, Node tests): <span class="ok">113 of 113 passed</span>.</p>
+<pre>&gt; biome check
+Checked 102 files in 21ms. No fixes applied.
+&gt; tsc --noEmit
+&gt; vite build
+✓ built in 140ms
+&gt; node --test 'test/*.test.js'
+ℹ tests 113
+ℹ suites 2
+ℹ pass 113
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0</pre>
+  </section>
+</main>
+<script>
+  const state = { build: "web", theme: "light", screen: "now" };
+  const label = { now: "Now", prs: "Pull requests", insights: "Insights", machine: "Machine health", settings: "Settings", addrepo: "Add repo dialog", narrow: "Narrow window", narrowopen: "Narrow window, sidebar open", loading: "Loading" };
+  const browserOnly = ["settings", "addrepo", "narrow", "narrowopen", "loading"];
+  function render() {
+    let screen = state.screen;
+    const desktopSettings = state.build === "desktop" && browserOnly.includes(screen);
+    document.getElementById("missing").hidden = !desktopSettings;
+    document.getElementById("narrownote").hidden = desktopSettings || screen !== "narrowopen";
+    if (desktopSettings) screen = "now";
+    const mid = state.build === "desktop" ? "desktop-" : "";
+    for (const side of ["before", "after"]) {
+      const img = document.getElementById(side);
+      img.src = `shots/${side}-${mid}${screen}-${state.theme}.jpg`;
+      img.alt = `${label[screen]}, ${state.theme}, ${state.build === "desktop" ? "desktop app" : "browser"}, ${side}`;
+    }
+  }
+  for (const key of Object.keys(state)) {
+    const group = document.getElementById(key);
+    group.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      state[key] = b.dataset.v;
+      for (const x of group.querySelectorAll("button")) x.setAttribute("aria-pressed", String(x === b));
+      render();
+    });
+  }
+  render();
+</script>
+</body>
+</html>

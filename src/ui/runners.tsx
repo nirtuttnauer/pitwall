@@ -1,6 +1,6 @@
 // Runners: each node with its vitals, and a card for every bay that has a runner in it.
 
-import { Check, Copy } from "lucide-react";
+import { Check, ChevronRight, Copy, Server } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -12,15 +12,16 @@ import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
 import { ActionButton, ChangeChip, ExtLink, KIND_INK, label, Notice } from "./bits";
 import { startsIn } from "./changes";
-import { openSettings } from "./store";
+import { openMachine, openSettings } from "./store";
 import type { Bay, Model, NodeInfo, Step, Target } from "./types";
 
 const level = (x: number, warm: number, hot: number) => (x > hot ? "hot" : x > warm ? "warm" : "");
 const TONE: Record<string, string> = { hot: "text-fail-ink", warm: "text-run-ink", "": "" };
 
 /**
- * A node's vitals in two short lines, for the sidebar: CPU and memory in use, then load and
- * temperature. Colour only appears when a reading is running warm or hot.
+ * A node's vitals for the sidebar, in one line under its name: CPU and memory as small meters.
+ * Load and temperature are in the tooltip, and on the node's heading on Now. Colour only appears
+ * when a reading runs warm or hot.
  */
 export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
   const u = n.usage,
@@ -31,17 +32,26 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
     `${Math.round(n.cpuM / 1000)} cores`,
     `${(n.mem / 2 ** 30).toFixed(0)} GB`,
     n.control && "control plane",
+    v && `load ${v.load.toFixed(1)}`,
+    Number.isFinite(temp) && `${Math.round(temp)}°C`,
   ]
     .filter(Boolean)
     .join(" · ");
-  const pair = "flex items-baseline justify-between gap-1.5";
-  const key = "text-sidebar-foreground/55";
-  const pctCell = (name: string, frac: number, warm: number, hot: number, title: string) => (
-    <span className={pair} title={title}>
-      <span className={key}>{name}</span>
-      <span className={cn("tabular-nums", TONE[level(frac, warm, hot)])}>{pct(frac)}</span>
-    </span>
-  );
+  const cell = (name: string, frac: number, warm: number, hot: number, title: string) => {
+    const tone = level(frac, warm, hot);
+    return (
+      <span className="flex items-center gap-1.5" title={title}>
+        <span className="text-sidebar-foreground/55">{name}</span>
+        <span aria-hidden="true" className="h-1 min-w-4 flex-1 overflow-hidden rounded-full bg-sidebar-foreground/10">
+          <span
+            className={cn("block h-full rounded-full", tone ? BAR[tone] : "bg-sidebar-foreground/45")}
+            style={{ width: `${Math.max(4, Math.min(100, frac * 100))}%` }}
+          />
+        </span>
+        <span className={cn("w-7 text-right tabular-nums", TONE[tone])}>{pct(frac)}</span>
+      </span>
+    );
+  };
   return (
     <div className="grid gap-0.5 pl-[18px] text-[11px] leading-4 text-sidebar-foreground/80" title={facts}>
       {named && (
@@ -51,36 +61,115 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
         </div>
       )}
       {!named && !n.ready && <div className="text-fail-ink">not ready</div>}
-      <div className="grid grid-cols-2 gap-x-4">
-        {u &&
-          pctCell(
+      {u && (
+        <div className="grid grid-cols-2 gap-x-3">
+          {cell(
             "cpu",
             u.cpuM / n.cpuM,
             0.85,
             0.95,
             `${(u.cpuM / 1000).toFixed(1)} of ${(n.cpuM / 1000).toFixed(0)} cores in use`,
           )}
-        {u &&
-          pctCell(
+          {cell(
             "mem",
             u.mem / n.mem,
             0.8,
             0.92,
             `${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`,
           )}
-        {v && (
-          <span className={pair} title={`1-minute load average on ${v.cpus} cores`}>
-            <span className={key}>load</span>
-            <span className={cn("tabular-nums", TONE[level(v.load / v.cpus, 0.9, 1.5)])}>{v.load.toFixed(1)}</span>
-          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const BAR: Record<string, string> = { hot: "bg-fail", warm: "bg-run", "": "bg-[var(--series-1)]" };
+
+/** A reading the size of a word: its name, a short meter in the machine page's blue, and the value. */
+function MicroMeter({
+  name,
+  frac,
+  text,
+  tone,
+  title,
+}: {
+  name: string;
+  frac: number;
+  text: string;
+  tone: string;
+  title: string;
+}) {
+  return (
+    <span className="inline-flex items-center gap-1.5" title={title}>
+      <span className="text-muted-foreground">{name}</span>
+      <span aria-hidden="true" className="h-1 w-10 overflow-hidden rounded-full bg-foreground/10">
+        <span
+          className={cn("block h-full rounded-full transition-[width] duration-(--duration-slow)", BAR[tone])}
+          style={{ width: `${Math.max(4, Math.min(100, frac * 100))}%` }}
+        />
+      </span>
+      <span className={cn("font-medium tabular-nums", TONE[tone] || "text-foreground")}>{text}</span>
+    </span>
+  );
+}
+
+/**
+ * A node's heading on Now, in the machine page's host-header grammar: its name, a few readings as
+ * small meters, how many bays are busy, and the way into its machine health.
+ */
+function NodeHeader({ n, target }: { n: NodeInfo; target: string }) {
+  const u = n.usage,
+    v = n.vitals;
+  const temp = Number.isFinite(v?.tempMilliC) ? (v?.tempMilliC ?? NaN) / 1000 : NaN;
+  const busy = n.bays.filter((b) => !b.idle).length;
+  const ok = n.ready && n.schedulable;
+  return (
+    <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+      <span className="flex min-w-0 items-center gap-2">
+        <Server aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <h3 className="truncate font-mono text-sm font-semibold">{n.name}</h3>
+        <span className={cn("shrink-0", ok ? "text-muted-foreground" : "font-medium text-fail-ink")}>
+          {!n.ready ? "not ready" : !n.schedulable ? "cordoned" : `${busy} of ${n.bays.length} bays busy`}
+        </span>
+      </span>
+      <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
+        {u && (
+          <MicroMeter
+            name="cpu"
+            frac={u.cpuM / n.cpuM}
+            text={pct(u.cpuM / n.cpuM)}
+            tone={level(u.cpuM / n.cpuM, 0.85, 0.95)}
+            title={`${(u.cpuM / 1000).toFixed(1)} of ${(n.cpuM / 1000).toFixed(0)} cores in use`}
+          />
+        )}
+        {u && (
+          <MicroMeter
+            name="mem"
+            frac={u.mem / n.mem}
+            text={pct(u.mem / n.mem)}
+            tone={level(u.mem / n.mem, 0.8, 0.92)}
+            title={`${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`}
+          />
         )}
         {Number.isFinite(temp) && (
-          <span className={pair} title="CPU temperature">
-            <span className={key}>temp</span>
-            <span className={cn("tabular-nums", TONE[level(temp, 65, 75)])}>{Math.round(temp)}°</span>
-          </span>
+          <MicroMeter
+            name="temp"
+            frac={temp / 85}
+            text={`${Math.round(temp)}°`}
+            tone={level(temp, 65, 75)}
+            title="CPU temperature"
+          />
         )}
-      </div>
+      </span>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="ml-auto h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+        onClick={() => openMachine(target)}
+      >
+        Machine health
+        <ChevronRight aria-hidden="true" className="size-3.5" />
+      </Button>
     </div>
   );
 }
@@ -152,7 +241,10 @@ function Fact({
       {Number.isFinite(fill) && (
         <i
           aria-hidden="true"
-          className={cn("absolute bottom-0 left-0 h-0.5 transition-[width] duration-1000 ease-linear", fillTone)}
+          className={cn(
+            "absolute bottom-0 left-0 h-1 rounded-r-full transition-[width] duration-1000 ease-linear",
+            fillTone,
+          )}
           style={{ width: `${Math.round(Math.min(1, Math.max(0, fill ?? 0)) * 100)}%` }}
         />
       )}
@@ -438,7 +530,9 @@ function BayCard({
           value={u ? `${(u.cpuM / 1000).toFixed(2)} cores` : "—"}
           note={
             u
-              ? `${(u.mem / 2 ** 30).toFixed(1)} GB${reservedM > 0 ? ` · ${(reservedM / 1000).toFixed(1)} reserved` : ""}`
+              ? reservedM > 0
+                ? `of ${(reservedM / 1000).toFixed(1)} reserved`
+                : `${(u.mem / 2 ** 30).toFixed(1)} GB memory`
               : undefined
           }
           // Behind it: the pod's CPU since Pitwall first saw it, against what it reserves (or its own peak).
@@ -666,8 +760,7 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
               ) : (
                 T.nodes.map((n, k) => (
                   <div key={n.name} className={cn("grid gap-3", k > 0 && "border-t border-dashed pt-4")}>
-                    {/* Vitals live in the sidebar; here a node only needs its name, and only when there are several. */}
-                    {T.nodes.length > 1 && <div className="font-mono text-xs font-semibold">{n.name}</div>}
+                    <NodeHeader n={n} target={T.id} />
                     <NodeBays n={n} T={T} m={m} now={now} />
                   </div>
                 ))

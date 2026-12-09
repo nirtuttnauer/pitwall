@@ -300,6 +300,8 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(demoLog());
     }
+    if (path === "/api/repos/addable")
+      return json(res, 400, { error: "This is the demo: there are no GitHub repos to add." });
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
   }
 

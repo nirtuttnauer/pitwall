@@ -17,7 +17,7 @@ export { act, closeLog, latestJob, openExternal, openLog, sweep } from "./store/
 export { type PanelPayload, updateChrome } from "./store/chrome";
 export { setupNotifications } from "./store/notify";
 export { type Action, readHealth, readHistory, saveConfig } from "./store/source";
-export { now, type State, useStore } from "./store/state";
+export { now, type State, saved, useStore } from "./store/state";
 export { checkNow, installUpdate } from "./store/updates";
 export {
   openMachine,

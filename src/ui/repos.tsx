@@ -43,17 +43,32 @@ export function JobRow({ j, now, branch = true }: { j: Job; now: number; branch?
   const failed = stepInfo(j)?.failed;
   const never = !j.startedAt && j.kind !== "queued"; // cancelled before it got a runner: kept, quietly
   const dim = never ? "opacity-55" : "";
+  const waited = never
+    ? "never started"
+    : j.kind === "queued"
+      ? `waiting ${dur(now - Date.parse(j.createdAt))}`
+      : `waited ${dur(waitMs(j))}`;
+  const ran = j.completedAt
+    ? `ran ${dur(runMs(j))}`
+    : j.startedAt
+      ? `running ${dur(now - Date.parse(j.startedAt))}`
+      : "";
+  const times = [ran, waited, ago(Date.parse(j.createdAt), now)].filter(Boolean).join(" · ");
   return (
     <div className="grid grid-cols-[5.5rem_minmax(0,2fr)_minmax(0,1fr)_auto] items-center gap-3 px-4 py-1.5 pl-10 text-[13px] @4xl/main:grid-cols-[5.5rem_minmax(0,2fr)_minmax(0,1fr)_7.5rem_4.5rem_4rem_10.5rem]">
       <span className={dim}>
         <StatusBadge kind={j.kind} />
       </span>
-      <div className={cn("flex min-w-0 items-baseline gap-2 whitespace-nowrap", !branch && "col-span-2", dim)}>
-        <ExtLink href={j.url} className="truncate font-medium">
-          {j.name}
-        </ExtLink>
-        {failed && <span className="truncate text-fail-ink">at {failed}</span>}
-        <Reason job={j} />
+      <div className={cn("min-w-0", !branch && "col-span-2", dim)}>
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 @md/main:flex-nowrap @md/main:whitespace-nowrap">
+          <ExtLink href={j.url} className="truncate font-medium">
+            {j.name}
+          </ExtLink>
+          {failed && <span className="truncate text-fail-ink">at {failed}</span>}
+          <Reason job={j} />
+        </div>
+        {/* Where the time columns do not fit, the same facts sit under the name. */}
+        <div className="truncate text-xs text-muted-foreground tabular-nums @4xl/main:hidden">{times}</div>
       </div>
       {branch && (
         <span className={cn("truncate font-mono text-xs text-muted-foreground", dim)} title={j.title}>
@@ -61,11 +76,7 @@ export function JobRow({ j, now, branch = true }: { j: Job; now: number; branch?
         </span>
       )}
       <span className={cn("hidden text-right text-xs text-muted-foreground tabular-nums @4xl/main:block", dim)}>
-        {never
-          ? "never started"
-          : j.kind === "queued"
-            ? `waiting ${dur(now - Date.parse(j.createdAt))}`
-            : `waited ${dur(waitMs(j))}`}
+        {waited}
       </span>
       <span className={cn("hidden text-right text-xs tabular-nums @4xl/main:block", dim)}>
         {j.completedAt ? dur(runMs(j)) : j.startedAt ? `${dur(now - Date.parse(j.startedAt))}…` : ""}
@@ -105,7 +116,7 @@ function RepoRows({ r, now }: { r: Repo; now: number }) {
       >
         <TableCell className="pl-4 font-semibold">
           <span className="flex items-center gap-2">
-            <ChevronRight className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-90")} />
+            <ChevronRight className={cn("size-3.5 text-muted-foreground turn", open && "rotate-90")} />
             {r.name}
             {r.running > 0 && (
               <Badge variant="outline" className="border-transparent bg-run/15 text-run-ink">

@@ -11,12 +11,13 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { slideOutAfter } from "@/layout.js";
 import { cn } from "@/lib/utils";
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state";
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 const SIDEBAR_WIDTH = "16rem";
-const SIDEBAR_WIDTH_MOBILE = "18rem";
+const SIDEBAR_WIDTH_MOBILE = "16rem";
 const SIDEBAR_WIDTH_ICON = "3rem";
 const SIDEBAR_KEYBOARD_SHORTCUT = "b";
 
@@ -78,8 +79,14 @@ function SidebarProvider({
 
   // Helper to toggle the sidebar.
   const toggleSidebar = React.useCallback(() => {
-    return isMobile ? setOpenMobile((open) => !open) : setOpen((open) => !open);
+    return isMobile ? setOpenMobile((open) => slideOutAfter(open, "toggle")) : setOpen((open) => !open);
   }, [isMobile, setOpen, setOpenMobile]);
+
+  // Once the window is wide enough to dock the sidebar, the slide-out one goes away, and does not
+  // come back by itself when the window narrows again.
+  React.useEffect(() => {
+    if (!isMobile) setOpenMobile((open) => slideOutAfter(open, "docked"));
+  }, [isMobile]);
 
   // Adds a keyboard shortcut to toggle the sidebar.
   React.useEffect(() => {
@@ -161,12 +168,26 @@ function Sidebar({
 
   if (isMobile) {
     return (
-      <Sheet open={openMobile} onOpenChange={setOpenMobile} {...props}>
+      // Escape and a click on the page behind it close it; Radix keeps focus inside while it is
+      // open and hands it back to the button that opened it.
+      <Sheet
+        open={openMobile}
+        onOpenChange={(open) => setOpenMobile(open || slideOutAfter(openMobile, "dismiss"))}
+        {...props}
+      >
         <SheetContent
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          id="app-sidebar"
+          // The button that opens it is outside Radix's reach, so focus is handed back to it here.
+          onCloseAutoFocus={(event) => {
+            const trigger = document.querySelector<HTMLElement>('[data-sidebar="trigger"]');
+            if (!trigger) return;
+            event.preventDefault();
+            trigger.focus();
+          }}
+          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground shadow-xl [&>button]:hidden"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,
@@ -176,7 +197,7 @@ function Sidebar({
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Sidebar</SheetTitle>
-            <SheetDescription>Displays the mobile sidebar.</SheetDescription>
+            <SheetDescription>The screens, the connections and Settings.</SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>
@@ -233,10 +254,15 @@ function Sidebar({
 }
 
 function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<typeof Button>) {
-  const { toggleSidebar } = useSidebar();
+  const { toggleSidebar, isMobile, open, openMobile } = useSidebar();
+  const shown = isMobile ? openMobile : open;
 
   return (
     <Button
+      aria-expanded={shown}
+      aria-controls={isMobile && openMobile ? "app-sidebar" : undefined}
+      aria-label={shown ? "Hide the sidebar" : "Show the sidebar"}
+      title={shown ? "Hide the sidebar (⌘B)" : "Show the sidebar (⌘B)"}
       data-sidebar="trigger"
       data-slot="sidebar-trigger"
       variant="ghost"
@@ -249,7 +275,6 @@ function SidebarTrigger({ className, onClick, ...props }: React.ComponentProps<t
       {...props}
     >
       <PanelLeftIcon />
-      <span className="sr-only">Toggle Sidebar</span>
     </Button>
   );
 }
@@ -483,6 +508,7 @@ function SidebarMenuButton({
       data-sidebar="menu-button"
       data-size={size}
       data-active={isActive}
+      aria-current={isActive ? "page" : undefined}
       className={cn(sidebarMenuButtonVariants({ variant, size }), className)}
       {...props}
     />

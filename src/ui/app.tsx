@@ -1,6 +1,6 @@
 // The app shell: sidebar, header, the current screen, and the queue beside it.
 
-import { ListOrdered, X } from "lucide-react";
+import { Info, ListOrdered, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -9,14 +9,16 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/components/ui/sidebar";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { TooltipProvider } from "@/components/ui/tooltip";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
+import { QUEUE_BESIDE, queueOnScreen } from "../layout.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
 import { Legend, Notice, Section } from "./bits";
 import { isStale, STALE_MS, useNow } from "./clock";
 import { LogDialog } from "./dialogs";
 import { Insights } from "./insights";
+import { MachineLoading, NowLoading, PrsLoading, QueueLoading } from "./loading";
 import { buildModel } from "./logic";
 import { MachineScreen } from "./machine";
 import { PullRequestsScreen } from "./prs";
@@ -27,7 +29,7 @@ import { Fleet } from "./runners";
 import { SettingsScreen } from "./settings";
 import { ShortcutsDialog, useShortcuts } from "./shortcuts";
 import { AppSidebar } from "./sidebar";
-import { type State, setQueueOpen, setWindow, tauri, updateChrome, useStore } from "./store";
+import { type State, saved, setQueueOpen, setWindow, tauri, updateChrome, useStore } from "./store";
 import type { Model, WindowKey } from "./types";
 
 function useMedia(query: string) {
@@ -136,8 +138,8 @@ function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
         }
       >
         <Card>
-          <CardContent className="grid gap-5">
-            <Stats m={m} className="@2xl/main:grid-cols-5" />
+          <CardContent className="grid gap-4">
+            <Stats m={m} />
             <Timeline m={m} now={now} />
           </CardContent>
         </Card>
@@ -154,18 +156,30 @@ function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?
     <>
       <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-5">
         <h2 className="text-sm font-semibold">Queue</h2>
-        <span className="text-xs text-muted-foreground">{m ? queueSummary(m) : ""}</span>
+        <span className="truncate text-xs text-muted-foreground">{m ? queueSummary(m) : ""}</span>
+        {/* How to read the queue is a hover away instead of a paragraph that is always on screen. */}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              aria-label="How the queue is ordered"
+              className="shrink-0 rounded-full text-muted-foreground/70 transition-colors hover:text-foreground"
+            >
+              <Info className="size-3.5" />
+            </button>
+          </TooltipTrigger>
+          <TooltipContent className="max-w-60">
+            Oldest first. The time beside each push is when its first job should start, estimated from how long the jobs
+            ahead usually take.
+          </TooltipContent>
+        </Tooltip>
         {onClose && (
           <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label="Hide the queue" onClick={onClose}>
             <X />
           </Button>
         )}
       </div>
-      <p className="px-5 py-3 text-xs text-muted-foreground">
-        Oldest first. The time beside each push is when its first job should start, estimated from how long the jobs
-        ahead usually take.
-      </p>
-      {m && <Queue m={m} now={now} />}
+      {m ? <Queue m={m} now={now} /> : <QueueLoading />}
     </>
   );
 }
@@ -177,14 +191,15 @@ export function App() {
     () => (s.data ? buildModel(s.data, now, WINDOWS[s.windowKey], s.history) : null),
     [s.data, now, s.windowKey, s.history],
   );
-  const wide = useMedia("(min-width: 1180px)");
+  const wide = useMedia(`(min-width: ${QUEUE_BESIDE}px)`);
 
   useEffect(() => {
     if (m) updateChrome(m);
   }, [m]);
-  // Beside the dashboard on wide windows, a drawer over it on narrow ones (which starts closed).
+  // Beside the dashboard on wide windows, as this screen last left it; a drawer over it on narrow ones, closed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of width resets it; a change of screen does that itself
   useEffect(() => {
-    if (!wide) setQueueOpen(false, false);
+    setQueueOpen(queueOnScreen(saved.get, s.screen, wide), false);
   }, [wide]);
   useShortcuts(s.queueOpen, wide);
 
@@ -218,14 +233,25 @@ export function App() {
   return (
     <TooltipProvider delayDuration={80}>
       <SidebarProvider className="h-svh" style={{ "--sidebar-width": "13rem" } as React.CSSProperties}>
+        {/* Nine controls sit before the screen; one Tab and Enter skips them. */}
+        <a
+          href="#content"
+          className="sr-only rounded-md bg-background px-3 py-2 text-sm font-medium shadow-md focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50"
+        >
+          Skip to content
+        </a>
         <AppSidebar s={s} m={m} now={now} />
         <SidebarInset className="min-w-0 overflow-hidden">
           <Header s={s} m={m} now={now} />
           <div className="flex min-h-0 flex-1">
-            <div id="content" className="@container/main min-w-0 flex-1 overflow-y-auto">
+            <div id="content" tabIndex={-1} className="@container/main min-w-0 flex-1 overflow-y-auto outline-none">
               <div
                 key={s.screen}
-                className="screen-in mx-auto grid w-full max-w-[1160px] grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6"
+                className={cn(
+                  "screen-in mx-auto grid w-full grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6",
+                  // The chart screens use a wide window; the lists keep a readable measure.
+                  s.screen === "insights" || s.screen === "machine" ? "max-w-[1440px]" : "max-w-[1160px]",
+                )}
               >
                 {alerts.map((a, i) => (
                   <Notice key={i} tone={a.tone} title={a.text} />
@@ -238,11 +264,21 @@ export function App() {
                     nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))}
                   />
                 ) : s.screen === "machine" ? (
-                  m && <MachineScreen m={m} now={now} />
+                  m ? (
+                    <MachineScreen m={m} now={now} />
+                  ) : (
+                    <MachineLoading />
+                  )
                 ) : s.screen === "prs" ? (
-                  m && <PullRequestsScreen m={m} now={now} />
+                  m ? (
+                    <PullRequestsScreen m={m} now={now} />
+                  ) : (
+                    <PrsLoading />
+                  )
+                ) : m ? (
+                  <NowScreen s={s} m={m} now={now} />
                 ) : (
-                  m && <NowScreen s={s} m={m} now={now} />
+                  <NowLoading />
                 )}
               </div>
             </div>

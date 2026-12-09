@@ -1,6 +1,6 @@
 // Settings: the runner targets Pitwall watches, and how the app looks and notifies.
 
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -207,24 +207,42 @@ function TargetRow({
   const save = (targets: TargetConfig[]) => saveConfig({ targets }).catch((e) => onError(errorText(e)));
   const nodes = live?.nodes.length ?? 0;
   const status = !t.enabled
-    ? { text: "Not watched", tone: "text-muted-foreground", dot: "bg-idle/50" }
+    ? { text: "Not watched", pill: "border-border text-muted-foreground", dot: "bg-idle/50" }
     : !live?.checkedAt
-      ? { text: "Connecting…", tone: "text-muted-foreground", dot: "bg-idle/50" }
+      ? { text: "Connecting…", pill: "border-border text-muted-foreground", dot: "bg-idle/50 animate-pulse" }
       : live.ok
-        ? {
-            text: `Connected · ${nodes} node${nodes === 1 ? "" : "s"} · ${live.slots} bay${live.slots === 1 ? "" : "s"}`,
-            tone: "text-muted-foreground",
-            dot: "bg-pass",
-          }
-        : { text: "Can't reach it", tone: "text-fail-ink", dot: "bg-fail" };
+        ? { text: "Connected", pill: "border-pass/30 bg-pass/10 text-pass-ink", dot: "bg-pass" }
+        : { text: "Can't reach it", pill: "border-fail/30 bg-fail/10 text-fail-ink", dot: "bg-fail" };
+  const size =
+    t.enabled && live?.ok
+      ? `${nodes} node${nodes === 1 ? "" : "s"} · ${live.slots} bay${live.slots === 1 ? "" : "s"}`
+      : null;
   return (
     <li className="grid gap-2 border-t px-5 py-4 first:border-t-0">
-      <div className="flex items-center gap-3">
-        <i aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 self-start rounded-full", status.dot)} />
+      <div className="flex items-center gap-3.5">
+        {/* A tile for the cluster, as connected accounts are shown in settings elsewhere. */}
+        <span
+          aria-hidden="true"
+          className={cn(
+            "grid size-9 shrink-0 place-items-center self-start rounded-lg border bg-muted text-muted-foreground",
+            !t.enabled && "opacity-60",
+          )}
+        >
+          <Server className="size-4" />
+        </span>
         <div className={cn("min-w-0 flex-1", !t.enabled && "opacity-60")}>
-          <div className="flex items-baseline gap-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <b className="truncate text-sm font-semibold">{t.name}</b>
-            <span className={cn("truncate text-xs", status.tone)}>{status.text}</span>
+            <span
+              className={cn(
+                "inline-flex h-5 shrink-0 items-center gap-1.5 rounded-full border px-2 text-[11px] font-medium",
+                status.pill,
+              )}
+            >
+              <i aria-hidden="true" className={cn("size-1.5 rounded-full", status.dot)} />
+              {status.text}
+            </span>
+            {size && <span className="text-xs text-muted-foreground tabular-nums">{size}</span>}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {t.hosts.map((h) => (
@@ -262,7 +280,7 @@ function TargetRow({
         )}
       </div>
       {t.enabled && live && !live.ok && live.checkedAt && (
-        <p className="selectable ml-5 font-mono text-xs break-words text-fail-ink">{live.error}</p>
+        <p className="selectable ml-[3.125rem] font-mono text-xs break-words text-fail-ink">{live.error}</p>
       )}
     </li>
   );
@@ -348,8 +366,9 @@ export function SettingsScreen({ m }: { m: Model | null }) {
   const s = useStore();
   const [error, setError] = useState("");
   const targets = s.config.targets;
+  // Settings read as a form, so they keep a form's measure instead of the dashboard's full width.
   return (
-    <>
+    <div className="grid w-full max-w-3xl gap-7">
       <Section
         title="Runner targets"
         note="the clusters Pitwall watches"
@@ -445,6 +464,6 @@ export function SettingsScreen({ m }: { m: Model | null }) {
         </Card>
       </Section>
       <TargetDialog />
-    </>
+    </div>
   );
 }

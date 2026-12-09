@@ -3,7 +3,7 @@
 // samples Pitwall keeps (one a minute, 30 days). Laid out after Beszel's system page. A graph
 // holds one measure, or two of the same unit on one scale (network in and out), never two scales.
 
-import { Cpu, Gauge, HardDrive, MemoryStick, Server, Thermometer, Timer, Zap } from "lucide-react";
+import { Boxes, Clock, Cpu, HardDrive, MemoryStick, Server, Thermometer, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,6 +15,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { dur, hourLabel, pct, timeLabel } from "../format.js";
 import { bucketHealth, healthSummary, stepFor } from "../machine.js";
+import { Section } from "./bits";
 import { openMachine, readHealth, useStore } from "./store";
 import type { HealthSample, Model, Target, Vitals } from "./types";
 
@@ -330,7 +331,7 @@ function Meter({
       {fill !== undefined && Number.isFinite(fill) && (
         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
           <div
-            className={cn("h-full rounded-full transition-[width]", TONE_BAR[tone])}
+            className={cn("h-full rounded-full transition-[width] duration-(--duration-slow)", TONE_BAR[tone])}
             style={{ width: `${Math.max(2, Math.min(100, fill * 100))}%` }}
           />
         </div>
@@ -559,7 +560,7 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
                 {T.host && T.host !== (v?.hostname ?? host?.name) ? ` via ${T.host}` : ""}
               </Fact>
               {Number.isFinite(v?.uptime) && (
-                <Fact icon={<Timer />} title="Uptime">
+                <Fact icon={<Clock />} title="Uptime">
                   up {uptime(v?.uptime ?? 0)}
                 </Fact>
               )}
@@ -691,7 +692,7 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
           top={85}
         />
         <Meter
-          icon={<Gauge />}
+          icon={<Boxes />}
           label="Runner pods"
           value={String(pods)}
           fill={T.slots ? pods / T.slots : undefined}
@@ -876,13 +877,9 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
         </>
       )}
 
-      <section className="grid gap-3">
-        <div className="flex items-baseline gap-2">
-          <h2 className="text-sm font-semibold">Runner pods now</h2>
-          <span className="text-xs text-muted-foreground">live usage per pod, since Pitwall first saw it</span>
-        </div>
+      <Section title="Runner pods now" note="live usage per pod, since Pitwall first saw it">
         <Pods T={T} />
-      </section>
+      </Section>
     </>
   );
 }

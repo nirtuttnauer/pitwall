@@ -1,128 +1,75 @@
 // Activity: the window's numbers and one timeline lane per bay, with the queue drawn ahead of now.
 
-import { Progress } from "@/components/ui/progress";
+import { useRef } from "react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { approx, dur, hourLabel, pct, timeLabel } from "../format.js";
 import { runMs, stepInfo, waitMs } from "../model.js";
-import { KIND_FILL, label } from "./bits";
+import { KIND_FILL, label, moveInLane, useLanes } from "./bits";
 import { startsIn } from "./changes";
 import { openExternal, openLog, openPullRequest } from "./store";
 import type { JobSpan, Model, WindowKey } from "./types";
 
 export const WINDOWS: Record<WindowKey, number> = { "6h": 6 * 3600e3, "24h": 24 * 3600e3 };
 
-function Stat({
-  value,
-  name,
-  note,
-  fill,
-  tone,
-}: {
-  value: string | number;
-  name: string;
-  note?: React.ReactNode;
-  fill?: number;
-  tone?: string;
-}) {
+/** One fact in the window's summary line: the value in ink, its name muted beside it. */
+function Fact({ value, name, tone }: { value: React.ReactNode; name: React.ReactNode; tone?: string }) {
   return (
-    <div className="min-w-0">
-      <div className="text-xl font-semibold tracking-tight whitespace-nowrap tabular-nums">{value}</div>
-      <div className="mt-0.5 text-xs text-muted-foreground">{name}</div>
-      {fill !== undefined && (
-        <Progress
-          value={Math.round(Math.min(1, Math.max(0, fill || 0)) * 100)}
-          className={cn("mt-2 h-1 max-w-28", tone)}
-        />
-      )}
-      {note && <div className="mt-0.5 text-xs text-muted-foreground">{note}</div>}
-    </div>
+    <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
+      <b className={cn("font-semibold text-foreground tabular-nums", tone)}>{value}</b>
+      <span>{name}</span>
+    </span>
   );
 }
 
+/**
+ * The window in one line above the bays: what ran, how it went, how long jobs waited and ran,
+ * and how busy the bays were. Insights owns the trends, so Now keeps these to a single quiet line
+ * and gives the room to the timeline.
+ */
 export function Stats({ m, className }: { m: Model; className?: string }) {
-  const grid = cn("grid grid-cols-3 gap-x-6 gap-y-4", className);
+  const line = cn(
+    "flex flex-wrap items-baseline gap-x-4 gap-y-1 border-b pb-4 text-xs text-muted-foreground",
+    className,
+  );
   if (m.loading)
     return (
-      <div className={grid}>
+      <div className={line}>
         {Array.from({ length: 5 }, (_, i) => (
-          <div key={i}>
-            <Skeleton className="h-6 w-16" />
-            <Skeleton className="mt-2 h-3 w-20" />
-          </div>
+          <Skeleton key={i} className="h-4 w-20" />
         ))}
       </div>
     );
   const x = m.metrics;
-  // A window where nothing got a runner leaves the medians empty; say why instead of a bare dash.
-  const jobsNote: [string, React.ReactNode][] = [];
-  if (x.failed)
-    jobsNote.push([
-      "failed",
-      <span key="failed" className="text-fail-ink">
-        {x.failed} failed
-      </span>,
-    ]);
-  else if (x.finished) jobsNote.push(["failed", "none failed"]);
-  if (x.cancelled > 0)
-    jobsNote.push([
-      "cancelled",
-      <span
-        key="cancelled"
-        title={x.neverStarted ? `${x.neverStarted} of them were cancelled before a runner took them` : undefined}
-      >
-        {x.cancelled} cancelled
-      </span>,
-    ]);
-  if (!x.finished && !x.cancelled && x.waiting > 0) jobsNote.push(["waiting", `${x.waiting} waiting`]);
   const holding = m.targets.some((T) => T.lanes.some((l) => l.some((s) => s.starting)));
   return (
-    <div className={grid}>
-      <Stat
-        value={x.jobs}
-        name="jobs"
-        note={
-          jobsNote.length ? (
-            <span className="flex flex-wrap gap-x-1.5">
-              {jobsNote.map(([key, n], i) => (
-                <span key={key}>
-                  {i > 0 && "· "}
-                  {n}
-                </span>
-              ))}
-            </span>
-          ) : x.jobs ? (
-            "none failed"
-          ) : (
-            "none in this window"
-          )
-        }
-      />
-      <Stat
-        value={pct(x.passRate)}
-        name="passed"
-        fill={Number.isFinite(x.passRate) ? x.passRate : 0}
-        tone="[&>div]:bg-pass"
-        note={!x.finished && x.jobs > 0 ? "none finished yet" : undefined}
-      />
-      <Stat
-        value={dur(x.waitP50)}
-        name="typical wait"
-        note={x.started ? `slowest 10%: ${dur(x.waitP90)}` : x.jobs ? "no job got a runner" : "nothing waited"}
-      />
-      <Stat
-        value={dur(x.runP50)}
-        name="typical run"
-        note={!x.finished && x.started ? "none finished yet" : undefined}
-      />
-      <Stat
-        value={pct(x.busy)}
-        name="of bay time used"
-        fill={x.busy}
-        tone="[&>div]:bg-run"
-        note={holding ? "includes idle runners" : undefined}
-      />
+    <div className={line}>
+      <Fact value={x.jobs} name={x.jobs === 1 ? "job" : "jobs"} />
+      {x.failed > 0 ? (
+        <Fact value={x.failed} name="failed" tone="text-fail-ink" />
+      ) : (
+        x.finished > 0 && <span>none failed</span>
+      )}
+      {x.cancelled > 0 && (
+        <span title={x.neverStarted ? `${x.neverStarted} of them were cancelled before a runner took them` : undefined}>
+          <Fact value={x.cancelled} name="cancelled" />
+        </span>
+      )}
+      {!x.finished && !x.cancelled && x.waiting > 0 && <Fact value={x.waiting} name="waiting" />}
+      {x.finished > 0 && <Fact value={pct(x.passRate)} name="passed" tone="text-pass-ink" />}
+      {x.started > 0 ? (
+        <span title={`slowest 10%: ${dur(x.waitP90)}`}>
+          <Fact value={dur(x.waitP50)} name="typical wait" />
+        </span>
+      ) : (
+        x.jobs > 0 && <span>no job got a runner</span>
+      )}
+      {x.finished > 0 && <Fact value={dur(x.runP50)} name="typical run" />}
+      <span className="ml-auto" title={holding ? "includes idle runners" : undefined}>
+        <Fact value={pct(x.busy)} name="of bay time used" tone="text-run-ink" />
+      </span>
+      {!x.jobs && <span>none in this window</span>}
     </div>
   );
 }
@@ -171,8 +118,11 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
   const lane = "grid grid-cols-[3rem_minmax(0,1fr)] items-center";
   const nowAt = at(now);
 
+  const lanes = useRef<HTMLDivElement>(null);
+  useLanes(lanes);
+
   return (
-    <div className="relative grid gap-1.5">
+    <div ref={lanes} className="relative grid gap-1.5">
       {live.map((T) => (
         <div key={T.id} className="grid gap-1.5">
           {m.multi && <div className="pl-12 text-xs font-medium text-muted-foreground">{T.name}</div>}
@@ -182,7 +132,13 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
               {m.loading ? (
                 <Skeleton className="h-6 rounded-md" />
               ) : (
-                <div className="relative h-6 rounded-md bg-muted">
+                <div
+                  data-lane
+                  role="toolbar"
+                  aria-label={`${m.multi ? `${T.name}, ` : ""}bay ${li + 1}. Use the arrow keys to move between jobs.`}
+                  onKeyDown={moveInLane}
+                  className="relative h-6 rounded-md bg-muted"
+                >
                   {hours.map((h) => (
                     <span key={h} className="absolute inset-y-0 w-px bg-border" style={{ left: `${at(h)}%` }} />
                   ))}
@@ -328,9 +284,14 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
         <div className="relative h-4 font-mono text-[11px] text-muted-foreground">
           {!m.loading &&
             hours
-              .filter((h) => Math.abs(at(h) - nowAt) > 6 && at(h) < 94 /* keep clear of the "now" and end labels */)
-              .map((h) => (
-                <span key={h} className="absolute -translate-x-1/2" style={{ left: `${at(h)}%` }}>
+              .filter((h) => Math.abs(at(h) - nowAt) > 6 && at(h) < 92 /* keep clear of the "now" and end labels */)
+              .map((h, i) => (
+                // On a narrow card every other hour is left out, so the labels never run into each other.
+                <span
+                  key={h}
+                  className={cn("absolute -translate-x-1/2", i % 2 === 1 && "hidden @xl/main:inline")}
+                  style={{ left: `${at(h)}%` }}
+                >
                   {hourLabel(h)}
                 </span>
               ))}

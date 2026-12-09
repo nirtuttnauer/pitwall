@@ -2,7 +2,7 @@
 // running runner-setup/add-repo.sh by hand. The work runs on the target's host (pi-repo.sh)
 // and its progress shows here line by line.
 
-import { Check, CircleAlert, LoaderCircle, Lock, Plus, RotateCw, Search, X } from "lucide-react";
+import { Check, CircleAlert, Info, LoaderCircle, Lock, Plus, RotateCw, Search, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -254,6 +254,8 @@ function Addable({
 }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
+  // The browser demo's server and the app's demo both answer with a sentence that starts this way.
+  const demoNote = demo || /^This is the demo/.test(state.error ?? "");
   const owners = new Set((target.repos ?? []).map((r) => r.owner));
   // GitHub's list holds every repo you administer; the ones with runners are left out here, from
   // the live snapshot, so a repo moves between the lists as soon as a change shows up.
@@ -270,12 +272,18 @@ function Addable({
         {state.loading && <LoaderCircle className="size-3.5 animate-spin text-muted-foreground" />}
       </div>
       {state.error ? (
-        <div className="flex items-start gap-2 rounded-md border border-fail/40 px-3 py-2.5 text-[13px] text-fail-ink">
-          <CircleAlert className="mt-0.5 size-4 shrink-0" />
+        // The demo has nothing to list, which is information, not a failure; a real failure is red and can be retried.
+        <div
+          className={cn(
+            "flex items-start gap-2 rounded-md border px-3 py-2.5 text-[13px]",
+            demoNote ? "bg-muted/50 text-muted-foreground" : "border-fail/40 text-fail-ink",
+          )}
+        >
+          {demoNote ? <Info className="mt-0.5 size-4 shrink-0" /> : <CircleAlert className="mt-0.5 size-4 shrink-0" />}
           <span className="min-w-0 flex-1 break-words">
-            {demo ? state.error : `Couldn't list your GitHub repos: ${state.error}`}
+            {demoNote ? state.error : `Couldn't list your GitHub repos: ${state.error}`}
           </span>
-          {!demo && (
+          {!demoNote && (
             <Button variant="ghost" size="xs" onClick={onRetry}>
               <RotateCw /> Retry
             </Button>

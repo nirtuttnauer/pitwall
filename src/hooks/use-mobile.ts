@@ -1,17 +1,20 @@
 import * as React from "react";
+import { SIDEBAR_DOCKED, sidebarDocked } from "@/layout.js";
 
-const MOBILE_BREAKPOINT = 768;
+// Below this width the sidebar slides out over the page instead of taking room beside it.
+const MOBILE_BREAKPOINT = SIDEBAR_DOCKED;
 
 export function useIsMobile() {
-  const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined);
+  // Known from the first render, so a narrow window never flashes a docked sidebar.
+  const [isMobile, setIsMobile] = React.useState<boolean>(() => !sidebarDocked(window.innerWidth));
 
   React.useEffect(() => {
     const mql = window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`);
     const onChange = () => {
-      setIsMobile(window.innerWidth < MOBILE_BREAKPOINT);
+      setIsMobile(!sidebarDocked(window.innerWidth));
     };
     mql.addEventListener("change", onChange);
-    setIsMobile(window.innerWidth < MOBILE_BREAKPOINT);
+    setIsMobile(!sidebarDocked(window.innerWidth));
     return () => mql.removeEventListener("change", onChange);
   }, []);
 

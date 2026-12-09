@@ -9,8 +9,8 @@ export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.user
 export const MOD = isMac ? "⌘" : "Ctrl";
 
 const SHORTCUTS: [string, string][] = [
-  ["1 2 3", "Now, Pull requests, Insights"],
-  [`${MOD} ,`, "Settings"],
+  ["1 2 3 4", "Now, Pull requests, Insights, Machine health"],
+  [`${MOD}+,`, "Settings"],
   ["Q", "Show or hide the queue"],
   ["/", "Search (pull requests, or the open log)"],
   ["J K", "Next and previous row"],
@@ -19,7 +19,7 @@ const SHORTCUTS: [string, string][] = [
   ["Enter, Shift+Enter", "In a log search: next and previous match"],
   ["N P", "In a log: next and previous error"],
   ["W", "In a log: wrap long lines"],
-  [`${MOD} B`, "Show or hide the sidebar"],
+  [`${MOD}+B`, "Show or hide the sidebar"],
   ["?", "This list"],
 ];
 
@@ -35,7 +35,22 @@ export function ShortcutsDialog() {
         <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-sm">
           {SHORTCUTS.map(([keys, what]) => (
             <Fragment key={keys}>
-              <dt className="font-mono text-xs leading-5 whitespace-nowrap text-muted-foreground">{keys}</dt>
+              <dt className="flex flex-wrap items-center gap-1 whitespace-nowrap">
+                {keys.split(/(, | )/).map((k, i) =>
+                  k === " " || k === ", " ? (
+                    <span key={i} className="text-xs text-muted-foreground">
+                      {k === ", " ? "or" : ""}
+                    </span>
+                  ) : (
+                    <kbd
+                      key={i}
+                      className="min-w-5 rounded border bg-muted px-1.5 text-center font-mono text-[11px] leading-5 text-muted-foreground"
+                    >
+                      {k}
+                    </kbd>
+                  ),
+                )}
+              </dt>
               <dd>{what}</dd>
             </Fragment>
           ))}
@@ -65,6 +80,8 @@ export function useShortcuts(queueOpen: boolean, wide: boolean) {
           return setScreen("prs");
         case "3":
           return setScreen("insights");
+        case "4":
+          return setScreen("machine");
         case "q":
           return setQueueOpen(!queueOpen, wide);
         case "?":

@@ -44,7 +44,7 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                   toggle();
                 }
               }}
-              className="grid cursor-pointer grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 px-5 py-2.5 hover:bg-muted/50"
+              className="grid cursor-pointer grid-cols-[1.5rem_minmax(0,1fr)] gap-x-3 px-5 py-2.5 transition-colors hover:bg-muted/50"
             >
               <span
                 className={cn(
@@ -64,9 +64,7 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                   <span className="ml-auto shrink-0 pl-2 text-xs text-foreground/80 tabular-nums">
                     {startsIn(first, now, allBusy, true)}
                   </span>
-                  <ChevronRight
-                    className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
-                  />
+                  <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground turn", open && "rotate-90")} />
                 </div>
                 {/* Cancel lies over the end of the line on hover, so it takes no room the rest of the time. */}
                 <div className="relative mt-0.5 flex items-baseline gap-2 text-xs text-muted-foreground">
