@@ -137,7 +137,14 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         Popup::Details(_) => "Esc close  l log",
         Popup::Log { .. } => "Esc close  ↑↓ PgUp PgDn scroll  g/G top/end",
     };
-    f.render_widget(Paragraph::new(Span::styled(keys, dim())), footer);
+    let mut foot = vec![Span::styled(keys, dim())];
+    if let Some(v) = app.update.lock().unwrap().as_deref() {
+        foot.push(Span::styled(
+            format!("   {v} is out: pitwall update"),
+            fg(Color::Yellow),
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(foot)), footer);
     popup(f, app, area);
 }
 
@@ -863,6 +870,14 @@ mod tests {
             app.popup = Popup::Details(Box::new(app.rows()[0].clone()));
             render_text(&mut app, w, h);
         }
+    }
+
+    #[test]
+    fn footer_mentions_a_newer_release() {
+        let mut app = App::new(Source::Demo, 0);
+        assert!(!render_text(&mut app, 140, 40).contains("pitwall update"));
+        *app.update.lock().unwrap() = Some("9.9.9".into());
+        assert!(render_text(&mut app, 140, 40).contains("9.9.9 is out: pitwall update"));
     }
 
     #[test]

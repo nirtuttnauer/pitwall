@@ -262,6 +262,7 @@ pitwall status                      # targets, bays, the queue and the last six 
 pitwall jobs --status failed        # recent failures, with job and run ids
 pitwall log 123456 --lines 50       # the end of a job's log, live while it runs
 pitwall rerun 123456                # asks first; --yes for scripts
+pitwall update                      # install the latest release (pitwall-tui beside it too)
 claude mcp add pitwall -- pitwall mcp
 ```
 
@@ -328,7 +329,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
 - `.github/workflows/` — `ci.yml` (tests on every push and pull request, and a macOS build on request) and `release.yml`
-  (push a `v*` tag to build the apps and draft a release)
+  (push a `v*` tag to build the apps and draft a release; [CHANGELOG.md](CHANGELOG.md) has what changed in each)
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands and re-checks every
   host and name before running `ssh` (through `crates/core`); the page calls GitHub directly. `src/main.rs` is the

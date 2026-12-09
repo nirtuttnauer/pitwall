@@ -1,6 +1,10 @@
 name: Release
 
-# Push a tag like v0.2.0 to build the apps (macOS, Linux, Windows) and draft a GitHub Release with them.
+# Push a tag like v0.3.0 to build the apps (macOS, Linux, Windows) and draft a GitHub Release with them.
+# `npm run bump -- 0.3.0` makes the commit to tag: CONTRIBUTING.md#releasing has the steps.
+# The tag must match the version in package.json (and so every other file), and the release
+# notes are CHANGELOG.md's section for it. Publishing the draft is what makes it an update:
+# the apps and `pitwall update` only see the latest published release.
 # Needs the repo secret TAURI_SIGNING_PRIVATE_KEY (signs update packages; its public half
 # is in src-tauri/tauri.conf.json). Builds are not Apple-notarized: see the README.
 on:
@@ -11,7 +15,31 @@ permissions:
   contents: write
 
 jobs:
+  # Stop before building anything if the tag and the version disagree, and read the notes.
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      notes: ${{ steps.notes.outputs.notes }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node scripts/version.js check "$GITHUB_REF_NAME"
+      - id: notes
+        run: |
+          {
+            echo "notes<<PITWALL_NOTES_END"
+            node scripts/version.js notes "$GITHUB_REF_NAME"
+            echo
+            echo "**Desktop app:** download for your platform below, or update from the app (Settings › About)."
+            echo "**CLI and terminal UI:** \`pitwall update\`, or download \`pitwall-*\` / \`pitwall-tui-*\` below."
+            echo "**Browser version:** \`docker pull ghcr.io/nirtuttnauer/pitwall:${GITHUB_REF_NAME#v}\`"
+            echo "PITWALL_NOTES_END"
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -53,11 +81,13 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: Pitwall ${{ github.ref_name }}
+          releaseBody: ${{ needs.version.outputs.notes }}
           releaseDraft: true
           args: --config src-tauri/tauri.release.conf.json ${{ matrix.args }}
 
   # The terminal UI and the `pitwall` CLI (also the MCP server): one archive of each per
   # platform, attached to the same draft release. linux-arm64 is the one to copy to a Raspberry Pi.
+  # Each archive has a .sha256 beside it, which `pitwall update` checks before installing.
   tui:
     needs: build
     strategy:
@@ -97,5 +127,6 @@ jobs:
               tar czf "$name.tar.gz" "$name"
               asset="$name.tar.gz"
             fi
-            gh release upload "${{ github.ref_name }}" "$asset" --clobber
+            if command -v sha256sum >/dev/null; then sha256sum "$asset"; else shasum -a 256 "$asset"; fi > "$asset.sha256"
+            gh release upload "${{ github.ref_name }}" "$asset" "$asset.sha256" --clobber
           done

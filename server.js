@@ -23,6 +23,7 @@ import { parseLines, prune, toLines } from "./src/history.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
 import { createPoller } from "./src/poller.js";
 import { addableRepos, checkRepoChange, lineSplitter, REPO_CHANGE_TIMEOUT_MS, repoCommand } from "./src/registry.js";
+import { checksDisabled, newerRelease } from "./src/updates.js";
 
 const run = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -232,6 +233,24 @@ const TYPES = {
 const COMPRESS = new Set([".html", ".js", ".css", ".svg", ".webmanifest"]);
 const { version: VERSION } = JSON.parse(await readFile(join(HERE, "package.json"), "utf8"));
 
+// A newer release, for the page to mention: asked at start and every 6 hours (not in the demo).
+// `checked` stays false until GitHub has answered once, so the page can tell "up to date" apart.
+const updates = { latest: null, checked: false };
+async function checkUpdates() {
+  try {
+    updates.latest = await newerRelease(VERSION);
+    updates.checked = true;
+  } catch {
+    // Offline or rate-limited: keep what we knew.
+  }
+  return updates;
+}
+const info = (demo) => ({
+  demo,
+  version: VERSION,
+  ...(demo ? {} : { update: updates.latest, updateChecked: updates.checked }),
+});
+
 // Every answer carries these: no sniffing types, no framing by another site (the page has
 // buttons that cancel runs), and no Referer leaking local URLs to github.com.
 const SECURITY = {
@@ -295,7 +314,7 @@ const server = createServer(async (req, res) => {
     if (path === "/api/history") return json(res, 200, demoHistory(Date.now()));
     if (path === "/api/health") return json(res, 200, healthSince(demoHealth(Date.now()), since));
     if (path === "/api/config" && req.method === "GET") return json(res, 200, demoConfig());
-    if (path === "/api/info") return json(res, 200, { demo: true, version: VERSION });
+    if (path === "/api/info") return json(res, 200, info(true));
     if (path === "/api/log" || path === "/api/live-log") {
       res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
       return res.end(demoLog());
@@ -306,7 +325,13 @@ const server = createServer(async (req, res) => {
   }
 
   if (path === "/api/state") return json(res, 200, { ...poller.state, now: Date.now() });
-  if (path === "/api/info") return json(res, 200, { demo: false, version: VERSION });
+  if (path === "/api/info") return json(res, 200, info(false));
+  // Settings' "Check for updates": ask GitHub now.
+  if (path === "/api/check-update" && req.method === "POST") {
+    if (checksDisabled()) return json(res, 400, { error: "Update checks are off (PITWALL_NO_UPDATE_CHECK)." });
+    await checkUpdates();
+    return updates.checked ? json(res, 200, info(false)) : json(res, 502, { error: "Couldn't reach GitHub." });
+  }
 
   if (path === "/api/config" && req.method === "GET") return json(res, 200, config);
   if (path === "/api/history" && req.method === "GET") return json(res, 200, history);
@@ -445,3 +470,8 @@ const server = createServer(async (req, res) => {
 }).listen(PORT, HOST, () =>
   console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`),
 );
+
+if (!DEMO && !checksDisabled()) {
+  checkUpdates();
+  setInterval(checkUpdates, 6 * 3600_000).unref();
+}

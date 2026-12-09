@@ -1,0 +1,100 @@
+//! `pitwall update`: say whether a newer release is out, and install it in place of this
+//! binary (and of pitwall-tui, when it sits beside it), after checking its checksum.
+
+use pitwall_core::release::{self, Release};
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub fn run(check_only: bool, yes: bool, as_json: bool) -> Result<(), String> {
+    let latest = release::latest()?;
+    let newer = latest.is_newer();
+    if check_only || !newer {
+        let v = summary(&latest, newer);
+        if as_json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&v).expect("JSON serializes")
+            );
+        } else if newer {
+            println!(
+                "pitwall {} is out (you have {}). Run `pitwall update` to install it.\n  {}",
+                latest.version,
+                release::CURRENT,
+                latest.url
+            );
+        } else {
+            println!("pitwall {} is the latest release.", release::CURRENT);
+        }
+        return Ok(());
+    }
+
+    let me = std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .map_err(|e| format!("can't tell where pitwall is installed: {e}"))?;
+    let mut targets = vec![("pitwall", me.clone())];
+    if let Some(tui) = beside(&me, "pitwall-tui") {
+        targets.push(("pitwall-tui", tui));
+    }
+    let list = targets
+        .iter()
+        .map(|(_, p)| p.display().to_string())
+        .collect::<Vec<_>>()
+        .join(" and ");
+    crate::ask(
+        &format!(
+            "Update {list} from {} to {}",
+            release::CURRENT,
+            latest.version
+        ),
+        yes,
+    )?;
+
+    let dir = std::env::temp_dir().join(format!("pitwall-update-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let result: Result<(), String> = (|| {
+        // Fetch and check everything before replacing anything.
+        let fetched = targets
+            .iter()
+            .map(|(bin, path)| Ok((release::fetch_binary(&latest, bin, &dir)?, path)))
+            .collect::<Result<Vec<_>, String>>()?;
+        for (new, path) in fetched {
+            release::replace_binary(&new, path)?;
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result?;
+
+    let mut v = summary(&latest, true);
+    v["installed"] = json!(targets
+        .iter()
+        .map(|(_, p)| p.display().to_string())
+        .collect::<Vec<_>>());
+    if as_json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&v).expect("JSON serializes")
+        );
+    } else {
+        println!("Updated {list} to {}.", latest.version);
+        println!("What changed: {}", latest.url);
+    }
+    Ok(())
+}
+
+fn summary(latest: &Release, newer: bool) -> Value {
+    json!({
+        "current": release::CURRENT,
+        "latest": latest.version,
+        "update_available": newer,
+        "url": latest.url,
+    })
+}
+
+/// Another of our binaries in the same folder as this one.
+fn beside(me: &Path, bin: &str) -> Option<PathBuf> {
+    let name = format!("{bin}{}", std::env::consts::EXE_SUFFIX);
+    let p = me.parent()?.join(name);
+    p.is_file().then_some(p)
+}

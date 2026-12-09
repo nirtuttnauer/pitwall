@@ -230,14 +230,22 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
         <SidebarMenu>
           {s.update && (
             <SidebarMenuItem>
-              <Button size="sm" className="w-full justify-start" disabled={s.update.busy} onClick={installUpdate}>
-                <Download />
-                {s.update.busy
-                  ? "Updating…"
-                  : s.update.failed
-                    ? "Update failed, try again"
-                    : `Update to ${s.update.version}`}
-              </Button>
+              {tauri ? (
+                <Button size="sm" className="w-full justify-start" disabled={s.update.busy} onClick={installUpdate}>
+                  <Download />
+                  {s.update.busy
+                    ? "Updating…"
+                    : s.update.failed
+                      ? "Update failed, try again"
+                      : `Update to ${s.update.version}`}
+                </Button>
+              ) : (
+                // The browser version can't update itself: Settings says how, and links the release.
+                <Button size="sm" className="w-full justify-start" onClick={go(() => openSettings())}>
+                  <Download />
+                  {`Pitwall ${s.update.version} is out`}
+                </Button>
+              )}
             </SidebarMenuItem>
           )}
           <SidebarMenuItem>

@@ -1,0 +1,82 @@
+// One version everywhere: scripts/version.js reads, sets and checks it, and turns the
+// changelog's Unreleased section into a release's.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { FILES, notes, rollChangelog, setVersion, survey } from "../scripts/version.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const read = (f) => readFileSync(join(ROOT, f), "utf8");
+
+test("every file carries the same version as package.json", () => {
+  const { version, mismatches } = survey();
+  assert.match(version, /^\d+\.\d+\.\d+/);
+  assert.deepEqual(mismatches, []);
+});
+
+test("setting a version changes only the version, in every place", () => {
+  const out = new Map(setVersion("9.8.7"));
+  assert.equal(out.size, FILES.length);
+  const after = survey((f) => out.get(f));
+  assert.equal(after.version, "9.8.7");
+  assert.deepEqual(after.mismatches, []);
+  const { version } = survey();
+  for (const [file, text] of out) {
+    const before = read(file);
+    const lines = (t) => t.split("\n").filter((l) => !l.includes(version) && !l.includes("9.8.7"));
+    assert.deepEqual(lines(text), lines(before), `${file}: only version lines change`);
+  }
+  // Dependencies that happen to share the version are left alone.
+  assert.match(out.get("src-tauri/Cargo.toml"), /tauri = \{ version = "2"/);
+});
+
+test("a version must look like one", () => {
+  assert.throws(() => setVersion("1.2"), /isn't a version/);
+  assert.throws(() => setVersion("v1.2.3"), /isn't a version/);
+  assert.doesNotThrow(() => setVersion("1.2.3-beta.1"));
+});
+
+const LOG = `# Changelog
+
+## [Unreleased]
+
+### Added
+
+- A thing.
+
+## [0.2.0] - 2026-12-01
+
+- The start.
+
+[Unreleased]: https://github.com/nirtuttnauer/pitwall/commits/main
+[#1]: https://github.com/nirtuttnauer/pitwall/pull/1
+`;
+
+test("the changelog's Unreleased section becomes the release's", () => {
+  const out = rollChangelog(LOG, "0.3.0", "2026-12-10", "0.2.0");
+  assert.match(out, /## \[Unreleased\]\n\n## \[0\.3\.0\] - 2026-12-10\n\n### Added\n\n- A thing\./);
+  assert.equal(notes(out, "Unreleased"), "");
+  assert.equal(notes(out, "0.3.0"), "### Added\n\n- A thing.");
+  assert.equal(notes(out, "0.2.0"), "- The start.");
+  // 0.2.0 was never tagged, so 0.3.0 links to its own release rather than a comparison.
+  assert.match(out, /^\[Unreleased\]: .*\/compare\/v0\.3\.0\.\.\.HEAD$/m);
+  assert.match(out, /^\[0\.3\.0\]: .*\/releases\/tag\/v0\.3\.0$/m);
+
+  const next = rollChangelog(
+    out.replace("## [0.3.0]", "### Fixed\n\n- B.\n\n## [0.3.0]"),
+    "0.3.1",
+    "2026-12-11",
+    "0.3.0",
+  );
+  assert.match(next, /^\[0\.3\.1\]: .*\/compare\/v0\.3\.0\.\.\.v0\.3\.1$/m);
+  assert.equal(notes(next, "0.3.1"), "### Fixed\n\n- B.");
+});
+
+test("a release needs something under Unreleased, and only once", () => {
+  const empty = rollChangelog(LOG, "0.3.0", "2026-12-10", "0.2.0");
+  assert.throws(() => rollChangelog(empty, "0.3.1", "2026-12-10", "0.3.0"), /empty/);
+  assert.throws(() => rollChangelog(LOG, "0.2.0", "2026-12-10", "0.2.0"), /already/);
+});

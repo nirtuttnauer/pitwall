@@ -10,7 +10,7 @@ mod app;
 mod ui;
 
 use app::{App, Source};
-use pitwall_core::{config, demo, now_ms, poller};
+use pitwall_core::{config, demo, now_ms, poller, release};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -32,6 +32,10 @@ OPTIONS
   --tab <name>        Open on overview, repos or activity
   -h, --help          Show this help
   -V, --version       Show the version
+
+UPDATES
+  The footer says when a newer release is out (PITWALL_NO_UPDATE_CHECK=1 to never ask GitHub).
+  `pitwall update` installs it, for pitwall-tui too when the two sit in the same folder.
 
 CONFIG
   The same config.json the desktop app and browser version use. Looked for in order:
@@ -191,6 +195,18 @@ fn main() {
             .unwrap_or((120, 40));
         print!("{}", ui::render_text(&mut app, w, h));
         return;
+    }
+
+    // Mention a newer release in the footer. Once, in the background, and never in the demo.
+    if !app.demo() && !release::checks_disabled() {
+        let slot = app.update.clone();
+        std::thread::spawn(move || {
+            if let Ok(r) = release::latest() {
+                if r.is_newer() {
+                    *slot.lock().unwrap() = Some(r.version);
+                }
+            }
+        });
     }
 
     let mut terminal = ratatui::init();
