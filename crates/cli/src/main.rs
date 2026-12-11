@@ -3,6 +3,7 @@
 //!
 //!   pitwall status                 targets, bays, queue and the last six hours
 //!   pitwall jobs --status failed   recent failures, with job and run ids
+//!   pitwall eta                    how long a push from this repo would wait and run
 //!   pitwall mcp                    an MCP server on stdio, for Claude and other agents
 
 mod mcp;
@@ -35,6 +36,14 @@ LOOK
   health                    The hosts' vitals and each node's CPU and memory use
   log <job-id>              The end of a job's log (live while it runs)
       --lines <n>           lines from the end (default 200, 0 for all)
+
+PLAN
+  eta [owner/name]          How long a push now would wait for runners and run, job by job.
+                            The repo defaults to this folder's git remote (origin)
+      --event <e>           whose runs give the push's jobs (default push; e.g. pull_request)
+      --brief               one line, for scripts and git hooks
+      --install-hook        add a git pre-push hook here that prints that line on each push
+                            (it never blocks a push)
 
 CHANGE (asks first; --yes to skip, needed when not at a terminal)
   rerun <job-id>            Rerun a finished job
@@ -84,6 +93,9 @@ struct Args {
     config: Option<PathBuf>,
     history: Option<PathBuf>,
     status: Option<String>,
+    event: Option<String>,
+    brief: bool,
+    install_hook: bool,
     repo: Option<String>,
     target: Option<String>,
     limit: Option<usize>,
@@ -108,6 +120,9 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "-y" | "--yes" => a.yes = true,
             "--allow-write" => a.allow_write = true,
             "--check" => a.check = true,
+            "--brief" => a.brief = true,
+            "--install-hook" => a.install_hook = true,
+            "--event" => a.event = Some(value("--event")?),
             "--config" => a.config = Some(value("--config")?.into()),
             "--history" => a.history = Some(value("--history")?.into()),
             "--status" => a.status = Some(value("--status")?),
@@ -208,6 +223,7 @@ fn run(args: Args) -> Result<(), String> {
             return Ok(());
         }
         "update" => return update::run(args.check, args.yes, args.json),
+        "eta" if args.install_hook => return install_hook(),
         _ => {}
     }
     let mut p = open(&args)?;
@@ -237,6 +253,26 @@ fn run(args: Args) -> Result<(), String> {
         "repos" => (ops::repos(&p.snapshot()), text::repos),
         "prs" => (ops::prs(&p.snapshot()), text::prs),
         "health" => (ops::health(&p.snapshot()), text::health),
+        "eta" => {
+            let repo = match args.command.get(1).or(args.repo.as_ref()) {
+                Some(r) => r.clone(),
+                None => origin_repo()?,
+            };
+            let snap = p.snapshot();
+            match ops::eta(&snap, &repo, args.event.as_deref()) {
+                Ok(v) => (
+                    v,
+                    if args.brief {
+                        text::eta_brief
+                    } else {
+                        text::eta
+                    },
+                ),
+                // A hook should stay out of the way when there's nothing to say.
+                Err(_) if args.brief && !args.json => return Ok(()),
+                Err(e) => return Err(e),
+            }
+        }
         "log" => (
             p.log(
                 id_arg(args.command.get(1), "job id")?,
@@ -282,6 +318,69 @@ fn run(args: Args) -> Result<(), String> {
     Ok(())
 }
 
+/// Run git in the current folder and return its output.
+fn git(args: &[&str]) -> Result<String, String> {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .output()
+        .map_err(|e| format!("couldn't run git: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// owner/name from this folder's origin remote.
+fn origin_repo() -> Result<String, String> {
+    let url = git(&["remote", "get-url", "origin"]).map_err(|_| {
+        "give a repo (owner/name), or run this inside a git clone with an origin remote".to_string()
+    })?;
+    pitwall_core::eta::repo_from_remote(&url).ok_or(format!(
+        "can't tell the repo from the origin remote {url:?}: give it as owner/name"
+    ))
+}
+
+const HOOK_MARK: &str = "# pitwall eta hook";
+
+/// The pre-push hook: print the estimate, never fail the push.
+fn hook_script() -> String {
+    format!(
+        "#!/bin/sh\n{HOOK_MARK}: says how long this push will wait and run. It never blocks a push.\n\
+         command -v pitwall >/dev/null 2>&1 && pitwall eta --brief >&2\nexit 0\n"
+    )
+}
+
+/// Add the pre-push hook to this clone, unless another hook is already there.
+fn install_hook() -> Result<(), String> {
+    let dir = PathBuf::from(
+        git(&["rev-parse", "--git-path", "hooks"])
+            .map_err(|_| "not inside a git clone".to_string())?,
+    );
+    let path = dir.join("pre-push");
+    if let Ok(old) = std::fs::read_to_string(&path) {
+        if !old.contains(HOOK_MARK) {
+            return Err(format!(
+                "{} already has a pre-push hook. Add this line to it instead:\n  \
+                 command -v pitwall >/dev/null 2>&1 && pitwall eta --brief >&2",
+                path.display()
+            ));
+        }
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    std::fs::write(&path, hook_script()).map_err(|e| format!("{}: {e}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
+    }
+    println!(
+        "Added {}: each push now says how long it will wait and run.",
+        path.display()
+    );
+    Ok(())
+}
+
 fn main() {
     let args = match parse_args(std::env::args().skip(1)) {
         Ok(a) => a,
@@ -319,6 +418,18 @@ mod tests {
         assert!(parse_args(["--limit".to_string(), "x".into()].into_iter()).is_err());
         assert!(parse_args(["--bogus".to_string()].into_iter()).is_err());
         assert!(parse_args(["--repo".to_string()].into_iter()).is_err());
+        let a = parse("eta acme/api --event pull_request --brief");
+        assert_eq!(a.command, ["eta", "acme/api"]);
+        assert_eq!(a.event.as_deref(), Some("pull_request"));
+        assert!(a.brief && !a.install_hook);
+    }
+
+    #[test]
+    fn the_hook_never_blocks_a_push() {
+        let h = hook_script();
+        assert!(h.starts_with("#!/bin/sh\n"));
+        assert!(h.contains(HOOK_MARK));
+        assert!(h.trim_end().ends_with("exit 0"));
     }
 
     #[test]

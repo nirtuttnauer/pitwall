@@ -254,13 +254,14 @@ and `--help` lists the rest. [crates/tui/README.md](crates/tui/README.md) has th
 
 **From scripts and agents.** `pitwall` answers the same questions as a command line tool,
 and runs as an [MCP](https://modelcontextprotocol.io) server so Claude (or any MCP client) can
-ask what is queued, why a PR is red, or how hot the Pi is. Same Rust core, same `config.json`:
+ask what is queued, why a PR is red, how hot the Pi is, or whether now is a good time to push. Same Rust core, same `config.json`:
 
 ```bash
 cargo install --path crates/cli     # or download a build from Releases
 pitwall status                      # targets, bays, the queue and the last six hours
 pitwall jobs --status failed        # recent failures, with job and run ids
 pitwall log 123456 --lines 50       # the end of a job's log, live while it runs
+pitwall eta                         # how long a push from this clone would wait and run
 pitwall rerun 123456                # asks first; --yes for scripts
 pitwall update                      # install the latest release (pitwall-tui beside it too)
 claude mcp add pitwall -- pitwall mcp
