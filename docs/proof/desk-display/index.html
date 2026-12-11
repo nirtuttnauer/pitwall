@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Desk display feed proof</title>
+<meta name="claude:search" content="A test report for Pitwall's new /api/display summary feed for desk devices. It shows simulated lamp, LCD and e-ink panels drawn from the endpoint's real output, the raw JSON and text responses, a live poller check, and the test results.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a test report, plain and exact.
+   IDEA: a planning office's ruled sheet: the device mock-ups are the exhibits.
+   PICTURE: lamp, LCD and e-ink panel in three states, drawn from real responses.
+   COLOUR and TYPE: stone ground, black ink, brick accent; Schibsted Grotesk.
+   LAYOUT: verdict, exhibit, raw output, ruled test table. */
+:root{color-scheme:light dark;--bg:light-dark(#e7e4df,#171513);--ink:light-dark(#111,#eee9e2);--mute:light-dark(#5e5a54,#a7a199);--panel:light-dark(#fff,#211e1b);--rule:light-dark(#cfcac2,#38332e);--brick:#c8371e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4vw,46px);line-height:1.05;margin:0 0 14px;text-wrap:balance;font-weight:700}
+h2{font-size:22px;margin:40px 0 12px;font-weight:700}
+p{max-width:70ch;margin:0 0 12px}.mute{color:var(--mute)}
+.verdict{border-left:4px solid var(--brick);padding:4px 0 4px 16px;margin:18px 0 0}
+figure{margin:26px 0 0;background:var(--panel);border:1px solid var(--rule);border-radius:8px;overflow:hidden}
+figure img{display:block;width:100%;height:auto}
+figcaption{padding:10px 14px;font-size:14px;color:var(--mute);border-top:1px solid var(--rule)}
+pre{background:var(--panel);border:1px solid var(--rule);border-radius:8px;padding:14px 16px;font-size:13px;line-height:1.45;overflow-x:auto;max-height:560px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--rule);font-size:14px}
+td{padding:7px 12px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
+.ok{color:#2a9a5c;font-weight:700;width:2em}
+ul{padding-left:1.2em;max-width:75ch}li{margin:4px 0}
+code{font-size:14px;overflow-wrap:anywhere}
+</style></head><body>
+<div class="band">
+<h1>Pitwall now serves a small summary feed that desk lamps, LCDs and e-ink panels can poll</h1>
+<p class="mute">Pitwall · branch claude/project-thread-3k5f83 · tested 11 Dec 2026 in the browser version (the desktop app has no server, so the feed is browser and Docker only)</p>
+<p class="verdict"><b>139 of 139 tests pass</b> (lint, typecheck, build, node tests), 13 of them new. The endpoint was called over the network from the server's own LAN address: refused without the token and with a wrong one, answered with it, and the token opened no other route. Against a live poller it went red within one poll of the host going down and back to green after it came back.</p>
+<figure><img src="devices.jpg" alt="A lamp, a 20 by 4 LCD and an e-ink panel in green, amber and red states"><figcaption>Simulated devices, drawn from real <code>displaySummary</code> output on demo data. Green: the demo as it is. Amber: the Pi at 79 °C. Red: <code>api</code>'s latest run on main failed. The LCD shows the first four lines of <code>?format=text</code>; the e-ink panel uses the JSON.</figcaption></figure>
+
+<h2>What changed</h2>
+<ul>
+<li><b><code>GET /api/display</code></b> (new <code>src/display.js</code>): one lamp colour with its reason, bays, the queue, up to four running and queued jobs with time left, repos whose main is failing, the last finished job, and each host's temperature, load, memory and disk. Whole numbers only, short lists.</li>
+<li><b>Lamp rules.</b> Red: a target down, GitHub unreachable, or the latest run on main/master failed. Amber: a stuck runner, a 10 minute wait, or a host at 75 °C, throttled or 90% full. Off while starting.</li>
+<li><b><code>?format=text</code></b>: plain ASCII lines no wider than <code>width</code> (default 20), the clock kept on the right of running jobs. <code>?max=</code> trims the lists.</li>
+<li><b><code>sig</code></b>: changes only when something worth redrawing changes, so an e-ink panel can skip refreshes.</li>
+<li><b>Network access is opt-in.</b> Local only by default. With <code>PITWALL_DISPLAY_TOKEN</code> set, a device on the network can read this one GET route with a bearer token or <code>?token=</code>; every other API route stays local, token or not.</li>
+<li><b>Docs</b>: <code>docs/display.md</code> (format, options, a MicroPython lamp example), a README paragraph and a changelog line.</li>
+</ul>
+
+<h2>Sample output (demo server)</h2>
+<pre># Demo server: PORT=4390 HOST=0.0.0.0 PITWALL_DISPLAY_TOKEN=desk-demo-token node server.js --demo
+$ curl -s http://localhost:4390/api/display   # this machine, no token needed
+{
+    &quot;v&quot;: 1,
+    &quot;at&quot;: 1796949220601,
+    &quot;lamp&quot;: &quot;green&quot;,
+    &quot;why&quot;: &quot;Running&quot;,
+    &quot;bays&quot;: {
+        &quot;busy&quot;: 3,
+        &quot;total&quot;: 9,
+        &quot;stuck&quot;: 0
+    },
+    &quot;queue&quot;: {
+        &quot;count&quot;: 3,
+        &quot;oldestS&quot;: 300
+    },
+    &quot;running&quot;: [
+        {
+            &quot;repo&quot;: &quot;webshop&quot;,
+            &quot;job&quot;: &quot;Browser tests (Chromium)&quot;,
+            &quot;branch&quot;: &quot;checkout-redesign&quot;,
+            &quot;elapsedS&quot;: 540,
+            &quot;leftS&quot;: 419
+        },
+        {
+            &quot;repo&quot;: &quot;api&quot;,
+            &quot;job&quot;: &quot;Build and test&quot;,
+            &quot;branch&quot;: &quot;main&quot;,
+            &quot;elapsedS&quot;: 240,
+            &quot;leftS&quot;: 290
+        },
+        {
+            &quot;repo&quot;: &quot;webshop&quot;,
+            &quot;job&quot;: &quot;Unit tests&quot;,
+            &quot;branch&quot;: &quot;fix/cart-rounding&quot;,
+            &quot;elapsedS&quot;: 120,
+            &quot;leftS&quot;: 239
+        }
+    ],
+    &quot;queued&quot;: [
+        {
+            &quot;repo&quot;: &quot;api&quot;,
+            &quot;job&quot;: &quot;Container image&quot;,
+            &quot;branch&quot;: &quot;main&quot;,
+            &quot;waitS&quot;: 300,
+            &quot;startsS&quot;: 0
+        },
+        {
+            &quot;repo&quot;: &quot;webshop&quot;,
+            &quot;job&quot;: &quot;Browser tests (Chromium)&quot;,
+            &quot;branch&quot;: &quot;fix/cart-rounding&quot;,
+            &quot;waitS&quot;: 180,
+            &quot;startsS&quot;: 0
+        },
+        {
+            &quot;repo&quot;: &quot;docs&quot;,
+            &quot;job&quot;: &quot;Build site&quot;,
+            &quot;branch&quot;: &quot;deps/weekly&quot;,
+            &quot;waitS&quot;: 60,
+            &quot;startsS&quot;: 0
+        }
+    ],
+    &quot;broken&quot;: [],
+    &quot;last&quot;: {
+        &quot;repo&quot;: &quot;api&quot;,
+        &quot;job&quot;: &quot;Build and test&quot;,
+        &quot;result&quot;: &quot;pass&quot;,
+        &quot;agoS&quot;: 965
+    },
+    &quot;hosts&quot;: [
+        {
+            &quot;name&quot;: &quot;garage-pi&quot;,
+            &quot;ok&quot;: true,
+            &quot;tempC&quot;: 58,
+            &quot;load&quot;: 85,
+            &quot;memPct&quot;: 51,
+            &quot;diskPct&quot;: 53,
+            &quot;throttled&quot;: false
+        }
+    ],
+    &quot;sig&quot;: &quot;cb3cd7da&quot;
+}
+
+$ curl -s &#x27;http://localhost:4390/api/display?format=text&#x27;
+GREEN 3/9 Q3
+Running
+&gt; webshop Brow~ 9:00
+&gt; api Build an~ 4:00
+&gt; webshop Unit~ 2:00
++ api Container ima~
++ webshop Browser t~
++ docs Build site
+garage-pi 58C 85%
+
+$ curl -s &#x27;http://localhost:4390/api/display?format=text&amp;width=16&amp;max=2&#x27;
+GREEN 3/9 Q3
+Running
+&gt; webshop ~ 9:00
+&gt; api Buil~ 4:00
++ api Container~
++ webshop Brows~
+garage-pi 58C 8~
+
+# From the server&#x27;s network address (192.0.2.2), as a desk device would reach it:
+$ curl -s -o /dev/null -w &#x27;%{http_code}&#x27; http://192.0.2.2:4390/api/display
+403
+$ curl -s -o /dev/null -w &#x27;%{http_code}&#x27; &#x27;http://192.0.2.2:4390/api/display?token=wrong&#x27;
+403
+$ curl -s -H &#x27;Authorization: Bearer desk-demo-token&#x27; &#x27;http://192.0.2.2:4390/api/display?format=text&#x27;
+GREEN 3/9 Q3
+Running
+&gt; webshop Brow~ 9:00
+&gt; api Build an~ 4:00
+&gt; webshop Unit~ 2:00
++ api Container ima~
++ webshop Browser t~
++ docs Build site
+garage-pi 58C 85%
+$ curl -s -o /dev/null -w &#x27;%{http_code}&#x27; -H &#x27;Authorization: Bearer desk-demo-token&#x27; http://192.0.2.2:4390/api/state   # the token opens nothing else
+403
+$ curl -s -o /dev/null -w &#x27;%{http_code}&#x27; -X POST -H &#x27;Authorization: Bearer desk-demo-token&#x27; http://192.0.2.2:4390/api/config
+403
+</pre>
+
+<h2>Live poller, not demo data</h2>
+<p>The real poller ran against the repo's fake cluster: a fake <code>ssh</code> answering snapshots and a fake GitHub with no runs. Flipping the host to unreachable and back:</p>
+<pre># Live poller (not demo): fake ssh answers the snapshot, fake GitHub has no runs.
+$ curl -s -H &#x27;Authorization: Bearer live-token&#x27; &#x27;http://192.0.2.2:4391/api/display?format=text&#x27;
+GREEN 0/2 Q0
+All clear
+tuttnpi 48C 10%
+
+# 00:32:42 The host stops answering ssh (cluster.json: unreachable=true).
+# 00:32:52 The next poll has failed:
+$ curl -s -H &#x27;Authorization: Bearer live-token&#x27; http://192.0.2.2:4391/api/display
+{
+    &quot;v&quot;: 1,
+    &quot;at&quot;: 1796949172872,
+    &quot;lamp&quot;: &quot;red&quot;,
+    &quot;why&quot;: &quot;tuttnpi is down&quot;,
+    &quot;bays&quot;: {
+        &quot;busy&quot;: 0,
+        &quot;total&quot;: 2,
+        &quot;stuck&quot;: 0
+    },
+    &quot;queue&quot;: {
+        &quot;count&quot;: 0,
+        &quot;oldestS&quot;: null
+    },
+    &quot;running&quot;: [],
+    &quot;queued&quot;: [],
+    &quot;broken&quot;: [],
+    &quot;last&quot;: null,
+    &quot;hosts&quot;: [
+        {
+            &quot;name&quot;: &quot;tuttnpi&quot;,
+            &quot;ok&quot;: false,
+            &quot;error&quot;: &quot;tuttnpi: ssh: connect to host tuttnpi port 22: Connection refused&quot;
+        }
+    ],
+    &quot;sig&quot;: &quot;b91c4899&quot;
+}
+$ curl -s -H &#x27;Authorization: Bearer live-token&#x27; &#x27;http://192.0.2.2:4391/api/display?format=text&#x27;
+RED 0/2 Q0
+tuttnpi is down
+tuttnpi DOWN
+
+# 00:32:52 The host answers again.
+# 00:33:23 After the poller&#x27;s next try:
+$ curl -s -H &#x27;Authorization: Bearer live-token&#x27; &#x27;http://192.0.2.2:4391/api/display?format=text&#x27;
+GREEN 0/2 Q0
+All clear
+tuttnpi 48C 10%
+</pre>
+<p class="mute">This check also caught a bug before the PR: a down host kept showing its last readings. Down targets now list only their error.</p>
+
+<h2>New tests</h2>
+<table><tr><td class="ok">✓</td><td>the demo&#x27;s summary: bays, queue, running jobs and the host</td></tr><tr><td class="ok">✓</td><td>every number is a whole number, for a microcontroller&#x27;s parser</td></tr><tr><td class="ok">✓</td><td>max caps the lists; the counts stay whole</td></tr><tr><td class="ok">✓</td><td>sig stays put as the clocks tick, and moves when a job finishes</td></tr><tr><td class="ok">✓</td><td>lamp: red when main&#x27;s latest run failed, naming the repo</td></tr><tr><td class="ok">✓</td><td>lamp: a failure on a feature branch doesn&#x27;t turn it red</td></tr><tr><td class="ok">✓</td><td>lamp: red when a target is down, and the host shows as down</td></tr><tr><td class="ok">✓</td><td>lamp: red when GitHub can&#x27;t be reached</td></tr><tr><td class="ok">✓</td><td>lamp: amber for a long queue, a hot host, or a stuck runner</td></tr><tr><td class="ok">✓</td><td>lamp: off until the first GitHub check, with nothing configured</td></tr><tr><td class="ok">✓</td><td>text: plain ASCII lines no wider than asked, clocks kept on the right</td></tr><tr><td class="ok">✓</td><td>/api/display answers this machine, and nobody else without the display token</td></tr><tr><td class="ok">✓</td><td>with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and nothing more</td></tr></table>
+<p class="mute" style="margin-top:12px">Full run: <code>npm run test:js</code>, 139 of 139 pass. See tests.txt beside this page for every line.</p>
+</div></body></html>
