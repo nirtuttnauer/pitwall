@@ -293,11 +293,12 @@ export function demoHistory(now) {
       const flaky = def.name.startsWith("Browser") && r() < 0.18;
       const fail = flaky || r() < (d < 15 ? 0.1 : 0.16);
       const sha = `h${id}`;
-      const rec = (result, at) => ({
+      const rec = (result, at, branch = BRANCHES[Math.floor(r() * BRANCHES.length)]) => ({
         id: id++,
         repo,
         name: def.name,
-        branch: BRANCHES[Math.floor(r() * BRANCHES.length)],
+        branch,
+        author: authorOf({ ...(ACTORS[branch] ?? { login: "dev", type: "User" }), branch }),
         sha,
         target: "demo",
         attempt: 1,
@@ -365,6 +366,7 @@ function demoPushes(now) {
         repo: j.repo,
         name: j.def.name,
         branch: BRANCHES[j.b],
+        author: authorOf({ ...(ACTORS[BRANCHES[j.b]] ?? { login: "dev", type: "User" }), branch: BRANCHES[j.b] }),
         sha: j.sha,
         target: "demo",
         attempt: 1,
