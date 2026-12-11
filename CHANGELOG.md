@@ -21,6 +21,11 @@ Everything since 0.2.0. The first release published on GitHub.
   timeline show a small tag, and an Everyone / People / Bots / Agents filter narrows the wall;
   other jobs stay in the bays faintly, so the machine still looks as busy as it is.
   `pitwall jobs --author agent` and the MCP `jobs` tool's `author` do the same.
+- **Strategy calls: how long a push would wait and run.** `pitwall eta` predicts, before you
+  push, when each job gets a runner, how long it runs and when the push is done, with a
+  quick-to-slow range and the bay that frees up first. `pitwall eta --install-hook` prints it
+  on every `git push`; the MCP server's `push_eta` tool lets Claude answer "should I push
+  now?"; and `pitwall-tui` has a Strategy view with a push to every repo on a timeline.
 - **Plugins and sources.** The browser version loads plugins named in `PITWALL_PLUGINS`:
   they add API routes and draw into slots on the page, behind the same checks as Pitwall's own
   API. The Rust core gains a `Source` trait, so other systems that run jobs on machines can

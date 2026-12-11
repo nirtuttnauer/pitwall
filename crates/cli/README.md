@@ -31,6 +31,8 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
 | `pitwall log <job-id> [--lines N]` | The end of a job's log: live from the runner pod while it runs, from GitHub after |
+| `pitwall eta [owner/name] [--event E] [--brief]` | If you pushed now: when each job would get a runner, how long it runs, and when the push is done, with a quick-to-slow range. The repo defaults to the clone you're in |
+| `pitwall eta --install-hook` | Add a git pre-push hook to this clone that prints that estimate on every push (it never blocks one) |
 | `pitwall rerun <job-id>` | Rerun a finished job |
 | `pitwall rerun-failed <run-id>` | Rerun a finished run's failed jobs |
 | `pitwall cancel <run-id>` | Cancel a queued or running run |
@@ -51,6 +53,30 @@ $ pitwall --demo status
 
 Last 6 hours: 28 jobs, 5 failed, 77% passed · wait p50 2m 48s (p90 3m 52s) · run p50 9m 34s · bays busy 7%
 ```
+
+### How `eta` predicts a push
+
+The jobs a push starts come from the repo's latest runs: for each workflow, the jobs of its
+newest finished run for that event (`push` by default; `--event pull_request` for a PR update). Then it
+plays the target forward like the dashboard's queue does: each busy bay frees up when its job
+should finish, the jobs already waiting take the first free bays, and the push's jobs take the
+next ones. Run times come from each job's past runs (from `history.jsonl` and what GitHub still
+lists), at the 25th, 50th and 75th percentile for the quick, typical and slow cases.
+
+```console
+$ pitwall --demo eta webshop
+A push to acme/webshop starts now and runs about 15m, so it's done in about 15m (13m–18m).
+
+JOB                       STARTS  RUNS            DONE            BASED ON
+Browser tests (Chromium)  now     ~15m (13m–18m)  ~15m (13m–18m)  this job's past runs (68 runs)
+Unit tests                now     ~6m             ~6m             this job's past runs (60 runs)
+
+3 of 9 bays busy · 3 jobs waiting ahead · job list from the push run CI #10675 on main
+```
+
+`--json` adds a `verdict` (`clear`: every job starts within a minute, `busy`: under ten
+minutes, `backed_up`: longer) for scripts. The hook polls your targets once per push, so it
+adds a few seconds to `git push`; it prints nothing if Pitwall has nothing to go on.
 
 ## MCP server
 
@@ -89,6 +115,7 @@ config isn't the desktop app's, add `"env": { "PITWALL_CONFIG": "/path/to/config
 | `pull_requests` | | PRs' runs, with failing jobs and steps |
 | `machine_health` | | The hosts' vitals and nodes' use |
 | `job_log` | | The end of a job's log (`job_id`, `lines`) |
+| `push_eta` | | If you pushed now: wait, run and done times for each job (`repo`, `event`) |
 | `rerun_job` | yes | Rerun a finished job (`job_id`) |
 | `rerun_failed_jobs` | yes | Rerun a run's failed jobs (`run_id`) |
 | `cancel_run` | yes | Cancel a run (`run_id`) |

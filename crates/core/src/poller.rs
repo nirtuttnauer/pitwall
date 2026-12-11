@@ -119,7 +119,7 @@ pub struct Step {
     pub ms: Option<i64>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: u64,

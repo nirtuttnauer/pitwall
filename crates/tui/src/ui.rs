@@ -1,9 +1,11 @@
-//! Drawing. Three views: Overview (bays per node, the queue, recent jobs), Repos and
-//! Activity, plus popups for a job's details and its log. Plain box drawing and a few
+//! Drawing. Four views: Overview (bays per node, the queue, recent jobs), Repos, Activity
+//! and Strategy (how long a push to each repo would wait and run), plus popups for a job's details and its log. Plain box drawing and a few
 //! symbols only, so it reads well over SSH and in any terminal; NO_COLOR turns colors off.
 
-use crate::app::{App, Popup, TABS, WINDOW_MS};
+use crate::app::{App, Popup, STRATEGY, TABS, WINDOW_MS};
+use pitwall_core::eta::{Eta, Verdict};
 use pitwall_core::format::{ago, approx, clock, dur, pct, size};
+use pitwall_core::model;
 use pitwall_core::model::{Bay, JobView, Kind, NodeView, Queued, TargetView};
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -111,7 +113,7 @@ fn branch_or_pr(j: &JobView) -> String {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     app.refresh_model();
-    let rows = app.rows().len();
+    let rows = app.row_count();
     app.selected = app.selected.min(rows.saturating_sub(1));
     let area = f.area();
     let notices = notices(app);
@@ -147,10 +149,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     match app.tab {
         0 => overview(f, app, body),
         1 => repos(f, app, body),
-        _ => activity(f, app, body),
+        2 => activity(f, app, body),
+        _ => strategy(f, app, body),
     }
     let keys = match app.popup {
-        Popup::None => "q quit  1-3/Tab views  ↑↓ move  Enter details  l log  r refresh",
+        Popup::None if app.tab == STRATEGY => "q quit  1-4/Tab views  ↑↓ pick a repo  r refresh",
+        Popup::None => "q quit  1-4/Tab views  ↑↓ move  Enter details  l log  r refresh",
         Popup::Details(_) => "Esc close  l log",
         Popup::Log { .. } => "Esc close  ↑↓ PgUp PgDn scroll  g/G top/end",
     };
@@ -701,6 +705,241 @@ fn activity(f: &mut Frame, app: &App, area: Rect) {
     f.render_stateful_widget(table, area, &mut state);
 }
 
+// ---------- Strategy ----------
+
+fn verdict_style(v: Verdict) -> Style {
+    fg(match v {
+        Verdict::Clear => Color::Green,
+        Verdict::Busy => Color::Yellow,
+        Verdict::BackedUp => Color::Red,
+    })
+}
+
+fn verdict_label(v: Verdict) -> &'static str {
+    match v {
+        Verdict::Clear => "● clear",
+        Verdict::Busy => "● busy",
+        Verdict::BackedUp => "● backed up",
+    }
+}
+
+/// "now", "~6m", or "~6m (4–9m)" for a duration in ms.
+fn eta_text(mid: f64, low: f64, high: f64) -> String {
+    if mid < 30e3 && high < 30e3 {
+        return "now".into();
+    }
+    let a = |x: f64| approx(Some(x)).replace("under a minute", "<1m");
+    let (m, l, h) = (a(mid), a(low), a(high));
+    if l == h {
+        format!("~{m}")
+    } else {
+        format!("~{m} ({l}–{h})")
+    }
+}
+
+fn strategy(f: &mut Frame, app: &App, area: Rect) {
+    let Some(m) = &app.model else { return };
+    let etas = app.etas();
+    let [top, bottom] = Layout::vertical([
+        Constraint::Length(etas.len().max(1) as u16 + 3),
+        Constraint::Min(6),
+    ])
+    .areas(area);
+
+    // One row per repo: if you pushed now.
+    let header = Row::new(["Repo", "Runners", "Starts", "Runs", "Done", "Jobs", "Ahead"])
+        .style(dim().add_modifier(Modifier::BOLD));
+    let rows: Vec<Row> = etas
+        .iter()
+        .map(|e| {
+            let w = e.first_start.from_now(e.now);
+            let d = e.done.from_now(e.now);
+            let r = e.longest_run();
+            Row::new(vec![
+                Cell::from(Span::styled(
+                    e.repo.split('/').nth(1).unwrap_or(&e.repo).to_string(),
+                    bold(),
+                )),
+                Cell::from(Span::styled(
+                    verdict_label(e.verdict),
+                    verdict_style(e.verdict),
+                )),
+                Cell::from(Span::styled(
+                    eta_text(w.mid, w.low, w.high),
+                    fg(Color::Cyan),
+                )),
+                Cell::from(eta_text(r.mid, r.low, r.high)),
+                Cell::from(Span::styled(eta_text(d.mid, d.low, d.high), bold())),
+                Cell::from(e.jobs.len().to_string()),
+                Cell::from(Span::styled(e.ahead.to_string(), dim())),
+            ])
+        })
+        .collect();
+    let empty = rows.is_empty();
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(16),
+            Constraint::Length(12),
+            Constraint::Length(16),
+            Constraint::Length(16),
+            Constraint::Length(16),
+            Constraint::Length(5),
+            Constraint::Length(6),
+        ],
+    )
+    .header(header)
+    .row_highlight_style(selected())
+    .block(
+        Block::bordered()
+            .title(if empty {
+                " If you pushed now · no repo has jobs to go by yet ".to_string()
+            } else {
+                " If you pushed now ".to_string()
+            })
+            .border_style(dim()),
+    );
+    let mut state = TableState::default().with_selected(Some(app.selected));
+    f.render_stateful_widget(table, top, &mut state);
+
+    let [left, right] = if bottom.width >= 110 {
+        Layout::horizontal([Constraint::Percentage(62), Constraint::Percentage(38)]).areas(bottom)
+    } else {
+        Layout::vertical([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(bottom)
+    };
+    if let Some(e) = etas.get(app.selected) {
+        push_plan(f, e, left);
+    } else {
+        f.render_widget(Block::bordered().border_style(dim()), left);
+    }
+    freeing(f, app, m, right);
+}
+
+/// The selected repo's push, job by job, on a timeline from now: waiting, then running.
+fn push_plan(f: &mut Frame, e: &Eta, area: Rect) {
+    let w = area.width.saturating_sub(2) as usize;
+    let now = e.now as f64;
+    let end = e.done.high.max(now + 60e3);
+    let name_w = (w / 3).clamp(8, 26);
+    let bar_w = w.saturating_sub(name_w + 23).max(10);
+    let col = |t: f64| {
+        (((t - now) / (end - now)) * bar_w as f64)
+            .round()
+            .clamp(0.0, bar_w as f64) as usize
+    };
+    let mut lines = vec![
+        Line::from(Span::raw(e.summary())),
+        Line::default(),
+        Line::from(vec![
+            Span::styled(fit("", name_w), dim()),
+            Span::styled(
+                format!(
+                    " now{:>width$}",
+                    format!("+{}", approx(Some(end - now))),
+                    width = bar_w.saturating_sub(3)
+                ),
+                dim(),
+            ),
+        ]),
+    ];
+    for j in &e.jobs {
+        let (s, x) = (
+            col(j.starts.mid),
+            col(j.ends.mid).max(col(j.starts.mid) + 1).min(bar_w),
+        );
+        let hi = col(j.ends.high).max(x).min(bar_w);
+        let wait = "·".repeat(s);
+        let run = "▰".repeat(x.saturating_sub(s));
+        let slow = "▱".repeat(hi.saturating_sub(x));
+        let rest = " ".repeat(bar_w.saturating_sub(hi));
+        let d = j.ends.from_now(e.now);
+        lines.push(Line::from(vec![
+            Span::raw(fit(&j.name, name_w)),
+            Span::raw(" "),
+            Span::styled(wait, fg(Color::Cyan)),
+            Span::styled(run, fg(Color::Yellow)),
+            Span::styled(slow, dim()),
+            Span::raw(rest),
+            Span::styled(format!(" done {}", eta_text(d.mid, d.low, d.high)), dim()),
+        ]));
+    }
+    lines.push(Line::default());
+    let runs: Vec<String> = e
+        .from_runs
+        .iter()
+        .map(|(wf, id, branch)| format!("{wf} #{id} on {branch}"))
+        .collect();
+    lines.push(Line::from(vec![
+        Span::styled("· waiting  ", fg(Color::Cyan)),
+        Span::styled("▰ typical run  ", fg(Color::Yellow)),
+        Span::styled("▱ if slow", dim()),
+    ]));
+    lines.push(Line::from(Span::styled(
+        format!("Job list from the {} run {}", e.event, runs.join(", ")),
+        dim(),
+    )));
+    f.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }).block(
+            Block::bordered()
+                .title(format!(" Push to {} ", e.repo))
+                .border_style(dim()),
+        ),
+        area,
+    );
+}
+
+/// Every busy bay and when it should free up, soonest first.
+fn freeing(f: &mut Frame, app: &App, m: &model::Model, area: Rect) {
+    let mut busy: Vec<(f64, String, &Bay)> = vec![];
+    for t in &m.targets {
+        for n in &t.nodes {
+            for (i, b) in n.bays.iter().enumerate() {
+                if !b.idle() {
+                    let at = model::bay_free_at(b, app.now, &m.times, 0.5);
+                    busy.push((at, format!("{} bay {}", n.node.name, i + 1), b));
+                }
+            }
+        }
+    }
+    busy.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let idle = m.total_slots.saturating_sub(busy.len());
+    let w = area.width.saturating_sub(2) as usize;
+    let mut lines: Vec<Line> = vec![];
+    if idle > 0 {
+        lines.push(Line::from(vec![
+            Span::styled("○ ", fg(Color::Green)),
+            Span::styled(
+                format!("{idle} bay{} free now", if idle == 1 { "" } else { "s" }),
+                fg(Color::Green),
+            ),
+        ]));
+    }
+    for (at, label, b) in &busy {
+        let what = match &b.job {
+            Some(j) => format!("{} · {}", j.repo, j.job.name),
+            None => b.repo.clone().unwrap_or_else(|| "starting".into()),
+        };
+        let left = approx(Some(at - app.now as f64)).replace("under a minute", "<1m");
+        lines.push(Line::from(vec![
+            Span::styled("● ", kind_style(Kind::Running)),
+            Span::styled(fit(label, 16), bold()),
+            Span::styled(format!(" in ~{left:<6}"), fg(Color::Cyan)),
+            Span::styled(fit(&what, w.saturating_sub(30).max(6)), dim()),
+        ]));
+    }
+    if lines.is_empty() {
+        lines.push(Line::from(Span::styled("No bays seen yet.", dim())));
+    }
+    f.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .title(" Bays freeing up ")
+                .border_style(dim()),
+        ),
+        area,
+    );
+}
+
 // ---------- Popups ----------
 
 fn centered(area: Rect, w: u16, h: u16) -> Rect {
@@ -854,7 +1093,7 @@ mod tests {
 
     #[test]
     fn demo_screens_render() {
-        for tab in 0..3 {
+        for tab in 0..4 {
             let mut app = App::new(Source::Demo, tab);
             let text = render_text(&mut app, 140, 40);
             assert!(text.contains("PITWALL"), "{text}");
@@ -868,6 +1107,12 @@ mod tests {
                     assert!(text.contains("3/9"), "{text}");
                 }
                 1 => assert!(text.contains("webshop") && text.contains("Pass"), "{text}"),
+                3 => {
+                    assert!(text.contains("If you pushed now"), "{text}");
+                    assert!(text.contains("A push to acme/"), "{text}");
+                    assert!(text.contains("Bays freeing up"), "{text}");
+                    assert!(text.contains("6 bays free now"), "{text}");
+                }
                 _ => assert!(
                     text.contains("Activity") && text.contains("pi-k3s-runner"),
                     "{text}"
@@ -879,7 +1124,9 @@ mod tests {
     #[test]
     fn small_terminals_dont_panic() {
         for (w, h) in [(20, 10), (40, 12), (80, 24)] {
-            let mut app = App::new(Source::Demo, 0);
+            let mut app = App::new(Source::Demo, 3);
+            render_text(&mut app, w, h);
+            app.tab = 0;
             render_text(&mut app, w, h);
             app.popup = Popup::Details(Box::new(app.rows()[0].clone()));
             render_text(&mut app, w, h);

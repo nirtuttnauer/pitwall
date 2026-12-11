@@ -3,9 +3,10 @@
 
 use serde::Serialize;
 
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthorKind {
+    #[default]
     Human,
     Bot,
     Agent,
@@ -30,7 +31,7 @@ impl AuthorKind {
     }
 }
 
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Author {
     pub kind: AuthorKind,
     /// "Claude", "Dependabot", or the person's login.

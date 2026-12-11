@@ -26,17 +26,21 @@ pitwall-tui --demo                 # fictional data, nothing to set up
 pitwall-tui                        # your targets
 pitwall-tui --print                # draw once as plain text and exit
 pitwall-tui --json                 # the collected state as JSON
-pitwall-tui --config ./config.json --tab activity
+pitwall-tui --config ./config.json --tab strategy
 ```
 
 | Key | Does |
 | --- | ---- |
-| `1` `2` `3`, `Tab` | Overview, Repos, Activity |
-| `↑` `↓` or `j` `k` | Move through jobs |
+| `1` `2` `3` `4`, `Tab` | Overview, Repos, Activity, Strategy |
+| `↑` `↓` or `j` `k` | Move through jobs (repos on Strategy) |
 | `Enter` | A job's details and steps |
 | `l` | Its log: GitHub's for finished jobs, the runner pod's (over SSH) for running ones |
 | `r` | Ask again now |
 | `q`, `Ctrl-C` | Quit |
+
+**Strategy** answers "should I push now?" for every repo: when a push's jobs would get
+runners, how long they'd run and when it'd be done, the selected repo's jobs on a timeline,
+and which busy bays free up first. It's the same estimate as `pitwall eta`.
 
 `NO_COLOR=1` turns colors off. Narrow terminals stack the panels.
 

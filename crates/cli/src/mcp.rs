@@ -16,7 +16,8 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 
 const INSTRUCTIONS: &str = "Pitwall watches self-hosted GitHub Actions runners on Kubernetes \
 (Actions Runner Controller): each target's nodes and runner bays, the job queue with start \
-estimates, recent jobs, pull requests' runs and the hosts' health. Start with `status`. Job ids \
+estimates, recent jobs, pull requests' runs and the hosts' health. Start with `status`. \
+`push_eta` predicts how long a push would wait and run. Job ids \
 and run ids come from `jobs`, `queue` and `pull_requests`. Times are UTC; durations are seconds.";
 
 struct Tool {
@@ -39,6 +40,13 @@ fn jobs_args() -> Value {
                     "description": "Whose jobs: human, bot, or agent (AI coding agents such as Claude, Copilot or Codex, by their app account, branch or commit trailer)." },
         "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 25 },
     }, "additionalProperties": false })
+}
+fn eta_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "repo": { "type": "string", "description": "owner/name or just name, e.g. acme/webshop (see `repos`)." },
+        "event": { "type": "string", "default": "push",
+                   "description": "Which runs show the jobs a push starts: push, or pull_request for a PR update." },
+    }, "required": ["repo"], "additionalProperties": false })
 }
 fn log_args() -> Value {
     json!({ "type": "object", "properties": {
@@ -79,6 +87,8 @@ const TOOLS: &[Tool] = &[
         description: "Pull requests with jobs on the runners, newest activity first: passing, failing or running, counting each job's latest attempt, with the failing jobs and their failed step." },
     Tool { name: "machine_health", title: "Machine health", write: false, schema: no_args,
         description: "The hosts' vitals from the latest snapshot (load per CPU, temperature, memory, uptime, Raspberry Pi throttling) and each node's CPU and memory use." },
+    Tool { name: "push_eta", title: "Predict a push", write: false, schema: eta_args,
+        description: "If you pushed to this repo now: how long until its jobs get runners, how long they run, and when it's done (typical, and a quick-to-slow range), job by job, plus the busy bay that frees up first. Use it to answer \"should I push now?\". verdict is clear (starts within a minute), busy (under ten minutes) or backed_up." },
     Tool { name: "job_log", title: "Job log", write: false, schema: log_args,
         description: "The end of a job's log as plain text: live from the runner pod while it runs, from GitHub once it finished." },
     Tool { name: "rerun_job", title: "Rerun a job", write: true, schema: job_id_args,
@@ -255,6 +265,10 @@ impl Server {
             "repos" => return Ok(ops::repos(&p.snapshot())),
             "pull_requests" => return Ok(ops::prs(&p.snapshot())),
             "machine_health" => return Ok(ops::health(&p.snapshot())),
+            "push_eta" => {
+                let repo = args["repo"].as_str().ok_or("repo is required.")?;
+                return ops::eta(&p.snapshot(), repo, args["event"].as_str());
+            }
             "job_log" => {
                 let lines = args["lines"].as_u64().unwrap_or(200).min(5000) as usize;
                 return p.log(id("job_id")?, lines);
@@ -371,7 +385,12 @@ mod tests {
     fn every_read_tool_answers_on_the_demo() {
         let mut s = server(true);
         for t in TOOLS.iter().filter(|t| !t.write && t.name != "job_log") {
-            let r = call(&mut s, t.name, json!({}));
+            let args = if t.name == "push_eta" {
+                json!({ "repo": "webshop" })
+            } else {
+                json!({})
+            };
+            let r = call(&mut s, t.name, args);
             assert_eq!(r["result"]["isError"], false, "{}: {r}", t.name);
             assert!(r["result"]["structuredContent"].is_object(), "{}", t.name);
             let text = r["result"]["content"][0]["text"].as_str().unwrap();

@@ -261,6 +261,29 @@ pub fn state(now: i64) -> State {
         id += 1;
         t += (8.0 + r.next() * 14.0) * MIN as f64;
     }
+    // Each repo's latest push to main ran its whole CI, so a push has a job list to go by.
+    for (k, repo) in REPOS.iter().enumerate() {
+        let created = now - (40 + 3 * k as i64) * MIN;
+        // Start on a fresh run id (9000 + id / 3), newer than the finished jobs' and older
+        // than the running ones'.
+        id = (id / 3 + 1) * 3;
+        for def in defs(repo) {
+            let spec = Spec {
+                created,
+                wait_ms: (0.5 + r.next() * 2.0) * MIN as f64,
+                run_ms: def.mins * MIN as f64 * (0.9 + r.next() * 0.2),
+                status: "completed",
+                conclusion: Some("success"),
+                runner: None,
+                branch: 0,
+                fail_at: None,
+                up_to: 0,
+            };
+            jobs.get_mut(*repo).unwrap().push(job(id, repo, def, spec));
+            id += 1;
+        }
+    }
+    id = (id / 3 + 1) * 3;
     // Three running (two on the Pi, one on the second node) and three queued.
     let mut add = |repo: &str,
                    n: usize,

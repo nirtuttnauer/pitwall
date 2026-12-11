@@ -390,7 +390,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "pitwall");
-    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 8);
+    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 9);
     assert_eq!(
         r[2]["result"]["structuredContent"]["targets"][0]["ok"],
         true
@@ -410,7 +410,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 13);
+    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 14);
     assert_eq!(by_id(2)["result"]["isError"], false, "{}", by_id(2));
     assert_eq!(f.posts(), "POST repos/acme/app/actions/jobs/1001/rerun\n");
     assert_eq!(by_id(3)["result"]["isError"], false, "{}", by_id(3));
@@ -430,4 +430,96 @@ fn mcp_server_reads_and_with_permission_writes() {
             .any(|x| x["repo"] == "acme/web"),
         "{repos}"
     );
+}
+
+#[test]
+fn eta_predicts_a_push_from_the_repo_in_this_folder() {
+    if !can_run() {
+        eprintln!("skipped: needs node and python3");
+        return;
+    }
+    let f = Fixture::new("eta");
+    // A clone of acme/app: the repo comes from its origin remote.
+    let clone = f.dir.join("clone");
+    std::fs::create_dir_all(&clone).unwrap();
+    let git = |args: &[&str]| {
+        let o = Command::new("git")
+            .args(args)
+            .current_dir(&clone)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "git {args:?}");
+    };
+    git(&["init", "-q"]);
+    git(&["remote", "add", "origin", "git@github.com:acme/app.git"]);
+
+    let o = f
+        .cmd(&["eta", "--json"])
+        .current_dir(&clone)
+        .output()
+        .unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let e: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(e["repo"], "acme/app");
+    assert_eq!(e["event"], "push");
+    // The newest push run (101) had one job, and its queued copy is ahead of the push.
+    assert_eq!(e["jobs"].as_array().unwrap().len(), 1, "{e}");
+    assert_eq!(e["jobs"][0]["name"], "Unit tests");
+    assert_eq!(e["jobsAhead"], 1);
+    assert!(
+        e["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("A push to acme/app "),
+        "{e}"
+    );
+
+    // The PR's runs give a different job list.
+    let pr = f.json(&["eta", "app", "--event", "pull_request"]);
+    assert_eq!(pr["jobs"].as_array().unwrap().len(), 2, "{pr}");
+
+    // --brief is one line, and says nothing when there's nothing to say.
+    let brief = f.run(&["eta", "acme/app", "--brief"]);
+    let line = String::from_utf8_lossy(&brief.stdout);
+    assert!(
+        line.starts_with("pitwall: A push to acme/app") && line.lines().count() == 1,
+        "{line}"
+    );
+    let quiet = f.run(&["eta", "nope", "--brief"]);
+    assert!(quiet.status.success() && quiet.stdout.is_empty());
+    assert!(!f.run(&["eta", "nope"]).status.success());
+
+    // The hook: added once, kept on a second run, and never replaces someone else's.
+    let hook = clone.join(".git/hooks/pre-push");
+    for _ in 0..2 {
+        let o = f
+            .cmd(&["eta", "--install-hook"])
+            .current_dir(&clone)
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    assert!(std::fs::read_to_string(&hook)
+        .unwrap()
+        .contains("pitwall eta --brief"));
+    std::fs::write(&hook, "#!/bin/sh\necho mine\n").unwrap();
+    let o = f
+        .cmd(&["eta", "--install-hook"])
+        .current_dir(&clone)
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    assert_eq!(
+        std::fs::read_to_string(&hook).unwrap(),
+        "#!/bin/sh\necho mine\n"
+    );
+
+    // And over MCP.
+    let out = mcp(
+        &f,
+        &["mcp"],
+        &[call(2, "push_eta", json!({ "repo": "app" }))],
+    );
+    let r = out.iter().find(|m| m["id"] == 2).unwrap();
+    assert_eq!(r["result"]["structuredContent"]["repo"], "acme/app", "{r}");
 }
