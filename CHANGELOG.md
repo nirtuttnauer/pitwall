@@ -19,6 +19,10 @@ Everything since 0.2.0. The first release published on GitHub.
   a step that has lost time to it gets a red outline, and the card says how far behind or ahead
   of the best run this one is, and which step lost the most. In the desktop app and the browser
   version.
+- **Plugins and sources.** The browser version loads plugins named in `PITWALL_PLUGINS`:
+  they add API routes and draw into slots on the page, behind the same checks as Pitwall's own
+  API. The Rust core gains a `Source` trait, so other systems that run jobs on machines can
+  share one wall, with GitHub Actions as the first. See [docs/extending.md](docs/extending.md).
 - **Versioning and updates.** One version for every part of Pitwall, kept in step by
   `npm run bump`; tags are checked against it and release notes come from this file.
   `pitwall update` and `pitwall-tui`'s footer tell you when a newer release is out, and
