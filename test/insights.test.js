@@ -166,6 +166,22 @@ test("history records: shape, step durations, sampled usage", () => {
   assert.ok(!("cpuAvg" in historyRecord("acme/app", job, null)));
 });
 
+test("history records keep who ran the job, and leave it out when unknown", () => {
+  const job = {
+    id: 9,
+    name: "build",
+    branch: "claude/fix",
+    conclusion: "success",
+    steps: [],
+    createdAt: "2026-01-10T12:00:00Z",
+    startedAt: "2026-01-10T12:01:00Z",
+    completedAt: "2026-01-10T12:02:00Z",
+    author: { kind: "agent", name: "Claude", login: "dev", extra: "dropped" },
+  };
+  assert.deepEqual(historyRecord("acme/app", job, null).author, { kind: "agent", name: "Claude", login: "dev" });
+  assert.ok(!("author" in historyRecord("acme/app", { ...job, author: undefined }, null)));
+});
+
 test("history file: round trip, damaged lines skipped, old and duplicate records pruned", () => {
   const a = rec(0),
     b = rec(1);

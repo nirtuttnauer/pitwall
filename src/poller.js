@@ -100,6 +100,8 @@ export function historyRecord(repo, j, usage, seen = {}) {
     started: t(j.startedAt),
     completed: t(j.completedAt),
     steps: j.steps.filter((s) => s.ms > 0).map((s) => [s.name, s.ms]),
+    // Who ran it (authors.js), so per-author numbers (failure rate, compute, loops) work over time.
+    ...(j.author ? { author: { kind: j.author.kind, name: j.author.name, login: j.author.login } } : {}),
     ...(Number.isFinite(seen.eta) ? { eta: Math.round(seen.eta) } : {}),
     ...(Number.isFinite(seen.baysBusy) ? { baysBusy: seen.baysBusy } : {}),
     ...(usage

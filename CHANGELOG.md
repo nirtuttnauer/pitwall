@@ -14,6 +14,10 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Who ran each job, in history.** Stored history records now keep the job's author (person,
+  bot or AI agent, from `src/authors.js`), so per-author numbers like failure rate, compute and
+  fix-push-fail loops can be counted over time, by Pitwall and by plugins. Older records have
+  none and count as unknown.
 - **Ghost cars.** A running job's step bar now races the fastest passing run of the same job
   (from its own branch first, then main): faint ticks mark where that run finished each step,
   a step that has lost time to it gets a red outline, and the card says how far behind or ahead
