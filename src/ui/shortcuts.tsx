@@ -9,7 +9,7 @@ export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.user
 export const MOD = isMac ? "⌘" : "Ctrl";
 
 const SHORTCUTS: [string, string][] = [
-  ["1 2 3", "Now, Pull requests, Insights"],
+  ["1 2 3 4", "Now, Pull requests, Insights, Replay"],
   [`${MOD}+,`, "Settings"],
   ["Q", "Show or hide the queue"],
   ["/", "Search (pull requests, or the open log)"],
@@ -19,6 +19,8 @@ const SHORTCUTS: [string, string][] = [
   ["Enter, Shift+Enter", "In a log search: next and previous match"],
   ["N P", "In a log: next and previous error"],
   ["W", "In a log: wrap long lines"],
+  ["Space", "In Replay: play or pause"],
+  ["← →", "In Replay: a minute back or on (with Shift, ten)"],
   [`${MOD}+B`, "Show or hide the sidebar"],
   ["?", "This list"],
 ];
@@ -80,6 +82,8 @@ export function useShortcuts(queueOpen: boolean, wide: boolean) {
           return setScreen("prs");
         case "3":
           return setScreen("insights");
+        case "4":
+          return setScreen("replay");
         case "q":
           return setQueueOpen(!queueOpen, wide);
         case "?":

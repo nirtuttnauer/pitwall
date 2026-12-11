@@ -80,6 +80,8 @@ export interface State {
   shortcutsOpen: boolean;
   /** A newer release. `url` (its page) is set in the browser version, which can't install it. */
   update: { version: string; busy: boolean; failed: boolean; url?: string } | null;
+  /** The moment the Replay screen shows, when a link or a click chose one (it keeps its own after that). */
+  replayAt: { day: number; t: number | null } | null;
   /** The last manual "check for updates". */
   updateCheck: "idle" | "checking" | "current" | "failed";
   demo: boolean;
@@ -87,7 +89,7 @@ export interface State {
   notifyPermission: NotificationPermission | "unsupported";
 }
 
-const firstScreen: Screen = ((v) => (v === "insights" || v === "prs" || v === "machine" ? v : "now"))(
+const firstScreen: Screen = ((v) => (v === "insights" || v === "prs" || v === "replay" || v === "machine" ? v : "now"))(
   saved.get("pitwall:screen", "now"),
 );
 
@@ -124,6 +126,7 @@ export let state: State = {
   sweeping: false,
   shortcutsOpen: false,
   update: null,
+  replayAt: null,
   updateCheck: "idle",
   demo: false,
   notifyPermission: typeof Notification !== "undefined" ? Notification.permission : "unsupported",

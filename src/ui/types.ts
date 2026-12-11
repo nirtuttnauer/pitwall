@@ -12,7 +12,7 @@ export interface Author {
   /** The GitHub account the run ran as. */
   login: string;
 }
-export type Screen = "now" | "prs" | "insights" | "machine" | "settings";
+export type Screen = "now" | "prs" | "insights" | "replay" | "machine" | "settings";
 export type Theme = "system" | "light" | "dark";
 /** Which finished jobs raise a notification (app only). */
 export type Notify = "all" | "failures" | "off";

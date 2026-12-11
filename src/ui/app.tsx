@@ -25,6 +25,7 @@ import { MachineScreen } from "./machine";
 import { PluginSlot } from "./plugins";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
+import { ReplayScreen } from "./replay";
 import { Repos } from "./repos";
 import { RunnerRepos } from "./runner-repos";
 import { Fleet } from "./runners";
@@ -68,9 +69,14 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
       <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
       <h1 className="text-sm font-medium">
         {
-          { now: "Now", prs: "Pull requests", insights: "Insights", machine: "Machine health", settings: "Settings" }[
-            s.screen
-          ]
+          {
+            now: "Now",
+            prs: "Pull requests",
+            insights: "Insights",
+            replay: "Replay",
+            machine: "Machine health",
+            settings: "Settings",
+          }[s.screen]
         }
       </h1>
       <div className="ml-auto flex items-center gap-3">
@@ -261,7 +267,9 @@ export function App() {
                 className={cn(
                   "screen-in mx-auto grid w-full grid-cols-[minmax(0,1fr)] content-start gap-7 px-4 py-6 pb-16 sm:px-6",
                   // The chart screens use a wide window; the lists keep a readable measure.
-                  s.screen === "insights" || s.screen === "machine" ? "max-w-[1440px]" : "max-w-[1160px]",
+                  s.screen === "insights" || s.screen === "machine" || s.screen === "replay"
+                    ? "max-w-[1440px]"
+                    : "max-w-[1160px]",
                 )}
               >
                 {alerts.map((a, i) => (
@@ -274,6 +282,12 @@ export function App() {
                     bays={m?.targets.some((T) => T.ok) ? m.totalSlots : 0}
                     nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))}
                   />
+                ) : s.screen === "replay" ? (
+                  m ? (
+                    <ReplayScreen s={s} m={m} now={now} />
+                  ) : (
+                    <NowLoading />
+                  )
                 ) : s.screen === "machine" ? (
                   m ? (
                     <MachineScreen m={m} now={now} />

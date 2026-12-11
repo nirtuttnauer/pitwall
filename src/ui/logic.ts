@@ -7,6 +7,7 @@ import * as insights from "../insights.js";
 import * as log from "../log.js";
 import * as model from "../model.js";
 import * as reasons from "../reasons.js";
+import * as rewind from "../replay.js";
 import * as whatif from "../whatif.js";
 import type {
   AuthorFilter,
@@ -65,6 +66,68 @@ export const replay = whatif.replay as unknown as (
   now: number,
   opts?: { days?: number; nodeMem?: number },
 ) => Replay;
+
+/** A stretch of history laid out for playback (replay.js). */
+export interface ReplayJob {
+  id: number;
+  repo: string;
+  name: string;
+  branch: string;
+  sha: string | null;
+  target: string;
+  kind: "success" | "failure" | "cancelled" | "skipped";
+  failed: string | null;
+  created: number;
+  started: number | null;
+  completed: number;
+  lane: number;
+}
+export interface ReplayData {
+  from: number;
+  to: number;
+  targets: { id: string; name: string; slots: number; lanes: ReplayJob[][] }[];
+  jobs: ReplayJob[];
+  failures: ReplayJob[];
+  depth: number[];
+  busy: number[];
+  bucketMs: number;
+  peak: { queue: number; at: number };
+}
+export interface ReplayBay {
+  lane: number;
+  job: ReplayJob | null;
+  state: "running" | "boxed" | "free";
+  progress: number;
+  elapsed: number;
+}
+export interface ReplayFrame {
+  t: number;
+  targets: { id: string; name: string; bays: ReplayBay[]; waiting: ReplayJob[] }[];
+  running: number;
+  waiting: number;
+  passed: number;
+  failed: number;
+  cancelled: number;
+  finished: number;
+}
+export const REPLAY_SPEEDS = rewind.SPEEDS as { key: string; label: string; ms: number }[];
+export const replayDays = rewind.replayDays as (
+  history: HistoryRecord[],
+  now: number,
+  max?: number,
+) => { day: number; jobs: number; failed: number }[];
+export const replayDay = rewind.replayDay as unknown as (
+  history: HistoryRecord[],
+  day: number,
+  now: number,
+  targets?: { id: string; name: string; slots: number }[],
+) => ReplayData;
+export const frameAt = rewind.frameAt as unknown as (rp: ReplayData, t: number) => ReplayFrame;
+export const advance = rewind.advance as unknown as (rp: ReplayData, t: number, step: number) => number;
+export const firstMoment = rewind.firstMoment as unknown as (rp: ReplayData) => number;
+export const dayStart = rewind.dayStart as (t: number) => number;
+export const replayHash = rewind.replayHash as (t: number) => string;
+export const parseReplayHash = rewind.parseReplayHash as (hash: string) => { day: number; t: number | null } | null;
 
 export const parseHealth = health.parseHealth as unknown as (text: string) => HealthSample[];
 export const healthLines = health.healthLines as unknown as (samples: HealthSample[]) => string[];
