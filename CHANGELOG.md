@@ -14,6 +14,12 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **A summary feed for desk displays.** `/api/display` in the browser version gives a compact
+  summary for small devices to poll: a lamp colour (green, amber, red) with its reason, bays,
+  the queue, running and queued jobs, repos whose main is failing, and each host's
+  temperature, load, memory and disk. `?format=text` sends plain ASCII lines for a character
+  LCD. `PITWALL_DISPLAY_TOKEN` lets a device on your network read it, and only it.
+  ([docs/display.md](docs/display.md))
 - **Strategy calls: how long a push would wait and run.** `pitwall eta` predicts, before you
   push, when each job gets a runner, how long it runs and when the push is done, with a
   quick-to-slow range and the bay that frees up first. `pitwall eta --install-hook` prints it
