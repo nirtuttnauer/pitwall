@@ -22,6 +22,7 @@ import { displaySummary, displayText } from "./src/display.js";
 import { healthLines, healthSince, parseHealth, pruneHealth } from "./src/health.js";
 import { parseLines, prune, toLines } from "./src/history.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
+import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
 import { addableRepos, checkRepoChange, lineSplitter, REPO_CHANGE_TIMEOUT_MS, repoCommand } from "./src/registry.js";
 import { checksDisabled, newerRelease } from "./src/updates.js";
@@ -237,6 +238,17 @@ const TYPES = {
 const COMPRESS = new Set([".html", ".js", ".css", ".svg", ".webmanifest"]);
 const { version: VERSION } = JSON.parse(await readFile(join(HERE, "package.json"), "utf8"));
 
+// Plugins named in PITWALL_PLUGINS (src/plugins.js): extra routes and screens, off by default.
+const plugins = await loadPlugins(pluginSpecs(), {
+  version: VERSION,
+  demo: DEMO,
+  dataDir: DATA,
+  state: () => (DEMO ? demoState(Date.now()) : { ...poller.state, now: Date.now() }),
+  config: () => (DEMO ? demoConfig() : config),
+  history: () => (DEMO ? demoHistory(Date.now()) : history),
+  health: () => (DEMO ? demoHealth(Date.now()) : health),
+});
+
 // A newer release, for the page to mention: asked at start and every 6 hours (not in the demo).
 // `checked` stays false until GitHub has answered once, so the page can tell "up to date" apart.
 const updates = { latest: null, checked: false };
@@ -345,6 +357,36 @@ const server = createServer(async (req, res) => {
   }
 
   if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD")) return sendDisplay(req, res);
+
+  // Plugins answer the same way in the demo and for real; they decide what the demo means to them.
+  if (path === "/api/plugins" && req.method === "GET") return json(res, 200, plugins.list());
+  if (path.startsWith("/api/x/")) {
+    const route = plugins.route(req.method, path);
+    if (!route) return json(res, 404, { error: "No such plugin route." });
+    // The same rule as Pitwall's own API: only this page may call what changes something.
+    if (req.method !== "GET") {
+      const origin = req.headers.origin;
+      const port = server.address().port;
+      const mine = !origin || origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`;
+      if (req.headers["x-pitwall"] !== "1" || !mine) return json(res, 403, { error: "Forbidden" });
+    }
+    try {
+      return await route.handler(req, res, {
+        json: (status, body) => json(res, status, body),
+        body: async () => JSON.parse((await readBody(req)) || "null"),
+        query: new URL(req.url, "http://localhost").searchParams,
+      });
+    } catch (e) {
+      if (!res.headersSent) return json(res, 500, { error: String(e?.message ?? e) });
+      return res.end();
+    }
+  }
+  if (path.startsWith("/x/") && req.method === "GET") {
+    const file = await plugins.file(path).catch(() => null);
+    if (!file) return res.writeHead(404, SECURITY).end();
+    res.writeHead(200, { ...SECURITY, "Content-Type": file.type, "Cache-Control": "no-cache" });
+    return res.end(file.body);
+  }
 
   if (DEMO) {
     if (path === "/api/state") return json(res, 200, demoState(Date.now()));
