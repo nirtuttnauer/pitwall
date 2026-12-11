@@ -67,6 +67,16 @@ export interface Pod {
   usage?: Usage;
 }
 
+/** A past run a running job races against: its run time and its step times. */
+export interface Ghost {
+  id: number;
+  ms: number;
+  branch: string;
+  completed: number;
+  sameBranch: boolean;
+  steps: [string, number][];
+}
+
 export interface Bay {
   idle: boolean;
   lastDone?: number;
@@ -75,6 +85,8 @@ export interface Bay {
   repo?: string;
   since: number;
   expected: number;
+  /** The fastest passing run of the same job before this one (see bestRun in ghost.js). */
+  ghost?: Ghost | null;
   /** A runner pod GitHub hasn't given a job yet. */
   starting?: boolean;
   /** …and it has been that way for longer than a healthy runner takes (see STUCK_MS). */

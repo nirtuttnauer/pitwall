@@ -14,6 +14,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Ghost cars.** A running job's step bar now races the fastest passing run of the same job
+  (from its own branch first, then main): faint ticks mark where that run finished each step,
+  a step that has lost time to it gets a red outline, and the card says how far behind or ahead
+  of the best run this one is, and which step lost the most. In the desktop app and the browser
+  version.
 - **Spot bot and AI agent jobs.** Every job is tagged with who is behind its run: a person, a
   bot (Dependabot, Renovate…) or an AI coding agent (Claude, Copilot, Codex, Devin, Cursor,
   Jules…), found by the agent's GitHub App account, its `claude/`-style branch, or the
