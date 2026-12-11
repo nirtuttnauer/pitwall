@@ -1,0 +1,47 @@
+# Live poller (not demo): fake ssh answers the snapshot, fake GitHub has no runs.
+$ curl -s -H 'Authorization: Bearer live-token' 'http://192.0.2.2:4391/api/display?format=text'
+GREEN 0/2 Q0
+All clear
+tuttnpi 48C 10%
+
+# 00:32:42 The host stops answering ssh (cluster.json: unreachable=true).
+# 00:32:52 The next poll has failed:
+$ curl -s -H 'Authorization: Bearer live-token' http://192.0.2.2:4391/api/display
+{
+    "v": 1,
+    "at": 1796949172872,
+    "lamp": "red",
+    "why": "tuttnpi is down",
+    "bays": {
+        "busy": 0,
+        "total": 2,
+        "stuck": 0
+    },
+    "queue": {
+        "count": 0,
+        "oldestS": null
+    },
+    "running": [],
+    "queued": [],
+    "broken": [],
+    "last": null,
+    "hosts": [
+        {
+            "name": "tuttnpi",
+            "ok": false,
+            "error": "tuttnpi: ssh: connect to host tuttnpi port 22: Connection refused"
+        }
+    ],
+    "sig": "b91c4899"
+}
+$ curl -s -H 'Authorization: Bearer live-token' 'http://192.0.2.2:4391/api/display?format=text'
+RED 0/2 Q0
+tuttnpi is down
+tuttnpi DOWN
+
+# 00:32:52 The host answers again.
+# 00:33:23 After the poller's next try:
+$ curl -s -H 'Authorization: Bearer live-token' 'http://192.0.2.2:4391/api/display?format=text'
+GREEN 0/2 Q0
+All clear
+tuttnpi 48C 10%

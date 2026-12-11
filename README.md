@@ -273,6 +273,13 @@ removing a repo's runners as tools your client asks about before each call.
 [crates/cli/README.md](crates/cli/README.md) lists the commands and tools, and how to add it
 to Claude Desktop.
 
+**On a desk display.** The browser version serves `/api/display`, a small summary any
+e-ink panel, LED strip, character LCD or smart lamp can poll: one lamp colour with its reason,
+bays, the queue, what is running and the host's temperature. `?format=text` gives the same as
+plain lines for a 20x4 LCD. It answers this machine only, unless you set
+`PITWALL_DISPLAY_TOKEN`; then a device on your network can read that one route (and no other)
+with the token. [docs/display.md](docs/display.md) has the format and a MicroPython example.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.

@@ -1,0 +1,122 @@
+# Demo server: PORT=4390 HOST=0.0.0.0 PITWALL_DISPLAY_TOKEN=desk-demo-token node server.js --demo
+$ curl -s http://localhost:4390/api/display   # this machine, no token needed
+{
+    "v": 1,
+    "at": 1796949220601,
+    "lamp": "green",
+    "why": "Running",
+    "bays": {
+        "busy": 3,
+        "total": 9,
+        "stuck": 0
+    },
+    "queue": {
+        "count": 3,
+        "oldestS": 300
+    },
+    "running": [
+        {
+            "repo": "webshop",
+            "job": "Browser tests (Chromium)",
+            "branch": "checkout-redesign",
+            "elapsedS": 540,
+            "leftS": 419
+        },
+        {
+            "repo": "api",
+            "job": "Build and test",
+            "branch": "main",
+            "elapsedS": 240,
+            "leftS": 290
+        },
+        {
+            "repo": "webshop",
+            "job": "Unit tests",
+            "branch": "fix/cart-rounding",
+            "elapsedS": 120,
+            "leftS": 239
+        }
+    ],
+    "queued": [
+        {
+            "repo": "api",
+            "job": "Container image",
+            "branch": "main",
+            "waitS": 300,
+            "startsS": 0
+        },
+        {
+            "repo": "webshop",
+            "job": "Browser tests (Chromium)",
+            "branch": "fix/cart-rounding",
+            "waitS": 180,
+            "startsS": 0
+        },
+        {
+            "repo": "docs",
+            "job": "Build site",
+            "branch": "deps/weekly",
+            "waitS": 60,
+            "startsS": 0
+        }
+    ],
+    "broken": [],
+    "last": {
+        "repo": "api",
+        "job": "Build and test",
+        "result": "pass",
+        "agoS": 965
+    },
+    "hosts": [
+        {
+            "name": "garage-pi",
+            "ok": true,
+            "tempC": 58,
+            "load": 85,
+            "memPct": 51,
+            "diskPct": 53,
+            "throttled": false
+        }
+    ],
+    "sig": "cb3cd7da"
+}
+
+$ curl -s 'http://localhost:4390/api/display?format=text'
+GREEN 3/9 Q3
+Running
+> webshop Brow~ 9:00
+> api Build an~ 4:00
+> webshop Unit~ 2:00
++ api Container ima~
++ webshop Browser t~
++ docs Build site
+garage-pi 58C 85%
+
+$ curl -s 'http://localhost:4390/api/display?format=text&width=16&max=2'
+GREEN 3/9 Q3
+Running
+> webshop ~ 9:00
+> api Buil~ 4:00
++ api Container~
++ webshop Brows~
+garage-pi 58C 8~
+
+# From the server's network address (192.0.2.2), as a desk device would reach it:
+$ curl -s -o /dev/null -w '%{http_code}' http://192.0.2.2:4390/api/display
+403
+$ curl -s -o /dev/null -w '%{http_code}' 'http://192.0.2.2:4390/api/display?token=wrong'
+403
+$ curl -s -H 'Authorization: Bearer desk-demo-token' 'http://192.0.2.2:4390/api/display?format=text'
+GREEN 3/9 Q3
+Running
+> webshop Brow~ 9:00
+> api Build an~ 4:00
+> webshop Unit~ 2:00
++ api Container ima~
++ webshop Browser t~
++ docs Build site
+garage-pi 58C 85%
+$ curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer desk-demo-token' http://192.0.2.2:4390/api/state   # the token opens nothing else
+403
+$ curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Authorization: Bearer desk-demo-token' http://192.0.2.2:4390/api/config
+403
