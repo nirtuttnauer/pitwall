@@ -4,7 +4,7 @@
 import { QUEUE_BESIDE, queueKey, queueOnScreen } from "../../layout.js";
 import { changeKey } from "../changes";
 import { saveTheme } from "../theme";
-import type { Notify, Screen, Theme, WindowKey } from "../types";
+import type { AuthorFilter, Notify, Screen, Theme, WindowKey } from "../types";
 import { resetChrome, sendPanel } from "./chrome";
 import { setupNotifications } from "./notify";
 import { demo } from "./source";
@@ -14,6 +14,11 @@ export function setWindow(windowKey: WindowKey) {
   saved.set("pitwall:window", windowKey);
   set({ windowKey });
   sendPanel(true);
+}
+/** Show only jobs by people, bots or agents on the wall ("all" for everyone's). */
+export function setAuthorFilter(authorFilter: AuthorFilter) {
+  saved.set("pitwall:authors", authorFilter);
+  set({ authorFilter });
 }
 /** Whether the queue sits beside the page (wide windows) rather than in a drawer over it. */
 export const queueBeside = () =>

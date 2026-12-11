@@ -2,6 +2,8 @@
 // their bays, the queue with start estimates and timeline lanes; plus metrics for a time
 // window and per-repo summaries across all targets.
 
+import { authorMatches } from "./authors.js";
+
 const t = (s) => (s ? Date.parse(s) : NaN);
 const median = (xs) => quantile(xs, 0.5);
 function quantile(xs, q) {
@@ -97,8 +99,15 @@ export function staleRuns(jobs) {
   return stale.sort((a, b) => a.runId - b.runId);
 }
 
-/** history: finished-job records (see historyRecord in poller.js); they sharpen the run-time estimates. */
-export function buildModel(data, now, windowMs, history = []) {
+/**
+ * history: finished-job records (see historyRecord in poller.js); they sharpen the run-time estimates.
+ * opts.authors: show only jobs by "human", "bot" or "agent" authors (see authors.js). The bays and
+ * the timeline still hold every job, so the machine looks as busy as it is, but other jobs are
+ * marked `muted`; the queue, the numbers and the repos leave them out. Estimates use every job.
+ */
+export function buildModel(data, now, windowMs, history = [], opts = {}) {
+  const filter = opts.authors && opts.authors !== "all" ? opts.authors : null;
+  const shown = (j) => authorMatches(j, filter);
   const all = Object.entries(data.jobs).flatMap(([full, js]) =>
     js.map((j) => ({ ...j, repo: full.split("/")[1], repoFull: full, kind: kind(j) })),
   );
@@ -166,6 +175,8 @@ export function buildModel(data, now, windowMs, history = []) {
           job: o.job,
           pod: o.pod,
           repo: o.job?.repo ?? o.pod?.repo,
+          // Someone else's job under the author filter: drawn faint, never as an empty bay.
+          muted: filter ? !(o.job && shown(o.job)) : false,
           since,
           expected: o.job ? expected(o.job) : NaN,
           starting,
@@ -200,28 +211,44 @@ export function buildModel(data, now, windowMs, history = []) {
       slow = play(0.75);
     // Runners are up but GitHub isn't handing them jobs: no estimate means anything until that changes.
     const stalled = bays.some((b) => b.stuck);
-    const queue = queued.map((j, k) => ({
-      job: j,
-      stalled,
-      since: t(j.createdAt),
-      lane: typical[k].lane,
-      runMs: typical[k].run,
-      startsAt: typical[k].at,
-      startsLow: Math.min(quick[k].at, typical[k].at),
-      startsHigh: Math.max(slow[k].at, typical[k].at),
-    }));
+    const queue = queued
+      .map((j, k) => ({
+        job: j,
+        stalled,
+        since: t(j.createdAt),
+        lane: typical[k].lane,
+        runMs: typical[k].run,
+        startsAt: typical[k].at,
+        startsLow: Math.min(quick[k].at, typical[k].at),
+        startsHigh: Math.max(slow[k].at, typical[k].at),
+      }))
+      // Every waiting job takes its turn in the estimates; the filter only hides the others.
+      .filter((q) => shown(q.job));
 
     // Timeline lanes, one per bay. Each job goes to the lane that freed up first; GitHub
     // timestamps can overlap back-to-back jobs by a few seconds, so overlaps never add lanes.
     const spans = jobs
       .filter((j) => j.startedAt)
-      .map((j) => ({ job: j, start: t(j.startedAt), end: j.completedAt ? t(j.completedAt) : now }))
+      .map((j) => ({
+        job: j,
+        start: t(j.startedAt),
+        end: j.completedAt ? t(j.completedAt) : now,
+        ...(filter && !shown(j) ? { muted: true } : {}),
+      }))
       .filter((s) => s.end >= from && s.end - s.start > 0)
       .sort((a, b) => a.start - b.start);
     // Runner pods holding a bay without a job yet take lane time too: it's why a bay looks busy.
     const holding = bays
       .filter((b) => b.starting && Number.isFinite(b.since))
-      .map((b) => ({ pod: b.pod, repo: b.repo, start: b.since, end: now, starting: true, stuck: b.stuck }));
+      .map((b) => ({
+        pod: b.pod,
+        repo: b.repo,
+        start: b.since,
+        end: now,
+        starting: true,
+        stuck: b.stuck,
+        ...(filter ? { muted: true } : {}),
+      }));
     const laneCount = Math.max(1, slots);
     const laneEnds = Array(laneCount).fill(-Infinity);
     const lanes = Array.from({ length: laneCount }, () => []);
@@ -252,7 +279,7 @@ export function buildModel(data, now, windowMs, history = []) {
   });
 
   // ---- Metrics for the window, across all targets
-  const inWindow = all.filter((j) => t(j.createdAt) >= from);
+  const inWindow = all.filter((j) => t(j.createdAt) >= from && shown(j));
   const done = inWindow.filter(counted);
   const passed = done.filter((j) => j.kind === "success").length;
   const waits = inWindow
@@ -263,6 +290,7 @@ export function buildModel(data, now, windowMs, history = []) {
   const totalSlots = targets.reduce((sum, T) => sum + T.slots, 0) || 1;
   const busy = targets
     .flatMap((T) => [...T.spans, ...T.holding])
+    .filter((s) => !s.muted) // under the filter: the share of bay time those authors used
     .reduce((sum, s) => sum + Math.max(0, s.end - Math.max(s.start, from)), 0);
   const metrics = {
     jobs: inWindow.length,
@@ -282,12 +310,14 @@ export function buildModel(data, now, windowMs, history = []) {
 
   // ---- Repos: active ones first, then by latest activity; idle ones folded away.
   const repos = data.repos.map(({ owner, name, url }) => {
-    const js = (data.jobs[`${owner}/${name}`] ?? []).map((j) => ({
-      ...j,
-      repo: name,
-      repoFull: `${owner}/${name}`,
-      kind: kind(j),
-    }));
+    const js = (data.jobs[`${owner}/${name}`] ?? [])
+      .map((j) => ({
+        ...j,
+        repo: name,
+        repoFull: `${owner}/${name}`,
+        kind: kind(j),
+      }))
+      .filter(shown);
     const done = js.filter(counted);
     const pass = done.filter((j) => j.kind === "success").length;
     // Waiting jobs belong to the queue, not to history. Running ones lead the list.
@@ -317,13 +347,14 @@ export function buildModel(data, now, windowMs, history = []) {
   const activeRepos = repos
     .filter((r) => r.jobs.length)
     .sort((a, b) => (b.running + b.queued > 0) - (a.running + a.queued > 0) || b.lastAt - a.lastAt);
-  const quietRepos = repos.filter((r) => !r.jobs.length);
+  // Under the filter a repo without those authors' jobs isn't quiet, just someone else's.
+  const quietRepos = filter ? [] : repos.filter((r) => !r.jobs.length);
 
   const lastFinished = all
     .filter(counted)
     .reduce((best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best), null);
   // Jobs actually running: a runner still waiting for a job takes a bay but runs nothing.
-  const runningCount = all.filter((j) => j.kind === "running").length;
+  const runningCount = all.filter((j) => j.kind === "running" && shown(j)).length;
   const outdated = staleRuns(all);
   const stale = {
     runs: outdated,
@@ -337,8 +368,20 @@ export function buildModel(data, now, windowMs, history = []) {
       }, 0),
   };
   const queueCount = targets.reduce((n, T) => n + T.queue.length, 0);
+  // Who is behind the jobs on the wall, so the filter only appears when there is something to filter.
+  const authors = { human: 0, bot: 0, agent: 0 };
+  const names = new Map();
+  for (const j of all) {
+    const k = j.author?.kind ?? "human";
+    authors[k] += 1;
+    if (k === "human") continue;
+    const key = `${k}:${j.author.name}`;
+    names.set(key, { kind: k, name: j.author.name, jobs: (names.get(key)?.jobs ?? 0) + 1 });
+  }
   return {
     loading,
+    authorFilter: filter ?? "all",
+    authors: { ...authors, names: [...names.values()].sort((a, b) => b.jobs - a.jobs) },
     multi: targets.length > 1,
     targets,
     from,

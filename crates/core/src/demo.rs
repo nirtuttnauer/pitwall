@@ -26,10 +26,18 @@ const BRANCHES: [&str; 6] = [
     "main",
     "main",
     "checkout-redesign",
-    "fix/cart-rounding",
-    "deps/weekly",
-    "search-filters",
+    "claude/fix-cart-rounding",
+    "renovate/weekly",
+    "copilot/search-filters",
 ];
+/// Who pushes each branch, as in src/demo.js: a person unless listed.
+fn actor(branch: &str) -> (&'static str, &'static str) {
+    match branch {
+        "renovate/weekly" => ("renovate[bot]", "Bot"),
+        "copilot/search-filters" => ("copilot-swe-agent[bot]", "Bot"),
+        _ => ("dev", "User"),
+    }
+}
 const TITLES: [&str; 6] = [
     "Speed up the product grid",
     "Fix rounding in cart totals",
@@ -180,7 +188,12 @@ fn job(id: u64, repo: &str, def: &Def, s: Spec) -> Job {
     let branch = BRANCHES[s.branch];
     Job {
         id,
-        run_id: 9000 + id / 3,
+        // Waiting pushes are their own runs: a run has one author, and the queue tags each push with it.
+        run_id: if s.status == "queued" {
+            9000 + id
+        } else {
+            9000 + id / 3
+        },
         name: def.name.into(),
         workflow: "CI".into(),
         title: TITLES[s.branch].into(),
@@ -194,7 +207,13 @@ fn job(id: u64, repo: &str, def: &Def, s: Spec) -> Job {
             "pull_request"
         }
         .into(),
-        actor: Some("dev".into()),
+        actor: Some(actor(branch).0.into()),
+        author: crate::authors::author_of(
+            Some(actor(branch).0),
+            Some(actor(branch).1),
+            branch,
+            None,
+        ),
         labels: vec!["pi-k3s".into()],
         label: "pi-k3s".into(),
         target_id: "demo".into(),
@@ -320,7 +339,7 @@ pub fn state(now: i64) -> State {
         Some("pi-k3s-runner-c9d8h"),
         3,
     );
-    add("acme/api", 1, 5 * MIN, "queued", 0, None, 0);
+    add("acme/api", 1, 5 * MIN, "queued", 0, None, 5);
     add("acme/webshop", 1, 3 * MIN, "queued", 0, None, 3);
     add("acme/docs", 0, MIN, "queued", 0, None, 4);
     for js in jobs.values_mut() {

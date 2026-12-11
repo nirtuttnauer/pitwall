@@ -25,6 +25,7 @@ export {
   openPullRequest,
   openReplay,
   openSettings,
+  setAuthorFilter,
   setFollowed,
   setNotify,
   setPrs,

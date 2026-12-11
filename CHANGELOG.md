@@ -14,6 +14,13 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Spot bot and AI agent jobs.** Every job is tagged with who is behind its run: a person, a
+  bot (Dependabot, Renovate…) or an AI coding agent (Claude, Copilot, Codex, Devin, Cursor,
+  Jules…), found by the agent's GitHub App account, its `claude/`-style branch, or the
+  co-author line it leaves in the commit. Bays, the queue, the Pull requests screen and the
+  timeline show a small tag, and an Everyone / People / Bots / Agents filter narrows the wall;
+  other jobs stay in the bays faintly, so the machine still looks as busy as it is.
+  `pitwall jobs --author agent` and the MCP `jobs` tool's `author` do the same.
 - **Replay.** A past day of job history played back like race footage: the bays fill and
   empty, the queue grows and drains, and the scrubber marks every failure. Play at 1 minute to
   1 hour a second (quiet hours are skipped), drag to any moment, or click a job to jump to it.

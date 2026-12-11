@@ -7,6 +7,7 @@ import { QUEUE_BESIDE, queueOnScreen } from "../../layout.js";
 import type { Reason } from "../logic";
 import { savedTheme } from "../theme";
 import type {
+  AuthorFilter,
   Config,
   HealthSample,
   HistoryRecord,
@@ -50,6 +51,8 @@ export interface State {
   /** The cancel waiting for its second click. */
   armed: string | null;
   windowKey: WindowKey;
+  /** Whose jobs the wall shows: everyone's, or only people's, bots' or agents'. Saved. */
+  authorFilter: AuthorFilter;
   screen: Screen;
   /** The target whose machine health the Machine screen shows (its first target when unset). */
   machine: string | null;
@@ -100,6 +103,9 @@ export let state: State = {
   pending: {},
   armed: null,
   windowKey: saved.get("pitwall:window", "6h") === "24h" ? "24h" : "6h",
+  authorFilter: ((v) => (v === "human" || v === "bot" || v === "agent" ? v : "all"))(
+    saved.get("pitwall:authors", "all"),
+  ),
   screen: firstScreen,
   machine: saved.get("pitwall:machine", "") || null,
   queueOpen: queueOnScreen(

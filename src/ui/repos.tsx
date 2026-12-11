@@ -10,6 +10,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { cn } from "@/lib/utils";
 import { ago, approx, dur, pct } from "../format.js";
 import { runMs, stepInfo, waitMs } from "../model.js";
+import { AuthorChip } from "./authors";
 import { ExtLink, JobActions, KIND_FILL, label, Reason, StatusBadge } from "./bits";
 import { setQueueOpen } from "./store";
 import type { Job, Model, Repo } from "./types";
@@ -64,6 +65,7 @@ export function JobRow({ j, now, branch = true }: { j: Job; now: number; branch?
           <ExtLink href={j.url} className="truncate font-medium">
             {j.name}
           </ExtLink>
+          <AuthorChip job={j} className="self-center" />
           {failed && <span className="truncate text-fail-ink">at {failed}</span>}
           <Reason job={j} />
         </div>

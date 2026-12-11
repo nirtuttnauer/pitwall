@@ -273,6 +273,7 @@ pub fn jobs(v: &Value) -> String {
         "REPO".into(),
         "NAME".into(),
         "BRANCH".into(),
+        "BY".into(),
         "STATE".into(),
     ]];
     for j in &jobs {
@@ -284,6 +285,12 @@ pub fn jobs(v: &Value) -> String {
             match j["pr"].as_u64() {
                 Some(pr) => format!("#{pr}"),
                 None => s(&j["branch"]).into(),
+            },
+            // Bots and AI agents by name; people are the usual case and stay blank.
+            match s(&j["author"]["kind"]) {
+                "agent" => format!("✦ {}", s(&j["author"]["name"])),
+                "bot" => s(&j["author"]["name"]).into(),
+                _ => String::new(),
             },
             job_state(j),
         ]);
@@ -538,7 +545,7 @@ mod tests {
         assert!(st.contains("garage"));
         assert!(st.contains("Last 6 hours"));
         assert!(queue(&ops::queue(&snap)).contains("STARTS IN"));
-        assert!(jobs(&ops::jobs(&snap, "all", None, 5).unwrap()).contains("more (--limit)"));
+        assert!(jobs(&ops::jobs(&snap, "all", None, None, 5).unwrap()).contains("more (--limit)"));
         assert!(runners(&ops::runners(&snap)).contains("bays busy"));
         assert!(repos(&ops::repos(&snap)).contains("acme/webshop"));
         assert!(health(&ops::health(&snap)).contains("CPUs"));

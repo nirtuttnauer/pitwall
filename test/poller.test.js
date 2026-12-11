@@ -87,6 +87,40 @@ test("keeps only jobs with the target's label, tagged with the target", async ()
   assert.equal(poller.state.github.ok, true);
 });
 
+test("tags each job with who is behind its run: a person, a bot or an AI agent", async () => {
+  const run = (id, over) => ({ ...apiRun(id), ...over });
+  const { poller } = setup({
+    routes: {
+      [runsPath("acme/app")]: {
+        workflow_runs: [
+          run(1, { actor: { login: "dev", type: "User" } }),
+          run(2, { actor: { login: "dependabot[bot]", type: "Bot" }, head_branch: "dependabot/npm/vite" }),
+          run(3, { actor: { login: "copilot-swe-agent[bot]", type: "Bot" }, head_branch: "copilot/fix-1" }),
+          run(4, { actor: { login: "dev", type: "User" }, head_branch: "claude/tidy-x1" }),
+          run(5, {
+            actor: { login: "dev", type: "User" },
+            head_commit: { message: "Fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>" },
+          }),
+        ],
+      },
+      [jobsPath("acme/app", 1)]: { jobs: [apiJob(11)] },
+      [jobsPath("acme/app", 2)]: { jobs: [apiJob(21)] },
+      [jobsPath("acme/app", 3)]: { jobs: [apiJob(31)] },
+      [jobsPath("acme/app", 4)]: { jobs: [apiJob(41)] },
+      [jobsPath("acme/app", 5)]: { jobs: [apiJob(51)] },
+    },
+  });
+  await poller.pollOnce();
+  const by = Object.fromEntries(poller.state.jobs["acme/app"].map((j) => [j.id, [j.author.kind, j.author.name]]));
+  assert.deepEqual(by, {
+    11: ["human", "dev"],
+    21: ["bot", "Dependabot"],
+    31: ["agent", "Copilot"],
+    41: ["agent", "Claude"],
+    51: ["agent", "Claude"],
+  });
+});
+
 test("tidies step names and drops cleanup steps", async () => {
   const steps = [
     { name: "Set up job", status: "completed", conclusion: "success" },

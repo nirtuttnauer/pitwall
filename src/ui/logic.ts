@@ -9,7 +9,17 @@ import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
 import * as whatif from "../whatif.js";
-import type { Config, HealthSample, HistoryRecord, Insights, LogSection, Model, RawState, Step } from "./types";
+import type {
+  AuthorFilter,
+  Config,
+  HealthSample,
+  HistoryRecord,
+  Insights,
+  LogSection,
+  Model,
+  RawState,
+  Step,
+} from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
 export const REASON_LABEL = reasons.REASON_LABEL as Record<Reason, string>;
@@ -19,6 +29,7 @@ export const buildModel = model.buildModel as unknown as (
   now: number,
   windowMs: number,
   history?: HistoryRecord[],
+  opts?: { authors?: AuthorFilter },
 ) => Model;
 export const buildInsights = insights.buildInsights as unknown as (history: HistoryRecord[], now: number) => Insights;
 export const logSections = log.sections as unknown as (raw: string, steps?: Step[]) => LogSection[];
