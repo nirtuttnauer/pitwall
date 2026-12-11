@@ -99,7 +99,14 @@ test("tags each job with who is behind its run: a person, a bot or an AI agent",
           run(4, { actor: { login: "dev", type: "User" }, head_branch: "claude/tidy-x1" }),
           run(5, {
             actor: { login: "dev", type: "User" },
+            head_branch: "fix-x",
             head_commit: { message: "Fix\n\nCo-Authored-By: Claude <noreply@anthropic.com>" },
+          }),
+          // The same trailer on main is a person merging the agent's pull request.
+          run(6, {
+            actor: { login: "dev", type: "User" },
+            head_branch: "main",
+            head_commit: { message: "Fix (#5)\n\nCo-Authored-By: Claude <noreply@anthropic.com>" },
           }),
         ],
       },
@@ -108,6 +115,7 @@ test("tags each job with who is behind its run: a person, a bot or an AI agent",
       [jobsPath("acme/app", 3)]: { jobs: [apiJob(31)] },
       [jobsPath("acme/app", 4)]: { jobs: [apiJob(41)] },
       [jobsPath("acme/app", 5)]: { jobs: [apiJob(51)] },
+      [jobsPath("acme/app", 6)]: { jobs: [apiJob(61)] },
     },
   });
   await poller.pollOnce();
@@ -118,6 +126,7 @@ test("tags each job with who is behind its run: a person, a bot or an AI agent",
     31: ["agent", "Copilot"],
     41: ["agent", "Claude"],
     51: ["agent", "Claude"],
+    61: ["human", "dev"],
   });
 });
 

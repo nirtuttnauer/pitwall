@@ -1,7 +1,7 @@
 // Replay: a past day played back like race footage. The bays fill and empty, the queue grows and
 // drains, and the scrubber marks every failure. Drag the scrubber, or press play and watch.
 
-import { ChevronLeft, ChevronRight, Link2, Pause, Play, RotateCcw } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Link2, Pause, Play, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -57,8 +57,11 @@ function BayTile({ b, t }: { b: ReplayBay; t: number }) {
   if (!j)
     return (
       <div className="grid h-[104px] content-between rounded-lg border border-dashed px-3.5 py-3 text-muted-foreground">
-        <span className="text-[11px] font-semibold tracking-wider uppercase">Bay {b.lane + 1}</span>
-        <span className="text-sm">Free</span>
+        <span className="flex items-center gap-2 text-[11px] font-semibold tracking-wider uppercase">
+          <i aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-foreground/15" />
+          Bay {b.lane + 1}
+        </span>
+        <span className="text-xs text-muted-foreground/70">Free</span>
       </div>
     );
   const running = b.state === "running";
@@ -378,11 +381,12 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
 
   return (
     <>
+      {/* The header already says Replay: the section names the day being played. */}
       <Section
-        title="Replay"
+        title={dayName(day, now)}
         note={
           days.length
-            ? `${dayName(day, now)}, ${rp.jobs.length} job${rp.jobs.length === 1 ? "" : "s"}${rp.peak.queue ? `, queue peaked at ${rp.peak.queue} around ${timeLabel(rp.peak.at)}` : ""}`
+            ? `${rp.jobs.length} job${rp.jobs.length === 1 ? "" : "s"}${rp.peak.queue ? `, queue peaked at ${rp.peak.queue} around ${timeLabel(rp.peak.at)}` : ""}`
             : undefined
         }
         action={<Legend className="hidden @2xl/main:flex" />}
@@ -401,19 +405,25 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
                 >
                   <ChevronLeft />
                 </Button>
-                <select
-                  aria-label="Day to replay"
-                  value={day}
-                  onChange={(e) => pick(Number(e.target.value))}
-                  className="h-8 rounded-md border bg-background px-2 text-sm font-medium"
-                >
-                  {!days.some((d) => d.day === day) && <option value={day}>{dayName(day, now)}</option>}
-                  {days.map((d) => (
-                    <option key={d.day} value={d.day}>
-                      {dayName(d.day, now)} · {d.jobs} jobs{d.failed ? `, ${d.failed} failed` : ""}
-                    </option>
-                  ))}
-                </select>
+                <span className="relative">
+                  <select
+                    aria-label="Day to replay"
+                    value={day}
+                    onChange={(e) => pick(Number(e.target.value))}
+                    className="h-8 w-full cursor-pointer appearance-none rounded-md border border-input bg-background pr-8 pl-3 text-sm font-medium shadow-xs outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
+                  >
+                    {!days.some((d) => d.day === day) && <option value={day}>{dayName(day, now)}</option>}
+                    {days.map((d) => (
+                      <option key={d.day} value={d.day}>
+                        {dayName(d.day, now)} · {d.jobs} jobs{d.failed ? `, ${d.failed} failed` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                  />
+                </span>
                 <Button
                   variant="ghost"
                   size="icon-sm"
@@ -447,8 +457,8 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
                 ))}
               </ToggleGroup>
               <div className="ml-auto flex items-center gap-3">
-                <span className="font-mono text-2xl font-semibold tracking-tight tabular-nums" aria-live="off">
-                  {new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                <span className="text-2xl font-semibold tracking-tight tabular-nums" aria-live="off">
+                  {timeLabel(time)}
                 </span>
                 {/* A link only means something where others can open it: the browser version. */}
                 {!tauri && (
@@ -468,14 +478,20 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
             <Scrubber rp={rp} t={time} onSeek={seek} maxBays={bays} />
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
               <span>
-                <b className="font-semibold text-run-ink tabular-nums">{frame.running}</b> of {bays} bays busy
+                <b className={cn("font-semibold tabular-nums", frame.running ? "text-run-ink" : "text-foreground")}>
+                  {frame.running}
+                </b>{" "}
+                of {bays} bays busy
               </span>
               <span>
                 <b className="font-semibold text-foreground tabular-nums">{frame.waiting}</b> waiting
               </span>
-              <span className="ml-auto">so far:</span>
+              <span className="ml-auto">So far</span>
               <span>
-                <b className="font-semibold text-pass-ink tabular-nums">{frame.passed}</b> passed
+                <b className={cn("font-semibold tabular-nums", frame.passed ? "text-pass-ink" : "text-foreground")}>
+                  {frame.passed}
+                </b>{" "}
+                passed
               </span>
               <span>
                 <b className={cn("font-semibold tabular-nums", frame.failed ? "text-fail-ink" : "text-foreground")}>
@@ -488,7 +504,7 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
                   <b className="font-semibold text-foreground tabular-nums">{frame.cancelled}</b> cancelled
                 </span>
               )}
-              <span className="hidden @2xl/main:inline">
+              <span className="hidden border-l pl-4 @2xl/main:inline">
                 <i className="mr-1 inline-block h-2 w-3 rounded-sm bg-run/25 align-middle" />
                 bays busy
                 <i className="mr-1 ml-3 inline-block h-0.5 w-3 bg-foreground/60 align-middle" />
