@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { approx } from "../format.js";
+import { AuthorChip } from "./authors";
 import { ActionButton, ChangeChip, ExtLink } from "./bits";
 import { startsIn } from "./changes";
 import { setQueuePush, sweep, useStore } from "./store";
@@ -58,6 +59,7 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                 <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
                   <span className="text-sm font-semibold">{j.repo}</span>
                   <ChangeChip job={j} className="-mx-1" />
+                  <AuthorChip job={j} />
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {items.length} job{items.length === 1 ? "" : "s"}
                   </span>

@@ -2,6 +2,8 @@
 // (and screenshotted) without a cluster or a GitHub login. Deterministic for a given time.
 //   Browser: npm run demo        App: PITWALL_DEMO=1 (or PITWALL_DEMO=insights)
 
+import { authorOf } from "./authors.js";
+
 const MIN = 60_000,
   HOUR = 3600_000,
   DAY = 864e5;
@@ -57,7 +59,20 @@ const JOBS = {
     },
   ],
 };
-const BRANCHES = ["main", "main", "checkout-redesign", "fix/cart-rounding", "deps/weekly", "search-filters"];
+const BRANCHES = [
+  "main",
+  "main",
+  "checkout-redesign",
+  "claude/fix-cart-rounding",
+  "renovate/weekly",
+  "copilot/search-filters",
+];
+/** Who pushes each branch: people, an agent under a person's account, a bot, an agent's own app. */
+const ACTORS = {
+  "claude/fix-cart-rounding": { login: "dev", type: "User" },
+  "renovate/weekly": { login: "renovate[bot]", type: "Bot" },
+  "copilot/search-filters": { login: "copilot-swe-agent[bot]", type: "Bot" },
+};
 const TITLES = [
   "Speed up the product grid",
   "Fix rounding in cart totals",
@@ -84,7 +99,8 @@ function job(id, repo, def, { created, waitMs, runMs, status, conclusion, runner
   const completed = status === "completed" ? started + runMs : null;
   return {
     id,
-    runId: 9000 + Math.floor(id / 3),
+    // Waiting pushes are their own runs: a run has one author, and the queue tags each push with it.
+    runId: status === "queued" ? 9000 + id : 9000 + Math.floor(id / 3),
     name: def.name,
     workflow: "CI",
     title,
@@ -92,7 +108,8 @@ function job(id, repo, def, { created, waitMs, runMs, status, conclusion, runner
     sha,
     attempt: 1,
     event: branch === "main" ? "push" : "pull_request",
-    actor: "dev",
+    actor: (ACTORS[branch] ?? { login: "dev" }).login,
+    author: authorOf({ ...(ACTORS[branch] ?? { login: "dev", type: "User" }), branch }),
     labels: ["pi-k3s"],
     label: "pi-k3s",
     targetId: "demo",
@@ -164,7 +181,7 @@ export function demoState(now) {
         sha: `c${id}`,
       }),
     );
-  queue("acme/api", 1, 5 * MIN, 0);
+  queue("acme/api", 1, 5 * MIN, 5);
   queue("acme/webshop", 1, 3 * MIN, 3);
   queue("acme/docs", 0, 1 * MIN, 4);
   for (const k of REPOS) jobs[k].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));

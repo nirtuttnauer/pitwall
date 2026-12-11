@@ -2,6 +2,16 @@
 
 export type Kind = "running" | "queued" | "success" | "failure" | "cancelled" | "skipped";
 export type WindowKey = "6h" | "24h";
+/** Who is behind a run (authors.js): a person, a bot, or an AI coding agent. */
+export type AuthorKind = "human" | "bot" | "agent";
+export type AuthorFilter = "all" | AuthorKind;
+export interface Author {
+  kind: AuthorKind;
+  /** "Claude", "Dependabot", or the person's login. */
+  name: string;
+  /** The GitHub account the run ran as. */
+  login: string;
+}
 export type Screen = "now" | "prs" | "insights" | "machine" | "settings";
 export type Theme = "system" | "light" | "dark";
 /** Which finished jobs raise a notification (app only). */
@@ -35,6 +45,8 @@ export interface Job {
   event: string;
   runner?: string;
   steps?: Step[];
+  /** Missing in data from before authors were tagged: read as a person. */
+  author?: Author;
   repo: string;
   repoFull: string;
   kind: Kind;
@@ -67,6 +79,8 @@ export interface Bay {
   starting?: boolean;
   /** …and it has been that way for longer than a healthy runner takes (see STUCK_MS). */
   stuck?: boolean;
+  /** Not by the authors the wall is filtered to: drawn faint. */
+  muted?: boolean;
 }
 
 export interface Vitals {
@@ -129,6 +143,8 @@ export interface JobSpan {
   start: number;
   end: number;
   starting?: undefined;
+  /** Not by the authors the wall is filtered to. */
+  muted?: boolean;
 }
 /** A runner pod holding a bay with no job yet. */
 export interface HoldSpan {
@@ -139,6 +155,7 @@ export interface HoldSpan {
   end: number;
   starting: true;
   stuck?: boolean;
+  muted?: boolean;
 }
 export type Span = JobSpan | HoldSpan;
 
@@ -202,6 +219,10 @@ export interface Repo {
 
 export interface Model {
   loading: boolean;
+  /** The author filter this model was built with. */
+  authorFilter: AuthorFilter;
+  /** How many of the listed jobs each kind of author started, and the bots and agents by name. */
+  authors: Record<AuthorKind, number> & { names: { kind: AuthorKind; name: string; jobs: number }[] };
   multi: boolean;
   targets: Target[];
   from: number;

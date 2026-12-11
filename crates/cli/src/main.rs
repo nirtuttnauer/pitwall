@@ -28,6 +28,7 @@ LOOK
   jobs                      Recent jobs, running and queued first
       --status <s>          all, active, running, queued, failed, passed or cancelled
       --repo <name>         only this repo (owner/name or name)
+      --author <a>          all, human, bot or agent (AI coding agents)
       --limit <n>           at most n jobs (default 25)
   runners                   Each node's bays: what runs where, for how long
   repos                     The repos with runners, their pass rate and latest job
@@ -85,6 +86,7 @@ struct Args {
     history: Option<PathBuf>,
     status: Option<String>,
     repo: Option<String>,
+    author: Option<String>,
     target: Option<String>,
     limit: Option<usize>,
     lines: Option<usize>,
@@ -112,6 +114,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--history" => a.history = Some(value("--history")?.into()),
             "--status" => a.status = Some(value("--status")?),
             "--repo" => a.repo = Some(value("--repo")?),
+            "--author" => a.author = Some(value("--author")?),
             "--target" => a.target = Some(value("--target")?),
             "--limit" => a.limit = Some(number("--limit", value("--limit")?)?),
             "--lines" => a.lines = Some(number("--lines", value("--lines")?)?),
@@ -229,6 +232,7 @@ fn run(args: Args) -> Result<(), String> {
                 &p.snapshot(),
                 args.status.as_deref().unwrap_or("all"),
                 args.repo.as_deref(),
+                args.author.as_deref(),
                 args.limit.unwrap_or(25).max(1),
             )?,
             text::jobs,

@@ -35,6 +35,8 @@ fn jobs_args() -> Value {
         "status": { "type": "string", "enum": JOB_FILTERS, "default": "all",
                     "description": "Which jobs: active = running or queued." },
         "repo": { "type": "string", "description": "Only this repo: owner/name or just name." },
+        "author": { "type": "string", "enum": ops::AUTHOR_FILTERS, "default": "all",
+                    "description": "Whose jobs: human, bot, or agent (AI coding agents such as Claude, Copilot or Codex, by their app account, branch or commit trailer)." },
         "limit": { "type": "integer", "minimum": 1, "maximum": 500, "default": 25 },
     }, "additionalProperties": false })
 }
@@ -68,7 +70,7 @@ const TOOLS: &[Tool] = &[
     Tool { name: "queue", title: "Job queue", write: false, schema: no_args,
         description: "Jobs waiting for a runner, oldest first, with how long each has waited and when it should start (typical, and a quick-to-slow range)." },
     Tool { name: "jobs", title: "Recent jobs", write: false, schema: jobs_args,
-        description: "Recent jobs on the runners, running and queued first, then newest first. Filter by status or repo. Each has its job id, run id, step, timings and URL." },
+        description: "Recent jobs on the runners, running and queued first, then newest first. Filter by status, repo or author (human, bot, AI agent). Each has its job id, run id, author, step, timings and URL." },
     Tool { name: "runners", title: "Nodes and runners", write: false, schema: no_args,
         description: "Each target's nodes with CPU and memory use, and their runner bays: which are busy, with which repo and job, for how long, and how long that job usually takes." },
     Tool { name: "repos", title: "Repos with runners", write: false, schema: no_args,
@@ -245,6 +247,7 @@ impl Server {
                     &p.snapshot(),
                     args["status"].as_str().unwrap_or("all"),
                     args["repo"].as_str(),
+                    args["author"].as_str(),
                     limit,
                 );
             }

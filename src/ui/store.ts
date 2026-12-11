@@ -23,6 +23,7 @@ export {
   openMachine,
   openPullRequest,
   openSettings,
+  setAuthorFilter,
   setFollowed,
   setNotify,
   setPrs,

@@ -2,6 +2,7 @@
 //! question returns plain JSON (the CLI's `--json`, the MCP tools' results); the CLI draws
 //! its tables from the same values, so the two never disagree.
 
+use pitwall_core::authors::AuthorKind;
 use pitwall_core::config::Config;
 use pitwall_core::model::{self, JobView, Kind, Model};
 use pitwall_core::poller::{HistoryRecord, Job, Poller, Settings, State};
@@ -165,7 +166,9 @@ fn secs(ms: Option<f64>) -> Value {
 fn ratio(x: Option<f64>) -> Value {
     x.filter(|x| x.is_finite())
         // + 0.0 turns -0 into 0, so nothing prints as "-0%".
-        .map_or(Value::Null, |x| ((x * 1000.0).round() / 1000.0 + 0.0).into())
+        .map_or(Value::Null, |x| {
+            ((x * 1000.0).round() / 1000.0 + 0.0).into()
+        })
 }
 
 pub fn kind_name(k: Kind) -> &'static str {
@@ -223,6 +226,8 @@ pub fn job_json(j: &JobView, now: i64) -> Value {
         "pr": job.pr,
         "event": job.event,
         "actor": job.actor,
+        // A person, a bot or an AI agent, and which: { kind, name, login }.
+        "author": job.author,
         "attempt": job.attempt,
         "target": job.target_id,
         "runner": job.runner,
@@ -336,14 +341,30 @@ pub const JOB_FILTERS: [&str; 7] = [
     "cancelled",
 ];
 
+/// Whose jobs `jobs` can list.
+pub const AUTHOR_FILTERS: [&str; 4] = ["all", "human", "bot", "agent"];
+
 /// Recent jobs, active ones first, then newest first.
-pub fn jobs(s: &Snapshot, filter: &str, repo: Option<&str>, limit: usize) -> Result<Value, String> {
+pub fn jobs(
+    s: &Snapshot,
+    filter: &str,
+    repo: Option<&str>,
+    author: Option<&str>,
+    limit: usize,
+) -> Result<Value, String> {
     if !JOB_FILTERS.contains(&filter) {
         return Err(format!(
             "Unknown status {filter:?}: use one of {}.",
             JOB_FILTERS.join(", ")
         ));
     }
+    let author = match author.filter(|a| *a != "all") {
+        None => None,
+        Some(a) => Some(AuthorKind::parse(a).ok_or(format!(
+            "Unknown author {a:?}: use one of {}.",
+            AUTHOR_FILTERS.join(", ")
+        ))?),
+    };
     let repo = repo.map(str::to_lowercase);
     let mut all: Vec<JobView> = all_jobs(&s.state)
         .into_iter()
@@ -352,6 +373,7 @@ pub fn jobs(s: &Snapshot, filter: &str, repo: Option<&str>, limit: usize) -> Res
             "active" => matches!(j.kind, Kind::Running | Kind::Queued),
             f => kind_name(j.kind) == f,
         })
+        .filter(|j| author.is_none_or(|a| j.job.author.kind == a))
         .filter(|j| {
             repo.as_deref().is_none_or(|r| {
                 let full = j.repo_full.to_lowercase();
@@ -897,6 +919,10 @@ impl Pitwall {
 mod tests {
     use super::*;
 
+    fn n_of(v: &Value) -> u64 {
+        v["total"].as_u64().unwrap()
+    }
+
     #[test]
     fn no_negative_zero() {
         assert_eq!(ratio(Some(-0.0)).to_string(), "0.0");
@@ -926,20 +952,40 @@ mod tests {
             assert!(j["startsInSeconds"].is_number());
         }
 
-        let running = jobs(&s, "running", None, 50).unwrap();
+        let running = jobs(&s, "running", None, None, 50).unwrap();
         assert!(running["jobs"]
             .as_array()
             .unwrap()
             .iter()
             .all(|j| j["status"] == "running"));
-        let one = jobs(&s, "all", Some("webshop"), 2).unwrap();
+        let one = jobs(&s, "all", Some("webshop"), None, 2).unwrap();
         assert!(one["shown"].as_u64().unwrap() <= 2);
         assert!(one["jobs"]
             .as_array()
             .unwrap()
             .iter()
             .all(|j| j["repo"] == "acme/webshop"));
-        assert!(jobs(&s, "exploded", None, 5).is_err());
+        assert!(jobs(&s, "exploded", None, None, 5).is_err());
+        // Whose: the demo has an agent pushing as a person, an agent's own app, and a bot.
+        let agents = jobs(&s, "all", None, Some("agent"), 500).unwrap();
+        let names: std::collections::BTreeSet<&str> = agents["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|j| j["author"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["Claude", "Copilot"].into_iter().collect());
+        let bots = jobs(&s, "all", None, Some("bot"), 500).unwrap();
+        assert!(bots["jobs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|j| j["author"]["kind"] == "bot"));
+        assert!(n_of(&bots) > 0);
+        let people = jobs(&s, "all", None, Some("human"), 500).unwrap();
+        let everyone = jobs(&s, "all", None, None, 500).unwrap();
+        assert_eq!(n_of(&agents) + n_of(&bots) + n_of(&people), n_of(&everyone));
+        assert!(jobs(&s, "all", None, Some("robots"), 5).is_err());
 
         let r = runners(&s);
         let nodes = r["targets"][0]["nodes"].as_array().unwrap();
@@ -953,7 +999,7 @@ mod tests {
     fn active_jobs_lead() {
         let mut p = Pitwall::demo();
         let s = p.snapshot();
-        let all = jobs(&s, "all", None, 500).unwrap();
+        let all = jobs(&s, "all", None, None, 500).unwrap();
         let ranks: Vec<u8> = all["jobs"]
             .as_array()
             .unwrap()

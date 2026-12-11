@@ -88,6 +88,23 @@ fn load_style(x: f64) -> Style {
     })
 }
 
+/// " · by dev", or " · by Claude (AI agent, as dev)" for a bot or an agent.
+fn by(job: &pitwall_core::poller::Job) -> String {
+    use pitwall_core::authors::AuthorKind;
+    let a = &job.author;
+    match a.kind {
+        AuthorKind::Human => job
+            .actor
+            .as_ref()
+            .map_or(String::new(), |l| format!(" · by {l}")),
+        AuthorKind::Bot => format!(" · by {} (bot)", a.name),
+        AuthorKind::Agent if !a.login.is_empty() && !a.login.eq_ignore_ascii_case(&a.name) => {
+            format!(" · by {} (AI agent, as {})", a.name, a.login)
+        }
+        AuthorKind::Agent => format!(" · by {} (AI agent)", a.name),
+    }
+}
+
 fn branch_or_pr(j: &JobView) -> String {
     j.job.pr.map_or(j.job.branch.clone(), |p| format!("#{p}"))
 }
@@ -717,10 +734,7 @@ fn popup(f: &mut Frame, app: &mut App, area: Rect) {
                         branch_or_pr(j),
                         j.job.event,
                         j.job.attempt,
-                        j.job
-                            .actor
-                            .as_ref()
-                            .map_or(String::new(), |a| format!(" · by {a}"))
+                        by(&j.job)
                     ),
                     dim(),
                 )),
