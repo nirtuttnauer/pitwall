@@ -3,6 +3,8 @@
 //! its tables from the same values, so the two never disagree.
 
 use pitwall_core::config::Config;
+use pitwall_core::eta::{self, Range};
+use pitwall_core::model::Basis;
 use pitwall_core::model::{self, JobView, Kind, Model};
 use pitwall_core::poller::{HistoryRecord, Job, Poller, Settings, State};
 use pitwall_core::{demo, gh, logs, now_ms, repos};
@@ -165,7 +167,9 @@ fn secs(ms: Option<f64>) -> Value {
 fn ratio(x: Option<f64>) -> Value {
     x.filter(|x| x.is_finite())
         // + 0.0 turns -0 into 0, so nothing prints as "-0%".
-        .map_or(Value::Null, |x| ((x * 1000.0).round() / 1000.0 + 0.0).into())
+        .map_or(Value::Null, |x| {
+            ((x * 1000.0).round() / 1000.0 + 0.0).into()
+        })
 }
 
 pub fn kind_name(k: Kind) -> &'static str {
@@ -324,6 +328,70 @@ pub fn queue(s: &Snapshot) -> Value {
         })
         .collect();
     json!({ "queued": jobs.len(), "jobs": jobs })
+}
+
+/// A range of absolute times as seconds from now: [typical, quick, slow].
+fn from_now(r: Range, now: i64) -> Value {
+    let r = r.from_now(now);
+    json!({ "typical": secs(Some(r.mid)), "low": secs(Some(r.low)), "high": secs(Some(r.high)) })
+}
+
+/// How long a push to `repo` made now would wait for runners and run.
+pub fn eta(s: &Snapshot, repo: &str, event: Option<&str>) -> Result<Value, String> {
+    let e = eta::estimate(&s.state, &s.model, s.now, repo, event)?;
+    let dur = |r: Range| json!({ "typical": secs(Some(r.mid)), "low": secs(Some(r.low)), "high": secs(Some(r.high)) });
+    let jobs: Vec<Value> = e
+        .jobs
+        .iter()
+        .map(|j| {
+            json!({
+                "name": j.name,
+                "workflow": j.workflow,
+                "target": j.target_id,
+                "startsInSeconds": from_now(j.starts, s.now),
+                "runSeconds": dur(j.run),
+                "doneInSeconds": from_now(j.ends, s.now),
+                "basedOn": match j.basis {
+                    Basis::Job => "this job's past runs",
+                    Basis::Repo => "the repo's other jobs",
+                    Basis::Guess => "nothing on record (a 10-minute guess)",
+                },
+                "runsOnRecord": j.runs_on_record,
+            })
+        })
+        .collect();
+    let next_free = e.next_free.as_ref().map(|b| {
+        json!({
+            "target": b.target_id,
+            "node": b.node,
+            "bay": b.bay,
+            "repo": b.repo,
+            "job": b.job,
+            "freeInSeconds": secs(Some((b.free_at - s.now as f64).max(0.0))),
+        })
+    });
+    let runs: Vec<Value> = e
+        .from_runs
+        .iter()
+        .map(|(w, id, branch)| json!({ "workflow": w, "runId": id, "branch": branch }))
+        .collect();
+    Ok(json!({
+        "repo": e.repo,
+        "at": iso(s.now),
+        "summary": e.summary(),
+        "verdict": e.verdict.name(),
+        "event": e.event,
+        "jobsFrom": runs,
+        "jobsAhead": e.ahead,
+        "bays": e.bays,
+        "busy": e.busy,
+        "waitSeconds": from_now(e.first_start, s.now),
+        "allStartedInSeconds": from_now(e.all_started, s.now),
+        "runSeconds": dur(e.longest_run()),
+        "doneInSeconds": from_now(e.done, s.now),
+        "nextFreeBay": next_free,
+        "jobs": jobs,
+    }))
 }
 
 pub const JOB_FILTERS: [&str; 7] = [

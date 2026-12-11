@@ -29,7 +29,7 @@ OPTIONS
   --print             Draw the dashboard once as plain text and exit
   --json              Print the collected state as JSON and exit
   --size <W>x<H>      Screen size for --print (default: the terminal's, else 120x40)
-  --tab <name>        Open on overview, repos or activity
+  --tab <name>        Open on overview, repos, activity or strategy
   -h, --help          Show this help
   -V, --version       Show the version
 
@@ -94,6 +94,7 @@ fn parse_args() -> Result<Args, String> {
                     "overview" => 0,
                     "repos" => 1,
                     "activity" => 2,
+                    "strategy" | "eta" => 3,
                     other => return Err(format!("unknown tab {other:?}")),
                 }
             }
