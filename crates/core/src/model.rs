@@ -185,7 +185,7 @@ pub fn quantile(xs: &[f64], q: f64) -> Option<f64> {
 }
 
 /// Bays a node offers: the target's override, else how many runner requests fit in ~95% of its CPU.
-fn node_slots(t: &TargetState, n: &Node) -> usize {
+pub(crate) fn node_slots(t: &TargetState, n: &Node) -> usize {
     if !n.ready || !n.schedulable {
         return 0;
     }

@@ -5,6 +5,7 @@
 //!   gh     — GitHub through the `gh` CLI: the token, and a job's log
 //!   repos  — give a repo runners or take them away (pi-repo.sh), streaming its progress
 //!   config — the targets to watch, their checks, and the JSON file they live in
+//!   source — the Source trait: any jobs-on-machines system as plain data, gathered onto one wall
 //!
 //! With the `poll` feature (the terminal UI):
 //!   poller — polls each target and GitHub, like src/poller.js does for the page
@@ -17,6 +18,7 @@
 pub mod config;
 pub mod gh;
 pub mod repos;
+pub mod source;
 pub mod ssh;
 
 #[cfg(feature = "poll")]
