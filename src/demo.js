@@ -356,7 +356,9 @@ function demoPushes(now) {
     for (const j of jobs) {
       const bay = bays.indexOf(Math.min(...bays));
       const started = Math.max(j.at, bays[bay]) + (20 + r() * 25) * 1000; // a runner picks it up
-      const runMs = j.def.mins * MIN * (0.8 + r() * 0.4);
+      // Like the jobs above: browser tests got slower in the recent half, so Insights tells one story.
+      const slower = j.def.name.startsWith("Browser") && d < 15 ? 1.3 : 1;
+      const runMs = j.def.mins * MIN * (0.8 + r() * 0.4) * slower;
       bays[bay] = started + runMs;
       if (started + runMs > now - MIN) continue;
       const flaky = j.def.name.startsWith("Browser") && r() < 0.15;
