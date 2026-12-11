@@ -1,0 +1,135 @@
+// Plugins for the browser version: code that adds routes and screens without forking Pitwall.
+//
+// Nothing loads unless you name it: PITWALL_PLUGINS is a comma-separated list of module paths
+// (absolute, or relative to the folder you start the server in). A plugin is trusted code that
+// runs inside the server, like anything else you install.
+//
+// A plugin module's default export:
+//
+//   export default {
+//     id: "savings",                 // lowercase letters, digits and dashes
+//     name: "Savings report",        // shown in Settings
+//     async setup(api) {
+//       api.route("GET", "summary", (req, res, { json }) => json(200, { minutes: 41_000 }));
+//       api.ui(new URL("./savings-ui.js", import.meta.url));   // a script the page loads
+//     },
+//   };
+//
+// Its routes answer at /api/x/<id>/<path>, behind the same checks as Pitwall's own API: only this
+// machine's page may read them, and only the page itself may call one that changes something.
+// Its scripts are served at /x/<id>/<file name> and the page loads them as modules; they reach
+// the page through window.pitwall (src/ui/plugins.ts).
+
+import { readFile } from "node:fs/promises";
+import { basename, extname, isAbsolute, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const SUBPATH = /^[\w-]+(\/[\w-]+)*$/;
+const FILE = /^[\w-][\w.-]*\.(js|mjs|css)$/;
+const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
+
+/** The module paths named in PITWALL_PLUGINS, resolved against `cwd`. */
+export function pluginSpecs(env = process.env.PITWALL_PLUGINS, cwd = process.cwd()) {
+  return String(env ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => (isAbsolute(s) ? s : resolve(cwd, s)));
+}
+
+/**
+ * Load and set up each plugin. One that fails to load is reported and skipped, so a broken
+ * plugin never stops the dashboard. `host` is what plugins may read:
+ * { version, demo, dataDir, state(), config(), history(), health() }.
+ */
+export async function loadPlugins(specs, host, { log = console.error } = {}) {
+  const plugins = [];
+  const errors = [];
+  for (const spec of specs) {
+    try {
+      const mod = await import(pathToFileURL(spec).href);
+      const def = mod.default ?? mod;
+      if (!def || typeof def.setup !== "function") throw new Error("its default export has no setup(api)");
+      if (!ID.test(def.id ?? "")) throw new Error(`"${def.id}" is not a valid id (lowercase letters, digits, dashes)`);
+      if (plugins.some((p) => p.id === def.id)) throw new Error(`a plugin with id "${def.id}" is already loaded`);
+      const plugin = {
+        id: def.id,
+        name: String(def.name ?? def.id),
+        version: def.version ?? null,
+        routes: [],
+        files: new Map(),
+      };
+      await def.setup(pluginApi(plugin, host));
+      plugins.push(plugin);
+    } catch (e) {
+      const message = `Plugin ${spec}: ${e?.message ?? e}`;
+      errors.push(message);
+      log(message);
+    }
+  }
+  return createRegistry(plugins, errors);
+}
+
+function pluginApi(plugin, host) {
+  return Object.freeze({
+    id: plugin.id,
+    version: host.version,
+    demo: host.demo,
+    dataDir: host.dataDir,
+    state: () => host.state(),
+    config: () => host.config(),
+    history: () => host.history(),
+    health: () => host.health(),
+    /** Answer `method` requests at /api/x/<id>/<subpath>. */
+    route(method, subpath, handler) {
+      const m = String(method).toUpperCase();
+      if (!METHODS.has(m)) throw new Error(`route: unsupported method ${method}`);
+      if (!SUBPATH.test(subpath)) throw new Error(`route: "${subpath}" is not a plain path`);
+      if (typeof handler !== "function") throw new Error("route: handler must be a function");
+      plugin.routes.push({ method: m, subpath, handler });
+    },
+    /** Serve a script (or stylesheet) the page loads. Takes a path or a file: URL. */
+    ui(file) {
+      const path = file instanceof URL || String(file).startsWith("file:") ? fileURLToPath(file) : String(file);
+      const name = basename(path);
+      if (!FILE.test(name)) throw new Error(`ui: "${name}" must be a .js, .mjs or .css file with a plain name`);
+      plugin.files.set(name, path);
+    },
+  });
+}
+
+/** What the server asks of the loaded plugins. Exported for tests. */
+export function createRegistry(plugins, errors = []) {
+  const byId = new Map(plugins.map((p) => [p.id, p]));
+  return {
+    /** For /api/plugins: what is loaded, and what the page should load. */
+    list: () => ({
+      plugins: plugins.map((p) => ({
+        id: p.id,
+        name: p.name,
+        version: p.version,
+        scripts: [...p.files.keys()].filter((n) => extname(n) !== ".css").map((n) => `/x/${p.id}/${n}`),
+        styles: [...p.files.keys()].filter((n) => extname(n) === ".css").map((n) => `/x/${p.id}/${n}`),
+      })),
+      errors,
+    }),
+    /** The route a request under /api/x/ goes to, or null. */
+    route(method, path) {
+      const m = path.match(/^\/api\/x\/([a-z0-9-]+)\/(.+)$/);
+      const p = m && byId.get(m[1]);
+      return p?.routes.find((r) => r.method === method && r.subpath === m[2]) ?? null;
+    },
+    /** A plugin's file for /x/<id>/<name>, or null. */
+    async file(path) {
+      const m = path.match(/^\/x\/([a-z0-9-]+)\/([^/]+)$/);
+      const file = m && byId.get(m[1])?.files.get(m[2]);
+      if (!file) return null;
+      return {
+        body: await readFile(file),
+        type: extname(file) === ".css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
+      };
+    },
+    size: plugins.length,
+  };
+}

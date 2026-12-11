@@ -80,6 +80,7 @@ pi-*.sh         scripts that run on a target host over SSH
 runner-setup/   scripts for the runner side (Actions Runner Controller on k3s)
 test/           Node tests, plus test/fake-cluster (a pretend host, cluster and GitHub)
 scripts/        version.js: the one version, kept in step across every file that carries it
+examples/       a plugin to copy from (docs/extending.md)
 ```
 
 In more detail:
@@ -117,6 +118,10 @@ In more detail:
   repo's scale set) run on the target over SSH. `server.js` reads them and the Rust side
   compiles them in, so both versions run the same file. Keep them POSIX `sh`, with LF endings
   (`.gitattributes` enforces it), and print failures as one readable line on stderr.
+- **Extending.** Plugins (`src/plugins.js` on the server, `src/ui/plugins.tsx` in the page)
+  and the core's `Source` trait (`crates/core/src/source.rs`) are how bigger features plug in
+  without forking. Keep them generic: a hook any plugin could use, never one written for a
+  single feature. [docs/extending.md](docs/extending.md) is the reference.
 - **Anything that ends up in a command line** (host names, namespaces, repo names) is
   validated both in JavaScript and in Rust.
 

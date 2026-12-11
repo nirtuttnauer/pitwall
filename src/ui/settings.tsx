@@ -20,6 +20,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
 import { ExtLink, Section } from "./bits";
+import { PluginSlot, useLoadedPlugins } from "./plugins";
 import {
   checkNow,
   installUpdate,
@@ -493,7 +494,35 @@ export function SettingsScreen({ m }: { m: Model | null }) {
           </Setting>
         </Card>
       </Section>
+      <PluginsSection />
+      <PluginSlot name="settings" className="grid gap-7" />
       <TargetDialog />
     </div>
+  );
+}
+
+/** The plugins the server loaded (PITWALL_PLUGINS), and any that failed. Hidden when there are none. */
+function PluginsSection() {
+  const { plugins, errors } = useLoadedPlugins();
+  if (!plugins.length && !errors.length) return null;
+  return (
+    <Section title="Plugins" note="loaded from PITWALL_PLUGINS">
+      <Card>
+        <CardContent className="grid gap-2 text-sm">
+          {plugins.map((p) => (
+            <div key={p.id} className="flex items-center gap-2">
+              <span className="font-medium">{p.name}</span>
+              <span className="font-mono text-xs text-muted-foreground">{p.id}</span>
+              {p.version && <Badge variant="outline">{p.version}</Badge>}
+            </div>
+          ))}
+          {errors.map((e) => (
+            <p key={e} className="text-xs text-fail-ink">
+              {e}
+            </p>
+          ))}
+        </CardContent>
+      </Card>
+    </Section>
   );
 }

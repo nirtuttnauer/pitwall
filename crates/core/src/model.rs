@@ -173,6 +173,8 @@ pub struct Model {
     pub total_slots: usize,
     /// Jobs still waiting or running although a newer run of the same workflow replaced them.
     pub stale_jobs: usize,
+    /// Past run times, for estimates (the queue's here, and a push's in eta).
+    pub times: RunTimes,
 }
 
 pub fn quantile(xs: &[f64], q: f64) -> Option<f64> {
@@ -185,7 +187,7 @@ pub fn quantile(xs: &[f64], q: f64) -> Option<f64> {
 }
 
 /// Bays a node offers: the target's override, else how many runner requests fit in ~95% of its CPU.
-fn node_slots(t: &TargetState, n: &Node) -> usize {
+pub(crate) fn node_slots(t: &TargetState, n: &Node) -> usize {
     if !n.ready || !n.schedulable {
         return 0;
     }
@@ -200,7 +202,19 @@ fn node_slots(t: &TargetState, n: &Node) -> usize {
 }
 
 /// Run times per "repo::job name" and per repo, for estimates.
-struct RunTimes(HashMap<String, Vec<f64>>);
+#[derive(Clone, Debug, Default)]
+pub struct RunTimes(HashMap<String, Vec<f64>>);
+
+/// What a run-time estimate is based on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Basis {
+    /// Earlier runs of the same job.
+    Job,
+    /// Only the repo's other jobs.
+    Repo,
+    /// Nothing on record: UNKNOWN_RUN.
+    Guess,
+}
 
 impl RunTimes {
     fn note(&mut self, repo: &str, name: &str, d: f64) {
@@ -208,14 +222,65 @@ impl RunTimes {
             self.0.entry(k).or_default().push(d);
         }
     }
-    /// A job's run time at quantile q of what it has taken before.
-    fn expected(&self, j: &JobView, q: f64) -> Option<f64> {
-        let xs = self
-            .0
-            .get(&format!("{}::{}", j.repo, j.job.name))
-            .or_else(|| self.0.get(&j.repo))?;
-        quantile(xs, q)
+    /// The run times an estimate for this job draws on, and what they are.
+    pub fn samples(&self, j: &JobView) -> (&[f64], Basis) {
+        if let Some(xs) = self.0.get(&format!("{}::{}", j.repo, j.job.name)) {
+            (xs, Basis::Job)
+        } else if let Some(xs) = self.0.get(&j.repo) {
+            (xs, Basis::Repo)
+        } else {
+            (&[], Basis::Guess)
+        }
     }
+    /// A job's run time at quantile q of what it has taken before.
+    pub fn expected(&self, j: &JobView, q: f64) -> Option<f64> {
+        quantile(self.samples(j).0, q)
+    }
+    /// The same, or UNKNOWN_RUN with nothing on record.
+    pub fn run(&self, j: &JobView, q: f64) -> f64 {
+        self.expected(j, q).unwrap_or(UNKNOWN_RUN)
+    }
+}
+
+/// When a bay should be free for the next job, with run times at quantile q. A busy bay
+/// frees at its job's start plus its expected run, but never sooner than 30 s from now.
+pub fn bay_free_at(b: &Bay, now: i64, times: &RunTimes, q: f64) -> f64 {
+    let nowf = now as f64;
+    match (&b.job, b.since) {
+        _ if b.idle() => nowf,
+        (Some(j), Some(s)) => (nowf + 30e3).max(s as f64 + times.run(j, q)),
+        (_, Some(s)) => (nowf + 30e3).max(s as f64 + UNKNOWN_RUN),
+        _ => nowf + 30e3,
+    }
+}
+
+/// Every bay's free time on a target, or one lane free now when we know of no bays.
+pub fn lanes(t: &TargetView, now: i64, times: &RunTimes, q: f64) -> Vec<f64> {
+    let free: Vec<f64> = t
+        .nodes
+        .iter()
+        .flat_map(|n| &n.bays)
+        .map(|b| bay_free_at(b, now, times, q))
+        .collect();
+    if free.is_empty() {
+        vec![now as f64]
+    } else {
+        free
+    }
+}
+
+/// Give a job the lane that frees first: its start, and the lane is busy for `run` more.
+pub fn take_lane(free_at: &mut [f64], run: f64, now: i64) -> f64 {
+    let (lane, at) = free_at
+        .iter()
+        .copied()
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or((0, now as f64));
+    if let Some(l) = free_at.get_mut(lane) {
+        *l = at + run;
+    }
+    at
 }
 
 fn views(full: &str, jobs: &[Job]) -> Vec<JobView> {
@@ -357,31 +422,18 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
                 .collect();
             queued.sort_by_key(|j| j.job.created_at);
             let play = |q: f64| -> Vec<(f64, f64)> {
-                let run = |j: &JobView| times.expected(j, q).unwrap_or(UNKNOWN_RUN);
-                let nowf = now as f64;
                 let mut free_at: Vec<f64> = if bays.is_empty() {
-                    vec![nowf]
+                    vec![now as f64]
                 } else {
                     bays.iter()
-                        .map(|b| match (&b.job, b.since) {
-                            _ if b.idle() => nowf,
-                            (Some(j), Some(s)) => (nowf + 30e3).max(s as f64 + run(j)),
-                            (_, Some(s)) => (nowf + 30e3).max(s as f64 + UNKNOWN_RUN),
-                            _ => nowf + 30e3,
-                        })
+                        .map(|b| bay_free_at(b, now, &times, q))
                         .collect()
                 };
                 queued
                     .iter()
                     .map(|j| {
-                        let (lane, at) = free_at
-                            .iter()
-                            .copied()
-                            .enumerate()
-                            .min_by(|a, b| a.1.total_cmp(&b.1))
-                            .unwrap_or((0, nowf));
-                        free_at[lane] = at + run(j);
-                        (at, run(j))
+                        let run = times.run(j, q);
+                        (take_lane(&mut free_at, run, now), run)
                     })
                     .collect()
             };
@@ -529,6 +581,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
         active_repos,
         quiet_repos,
         recent,
+        times,
     }
 }
 
