@@ -57,7 +57,7 @@ Last 6 hours: 28 jobs, 5 failed, 77% passed · wait p50 2m 48s (p90 3m 52s) · r
 ### How `eta` predicts a push
 
 The jobs a push starts come from the repo's latest runs: for each workflow, the jobs of its
-newest run for that event (`push` by default; `--event pull_request` for a PR update). Then it
+newest finished run for that event (`push` by default; `--event pull_request` for a PR update). Then it
 plays the target forward like the dashboard's queue does: each busy bay frees up when its job
 should finish, the jobs already waiting take the first free bays, and the push's jobs take the
 next ones. Run times come from each job's past runs (from `history.jsonl` and what GitHub still
@@ -71,7 +71,7 @@ JOB                       STARTS  RUNS            DONE            BASED ON
 Browser tests (Chromium)  now     ~15m (13m–18m)  ~15m (13m–18m)  this job's past runs (68 runs)
 Unit tests                now     ~6m             ~6m             this job's past runs (60 runs)
 
-3 of 9 bays busy · 3 jobs waiting ahead · jobs from the latest push run: CI #10675 on main
+3 of 9 bays busy · 3 jobs waiting ahead · job list from the push run CI #10675 on main
 ```
 
 `--json` adds a `verdict` (`clear`: every job starts within a minute, `busy`: under ten

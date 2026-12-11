@@ -247,7 +247,7 @@ pub fn eta(v: &Value) -> String {
         .collect();
     let _ = writeln!(
         out,
-        "\n{} of {} bays busy · {} jobs waiting ahead · jobs from the latest {} run: {}",
+        "\n{} of {} bays busy · {} jobs waiting ahead · job list from the {} run {}",
         n(&v["busy"]),
         n(&v["bays"]),
         n(&v["jobsAhead"]),

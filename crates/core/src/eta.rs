@@ -3,7 +3,7 @@
 //! the jobs already waiting go first, and then the push's jobs take the next free bays.
 //!
 //! Which jobs a push starts comes from the repo's latest runs: for each workflow, the jobs
-//! of its newest run for that event (a push, unless you ask for another). Each job's run
+//! of its newest finished run for that event (a push, unless you ask for another). Each job's run
 //! time comes from its own earlier runs, played at quick, typical and slow run times to
 //! give every answer a range, the same way the queue does.
 
@@ -202,7 +202,8 @@ pub fn find_repo(data: &State, repo: &str) -> Result<String, String> {
     }
 }
 
-/// The jobs a push would start: per workflow, the jobs of its newest run for the event.
+/// The jobs a push would start: per workflow, the jobs of its newest finished run for the
+/// event (or its newest run, when none has finished).
 /// Skipped jobs don't take a runner, so they're left out.
 fn template<'a>(jobs: &'a [JobView], event: Option<&str>) -> (String, Vec<&'a JobView>) {
     let events: BTreeSet<&str> = jobs.iter().map(|j| j.job.event.as_str()).collect();
@@ -214,13 +215,20 @@ fn template<'a>(jobs: &'a [JobView], event: Option<&str>) -> (String, Vec<&'a Jo
             .max_by_key(|j| j.job.run_id)
             .map_or("push".into(), |j| j.job.event.clone()),
     };
-    let mut newest: BTreeMap<&str, u64> = BTreeMap::new();
+    // A finished run shows every job the workflow starts; a run still going may not list
+    // them all yet, so it's only used when no run has finished.
+    let unfinished: BTreeSet<u64> = jobs
+        .iter()
+        .filter(|j| j.job.status != "completed")
+        .map(|j| j.job.run_id)
+        .collect();
+    let mut newest: BTreeMap<&str, (bool, u64)> = BTreeMap::new();
     for j in jobs.iter().filter(|j| j.job.event == event) {
-        let e = newest
-            .entry(j.job.workflow.as_str())
-            .or_insert(j.job.run_id);
-        *e = (*e).max(j.job.run_id);
+        let key = (!unfinished.contains(&j.job.run_id), j.job.run_id);
+        let e = newest.entry(j.job.workflow.as_str()).or_insert(key);
+        *e = (*e).max(key);
     }
+    let newest: BTreeMap<&str, u64> = newest.into_iter().map(|(w, (_, id))| (w, id)).collect();
     // One per job name in each run: the latest attempt.
     let mut picked: BTreeMap<(&str, &str), &JobView> = BTreeMap::new();
     for j in jobs {
@@ -545,6 +553,12 @@ mod tests {
         let mut skipped = mk(4, "Docs", "deploy", "push", "skipped");
         skipped.kind = Kind::Skipped;
         jobs.push(skipped);
+        // A newer CI push still queued lists only one job so far: the finished run wins.
+        let mut queued = mk(5, "CI", "test", "push", "success");
+        queued.job.status = "queued".into();
+        queued.job.conclusion = None;
+        queued.kind = Kind::Queued;
+        jobs.push(queued);
         let (event, t) = template(&jobs, None);
         assert_eq!(event, "push");
         let names: Vec<&str> = t.iter().map(|j| j.job.name.as_str()).collect();

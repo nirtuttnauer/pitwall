@@ -804,7 +804,7 @@ fn push_plan(f: &mut Frame, e: &Eta, area: Rect) {
     let now = e.now as f64;
     let end = e.done.high.max(now + 60e3);
     let name_w = (w / 3).clamp(8, 26);
-    let bar_w = w.saturating_sub(name_w + 20).max(10);
+    let bar_w = w.saturating_sub(name_w + 23).max(10);
     let col = |t: f64| {
         (((t - now) / (end - now)) * bar_w as f64)
             .round()
@@ -858,7 +858,7 @@ fn push_plan(f: &mut Frame, e: &Eta, area: Rect) {
         Span::styled("▱ if slow", dim()),
     ]));
     lines.push(Line::from(Span::styled(
-        format!("Jobs from the latest {} run: {}", e.event, runs.join(", ")),
+        format!("Job list from the {} run {}", e.event, runs.join(", ")),
         dim(),
     )));
     f.render_widget(
