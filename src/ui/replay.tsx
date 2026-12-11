@@ -322,7 +322,8 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
     let raf = 0;
     const tick = (nowMs: number) => {
       const { rp, time, speedMs } = live.current;
-      const next = advance(rp, time, ((nowMs - last) / 1000) * speedMs);
+      // A hidden or busy page can go seconds between frames: carry on from where it was, not leap.
+      const next = advance(rp, time, (Math.min(nowMs - last, 250) / 1000) * speedMs);
       last = nowMs;
       setT(next);
       if (next >= rp.to) return setPlaying(false);
