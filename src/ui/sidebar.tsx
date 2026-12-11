@@ -1,7 +1,7 @@
 // The sidebar: the screens, then at the bottom the connections with each node's vitals,
 // an update when there is one, and Settings.
 
-import { Activity, ChartColumn, Download, GitPullRequest, Keyboard, Settings, X } from "lucide-react";
+import { Activity, ChartColumn, Download, GitPullRequest, History, Keyboard, Settings, X } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -145,6 +145,16 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
                 >
                   <ChartColumn />
                   Insights
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={s.screen === "replay"}
+                  title="Replay (4)"
+                  onClick={go(() => setScreen("replay"))}
+                >
+                  <History />
+                  Replay
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>

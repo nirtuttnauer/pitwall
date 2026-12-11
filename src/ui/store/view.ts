@@ -31,6 +31,11 @@ export function openMachine(target: string) {
   if (demo !== "insights") saved.set("pitwall:screen", "machine");
   set({ ...onScreen("machine"), machine: target });
 }
+/** Replay a moment of history: a day, and a time in it (or its first job when null). */
+export function openReplay(day: number, t: number | null = null) {
+  if (demo !== "insights") saved.set("pitwall:screen", "replay");
+  set({ ...onScreen("replay"), replayAt: { day, t } });
+}
 /** Open or close the queue. Beside the page the choice is kept for the screen it was made on; a drawer is not remembered. */
 export function setQueueOpen(queueOpen: boolean, remember = queueBeside()) {
   if (remember) saved.set(queueKey(state.screen), queueOpen ? "open" : "closed");

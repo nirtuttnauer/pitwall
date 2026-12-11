@@ -14,6 +14,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Replay.** A past day of job history played back like race footage: the bays fill and
+  empty, the queue grows and drains, and the scrubber marks every failure. Play at 1 minute to
+  1 hour a second (quiet hours are skipped), drag to any moment, or click a job to jump to it.
+  The browser version can copy a link to the moment. `4` opens it. The demo's history is
+  busier, so its days are worth replaying.
 - **Versioning and updates.** One version for every part of Pitwall, kept in step by
   `npm run bump`; tags are checked against it and release notes come from this file.
   `pitwall update` and `pitwall-tui`'s footer tell you when a newer release is out, and
