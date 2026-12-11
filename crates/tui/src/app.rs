@@ -1,6 +1,7 @@
 //! What the terminal UI is showing and how keys change it. Data comes from the shared core:
 //! the live poller's state, or the demo's.
 
+use pitwall_core::eta::{self, Eta};
 use pitwall_core::model::{self, JobView, Model};
 use pitwall_core::poller::{HistoryRecord, State};
 use pitwall_core::{demo, logs, now_ms};
@@ -17,7 +18,10 @@ pub enum Source {
     },
 }
 
-pub const TABS: [&str; 3] = ["Overview", "Repos", "Activity"];
+pub const TABS: [&str; 4] = ["Overview", "Repos", "Activity", "Strategy"];
+
+/// The Strategy tab: a push to each repo, predicted.
+pub const STRATEGY: usize = 3;
 
 /// The window the metrics cover.
 pub const WINDOW_MS: i64 = 6 * 3_600_000;
@@ -107,7 +111,32 @@ impl App {
         }
     }
 
+    /// A push to each repo with jobs, predicted: active repos first, like the Repos tab.
+    pub fn etas(&self) -> Vec<Eta> {
+        let Some(m) = &self.model else { return vec![] };
+        m.active_repos
+            .iter()
+            .chain(&m.quiet_repos)
+            .filter_map(|r| {
+                let full = format!("{}/{}", r.owner, r.name);
+                eta::estimate(&self.state, m, self.now, &full, None).ok()
+            })
+            .collect()
+    }
+
+    /// How many rows the current tab lets you move through.
+    pub fn row_count(&self) -> usize {
+        if self.tab == STRATEGY {
+            self.etas().len()
+        } else {
+            self.rows().len()
+        }
+    }
+
     pub fn selected_job(&self) -> Option<JobView> {
+        if self.tab == STRATEGY {
+            return None;
+        }
         self.rows().into_iter().nth(self.selected)
     }
 
@@ -143,10 +172,10 @@ impl App {
             }
             return false;
         }
-        let rows = self.rows().len();
+        let rows = self.row_count();
         match k.code {
             KeyCode::Char('q') => return true,
-            KeyCode::Char(c @ '1'..='3') => self.switch((c as u8 - b'1') as usize),
+            KeyCode::Char(c @ '1'..='4') => self.switch((c as u8 - b'1') as usize),
             KeyCode::Tab | KeyCode::Right => self.switch((self.tab + 1) % TABS.len()),
             KeyCode::BackTab | KeyCode::Left => {
                 self.switch((self.tab + TABS.len() - 1) % TABS.len())
@@ -223,5 +252,18 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(matches!(app.popup, Popup::None));
         assert!(app.key(KeyEvent::from(KeyCode::Char('q'))));
+    }
+
+    #[test]
+    fn strategy_tab_moves_through_repos() {
+        let mut app = App::new(Source::Demo, 0);
+        app.refresh_model();
+        app.key(KeyEvent::from(KeyCode::Char('4')));
+        assert_eq!(app.tab, STRATEGY);
+        assert_eq!(app.row_count(), 3, "a push to each demo repo");
+        app.key(KeyEvent::from(KeyCode::End));
+        assert_eq!(app.selected, 2);
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(matches!(app.popup, Popup::None), "no job to open here");
     }
 }

@@ -20,6 +20,11 @@ Everything since 0.2.0. The first release published on GitHub.
   temperature, load, memory and disk. `?format=text` sends plain ASCII lines for a character
   LCD. `PITWALL_DISPLAY_TOKEN` lets a device on your network read it, and only it.
   ([docs/display.md](docs/display.md))
+- **Strategy calls: how long a push would wait and run.** `pitwall eta` predicts, before you
+  push, when each job gets a runner, how long it runs and when the push is done, with a
+  quick-to-slow range and the bay that frees up first. `pitwall eta --install-hook` prints it
+  on every `git push`; the MCP server's `push_eta` tool lets Claude answer "should I push
+  now?"; and `pitwall-tui` has a Strategy view with a push to every repo on a timeline.
 - **Plugins and sources.** The browser version loads plugins named in `PITWALL_PLUGINS`:
   they add API routes and draw into slots on the page, behind the same checks as Pitwall's own
   API. The Rust core gains a `Source` trait, so other systems that run jobs on machines can

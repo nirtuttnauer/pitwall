@@ -10,6 +10,7 @@
 //! With the `poll` feature (the terminal UI):
 //!   poller — polls each target and GitHub, like src/poller.js does for the page
 //!   model  — turns that state into bays, the queue with start estimates, and repo summaries (src/model.js)
+//!   eta    — how long a push would wait for a runner and run (strategy calls)
 //!   demo   — fictional data, so the TUI can be tried without a cluster (src/demo.js)
 //!   format — durations and times as the page writes them (src/format.js)
 //!   logs   — a job's log: the runner pod's while it runs, GitHub's once it finished
@@ -23,6 +24,8 @@ pub mod ssh;
 
 #[cfg(feature = "poll")]
 pub mod demo;
+#[cfg(feature = "poll")]
+pub mod eta;
 #[cfg(feature = "poll")]
 pub mod format;
 #[cfg(feature = "poll")]
