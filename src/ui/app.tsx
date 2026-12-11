@@ -21,6 +21,7 @@ import { Insights } from "./insights";
 import { MachineLoading, NowLoading, PrsLoading, QueueLoading } from "./loading";
 import { buildModel } from "./logic";
 import { MachineScreen } from "./machine";
+import { PluginSlot } from "./plugins";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
 import { Repos } from "./repos";
@@ -72,6 +73,7 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
         }
       </h1>
       <div className="ml-auto flex items-center gap-3">
+        <PluginSlot name="header" className="flex items-center gap-2" />
         {/* How fresh the screen is: amber when a poll or two has been missed, red when it is plainly stale. */}
         {checked > 0 && (
           <span
@@ -147,6 +149,7 @@ function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
       <Section title="Repos" action={<RunnerRepos />}>
         <Repos m={m} now={now} />
       </Section>
+      <PluginSlot name="now" className="grid gap-7" />
     </>
   );
 }
