@@ -14,6 +14,12 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Strategy calls: how long a push would wait and run.** `pitwall eta` predicts, before you
+  push, when each job gets a runner, how long it runs and when the push is done, with a
+  quick-to-slow range and the bay that frees up first. `pitwall eta --install-hook` prints it
+  on every `git push`; the MCP server's `push_eta` tool lets Claude answer "should I push
+  now?"; and `pitwall-tui` has a Strategy view with a push to every repo on a timeline.
+
 - **Versioning and updates.** One version for every part of Pitwall, kept in step by
   `npm run bump`; tags are checked against it and release notes come from this file.
   `pitwall update` and `pitwall-tui`'s footer tell you when a newer release is out, and

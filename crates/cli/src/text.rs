@@ -189,6 +189,79 @@ fn starts(at: &Value, low: &Value, high: &Value) -> String {
     }
 }
 
+/// "~6m (4m–9m)", or "now".
+fn approx_range(r: &Value) -> String {
+    let soon = |v: &Value| v.as_f64().unwrap_or(0.0) < 30.0;
+    if soon(&r["typical"]) && soon(&r["high"]) {
+        return "now".into();
+    }
+    let a = |v: &Value| match v.as_f64() {
+        Some(x) if x < 60.0 => "<1m".to_string(),
+        x => pitwall_core::format::approx(x.map(|x| x * 1000.0)),
+    };
+    let (t, l, h) = (a(&r["typical"]), a(&r["low"]), a(&r["high"]));
+    if l == h {
+        format!("~{t}")
+    } else {
+        format!("~{t} ({l}–{h})")
+    }
+}
+
+pub fn eta(v: &Value) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "{}\n", s(&v["summary"]));
+    let mut rows = vec![vec![
+        "JOB".into(),
+        "STARTS".into(),
+        "RUNS".into(),
+        "DONE".into(),
+        "BASED ON".into(),
+    ]];
+    for j in v["jobs"].as_array().into_iter().flatten() {
+        let runs = n(&j["runsOnRecord"]);
+        rows.push(vec![
+            s(&j["name"]).into(),
+            approx_range(&j["startsInSeconds"]),
+            approx_range(&j["runSeconds"]),
+            approx_range(&j["doneInSeconds"]),
+            if runs > 0 {
+                format!("{} ({runs} runs)", s(&j["basedOn"]))
+            } else {
+                s(&j["basedOn"]).into()
+            },
+        ]);
+    }
+    out.push_str(&table(&rows));
+    let runs: Vec<String> = v["jobsFrom"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            format!(
+                "{} #{} on {}",
+                s(&r["workflow"]),
+                n(&r["runId"]),
+                s(&r["branch"])
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        out,
+        "\n{} of {} bays busy · {} jobs waiting ahead · jobs from the latest {} run: {}",
+        n(&v["busy"]),
+        n(&v["bays"]),
+        n(&v["jobsAhead"]),
+        s(&v["event"]),
+        runs.join(", ")
+    );
+    out
+}
+
+/// One line for a git pre-push hook.
+pub fn eta_brief(v: &Value) -> String {
+    format!("pitwall: {}\n", s(&v["summary"]))
+}
+
 pub fn jobs(v: &Value) -> String {
     let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
     if jobs.is_empty() {
