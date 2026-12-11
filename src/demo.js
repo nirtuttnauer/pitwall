@@ -156,9 +156,9 @@ export function demoState(now) {
     }
     jobs[repo].push(j);
   };
-  run("acme/webshop", 1, 12 * MIN, 5, "pi-k3s-runner-7xk2p", 2, { all: 0.95, 3: 1.7 });
-  run("acme/api", 0, 4 * MIN, 4, "pi-k3s-runner-m4qzt", 0, { all: 0.82 });
-  run("acme/webshop", 0, 5 * MIN, 3, "pi-k3s-runner-c9d8h", 3, { all: 0.9 });
+  run("acme/webshop", 1, 9 * MIN, 5, "pi-k3s-runner-7xk2p", 2, { all: 0.8, 3: 1.4 });
+  run("acme/api", 0, 4 * MIN, 4, "pi-k3s-runner-m4qzt", 0, { 3: 1.5 });
+  run("acme/webshop", 0, 2 * MIN, 3, "pi-k3s-runner-c9d8h", 3, { all: 0.42 });
   const queue = (repo, n, ago, b) =>
     jobs[repo].push(
       job(id++, repo, JOBS[repo][n], {
