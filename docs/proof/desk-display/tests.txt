@@ -1,0 +1,147 @@
+$ npm run test:js   (lint, typecheck, build, node tests)
+Checked 108 files in 116ms. No fixes applied.
+ok 1 - actions map to the right GitHub endpoints
+ok 2 - refuses unknown actions, repos no target serves, and odd ids
+ok 3 - runAction posts once and surfaces GitHub's error
+ok 4 - log lines are filed under the step that was running, with timestamps stripped
+ok 5 - a log without step times is one section, capped to its last lines
+ok 6 - log lines lose color codes and control characters
+ok 7 - live logs find the runner pod of a running job and refuse anything else
+ok 8 - a run's state: anything still moving wins, then failure, then success
+ok 9 - a change is a pull request, or a branch pushed to without one
+ok 10 - jobs group into changes and runs, newest first
+ok 11 - when a waiting job should start, in words
+ok 12 - the followed pull request: found by key, and described by where it stands
+ok 13 - accepts a normal target and tidies it
+ok 14 - hosts can never be read as ssh options or shell
+ok 15 - reports each problem by field
+ok 16 - limits: no hosts, too many hosts, bays out of range
+ok 17 - duplicate or missing ids are replaced with fresh ones
+ok 18 - garbage input becomes an empty config
+ok 19 - the demo's summary: bays, queue, running jobs and the host
+ok 20 - every number is a whole number, for a microcontroller's parser
+ok 21 - max caps the lists; the counts stay whole
+ok 22 - sig stays put as the clocks tick, and moves when a job finishes
+ok 23 - lamp: red when main's latest run failed, naming the repo
+ok 24 - lamp: a failure on a feature branch doesn't turn it red
+ok 25 - lamp: red when a target is down, and the host shows as down
+ok 26 - lamp: red when GitHub can't be reached
+ok 27 - lamp: amber for a long queue, a hot host, or a stuck runner
+ok 28 - lamp: off until the first GitHub check, with nothing configured
+ok 29 - text: plain ASCII lines no wider than asked, clocks kept on the right
+ok 30 - dur
+ok 31 - approx
+ok 32 - clock
+ok 33 - ago
+ok 34 - pct and esc
+ok 35 - daily buckets: one per calendar day, newest last
+ok 36 - recent half against the half before
+ok 37 - flaky: same job, same commit, failed and passed
+ok 38 - slowest steps use passing jobs, with the earlier typical time for trend
+ok 39 - hours of the day and runner usage
+ok 40 - no history at all
+ok 41 - history records: shape, step durations, sampled usage
+ok 42 - history file: round trip, damaged lines skipped, old and duplicate records pruned
+ok 43 - a re-run is recorded with a wait of zero, not a negative one
+ok 44 - the queue is remembered for each screen on its own
+ok 45 - the one choice older versions kept stands in until a screen has its own
+ok 46 - odd stored values fall back to the screen's default
+ok 47 - as a drawer on a narrow window the queue starts closed, whatever was saved
+ok 48 - the sidebar docks from 1024px and slides out below it
+ok 49 - the slide-out sidebar opens with its toggle and every way out closes it
+ok 50 - a health sample turns the host's counters into rates since the last sample
+ok 51 - the machine page asks only for samples after the ones it has
+ok 52 - samples fold into even buckets with averages, peaks, flags and gaps
+ok 53 - each range gets about 240 points or fewer
+ok 54 - job kinds
+ok 55 - step progress and the failed step
+ok 56 - bays per node come from its CPU and the runner's request
+ok 57 - pods fill bays on their own node; unplaced pods wait
+ok 58 - a running job with no visible pod still takes a bay
+ok 59 - queue is oldest first and each job takes the next bay to free up
+ok 60 - a free bay means the next job starts now
+ok 61 - timeline never uses more lanes than bays, and skips jobs outside the window
+ok 62 - metrics cover the window: pass rate, waits, runs, busy share
+ok 63 - an unreachable target offers no bays
+ok 64 - repos with activity come first; ones without jobs fold away
+ok 65 - a run is outdated once a newer run of the same workflow exists for the same pull request
+ok 66 - start estimates carry a range from how quick and slow the jobs have been
+ok 67 - a runner pod with no job for minutes is stuck, holds lane time and counts as busy
+ok 68 - old data never calls a runner stuck
+ok 69 - metrics say why the medians are empty: cancelled before a runner, waiting
+ok 70 - repos know how long their oldest waiting job has waited
+ok 71 - Kubernetes quantities
+ok 72 - reads the cluster: nodes, runner request, repos, pods
+ok 73 - keeps only jobs with the target's label, tagged with the target
+ok 74 - tidies step names and drops cleanup steps
+ok 75 - second poll reuses ETags and never refetches a finished run's jobs
+ok 76 - one failing repo keeps its last jobs and is named in a warning
+ok 77 - every repo failing is an error, not a warning
+ok 78 - a rate limit pauses polling until it resets
+ok 79 - an unreachable target reports its SSH error and keeps the others working
+ok 80 - disabled targets are skipped; removing every target clears jobs
+ok 81 - a re-run reopens a finished run instead of serving it from cache
+ok 82 - request sends an authenticated write and reports GitHub's message on failure
+ok 83 - each finished job reaches history once, with its runner's sampled usage
+ok 84 - jobs already in history are not recorded again after a restart
+ok 85 - a job cancelled while queued never started, whatever GitHub's started_at says
+ok 86 - a run's pull request comes from its own list, else its commit's, else the branch's pull request
+ok 87 - between full snapshots the scale sets and nodes are reused
+ok 88 - a clean pass forgets runs GitHub no longer lists
+ok 89 - a health sample a minute, with rates from the previous one
+ok 90 - a snapshot that never answers is given up on, and its late answer is ignored
+ok 91 - the deadline also counts wall-clock time, which keeps going while a laptop sleeps
+ok 92 - a GitHub request that hangs is given up on
+ok 93 - a health sample keeps load per core, memory in use, temperature and power flags
+ok 94 - what the host went through while a job ran
+ok 95 - failures are explained as starved, flaky or broken, or left alone
+ok 96 - fix first ranks failures by the bay time they burned
+ok 97 - replaying history through more bays shortens the waits
+ok 98 - repo names: plain GitHub names only, nothing a shell would read
+ok 99 - a change must name a configured target, plain names, and fit what's there
+ok 100 - the command puts the checked names in front of the script
+ok 101 - addable repos: ones you administer and not archived, across pages
+ok 102 - streamed text comes out as whole lines
+ok 1 - add copies an existing scale set: values, chart, token and network policy
+ok 2 - add refuses a repo that already has runners
+ok 3 - a token that can't see the repo is reported, with what to do
+ok 4 - helm's own failure comes through as one line
+ok 5 - remove uninstalls and deletes the repo's namespace, and only that
+ok 6 - with no scale set to copy, it says to run add-repo.sh first
+ok 103 - pi-repo.sh
+ok 1 - lists the GitHub repos that could be added
+ok 2 - changes need this page's header and plain names
+ok 3 - adding streams each step, then the repo shows up in the next snapshot
+ok 4 - a failure ends the stream with the host's reason
+ok 5 - removing takes the repo away again
+ok 104 - server: /api/repos
+ok 105 - serves the page and its files with the right types
+ok 106 - hashed files are kept for good, compressed, and the page is rechecked
+ok 107 - the page can be installed as an app
+ok 108 - says whether it is the demo
+ok 109 - the API answers only this machine's own page
+ok 110 - /api/display answers this machine, and nobody else without the display token
+ok 111 - with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and nothing more
+ok 112 - serves nothing outside dist/
+ok 113 - state starts empty with no targets
+ok 114 - only this page may save targets
+ok 115 - rejects bad targets with field errors and saves good config
+ok 116 - actions and logs are refused for other sites and unknown repos
+ok 117 - the demo answers every list the page reads with a list
+ok 118 - versions compare as numbers, and a pre-release comes before its release
+ok 119 - asks GitHub for the latest release
+ok 120 - PITWALL_NO_UPDATE_CHECK turns checks off
+ok 1 - /api/info carries a newer release once GitHub has answered
+ok 2 - Check for updates asks again
+ok 121 - the browser version's server
+ok 122 - every file carries the same version as package.json
+ok 123 - setting a version changes only the version, in every place
+ok 124 - a version must look like one
+ok 125 - the changelog's Unreleased section becomes the release's
+ok 126 - a release needs something under Unreleased, and only once
+ok 127 - the next version for each label
+ok 128 - unrolling undoes a roll exactly
+ok 129 - preparing a release, then changing the label, starts again from main's version
+# tests 139
+# pass 139
+# fail 0
