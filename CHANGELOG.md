@@ -21,6 +21,10 @@ Everything since 0.2.0. The first release published on GitHub.
   timeline show a small tag, and an Everyone / People / Bots / Agents filter narrows the wall;
   other jobs stay in the bays faintly, so the machine still looks as busy as it is.
   `pitwall jobs --author agent` and the MCP `jobs` tool's `author` do the same.
+- **Plugins and sources.** The browser version loads plugins named in `PITWALL_PLUGINS`:
+  they add API routes and draw into slots on the page, behind the same checks as Pitwall's own
+  API. The Rust core gains a `Source` trait, so other systems that run jobs on machines can
+  share one wall, with GitHub Actions as the first. See [docs/extending.md](docs/extending.md).
 - **Versioning and updates.** One version for every part of Pitwall, kept in step by
   `npm run bump`; tags are checked against it and release notes come from this file.
   `pitwall update` and `pitwall-tui`'s footer tell you when a newer release is out, and
