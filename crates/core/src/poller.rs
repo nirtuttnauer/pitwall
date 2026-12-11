@@ -133,6 +133,8 @@ pub struct Job {
     pub attempt: u64,
     pub event: String,
     pub actor: Option<String>,
+    /// A person, a bot or an AI agent (see authors.rs).
+    pub author: crate::authors::Author,
     pub labels: Vec<String>,
     /// The label that matched a target, and that target.
     pub label: String,
@@ -1040,6 +1042,12 @@ fn map_job(j: &Value, r: &Value, pr_by_branch: Option<u64>) -> Job {
         attempt: r["run_attempt"].as_u64().unwrap_or(1),
         event: str_of(&r["event"]),
         actor: r["actor"]["login"].as_str().map(String::from),
+        author: crate::authors::author_of(
+            r["actor"]["login"].as_str(),
+            r["actor"]["type"].as_str(),
+            r["head_branch"].as_str().unwrap_or_default(),
+            r["head_commit"]["message"].as_str(),
+        ),
         labels: j["labels"]
             .as_array()
             .map(|ls| {

@@ -10,6 +10,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
+import { AuthorChip } from "./authors";
 import { ActionButton, ChangeChip, ExtLink, KIND_INK, label, Notice } from "./bits";
 import { startsIn } from "./changes";
 import { ghostGap, stepLayout } from "./logic";
@@ -472,7 +473,10 @@ function BayCard({
   const started = new Date(b.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const nextStep = st && st.currentIndex >= 0 ? (st.steps[st.currentIndex + 1] as Step | undefined) : undefined;
   return (
-    <Card className="gap-0 overflow-hidden py-0">
+    <Card
+      className={cn("gap-0 overflow-hidden py-0 transition-opacity", b.muted && "opacity-45")}
+      title={b.muted ? "Not by the authors the wall is filtered to" : undefined}
+    >
       <div className="grid gap-3.5 px-5 pt-4 pb-5">
         {/* Whose: bay, repo, pull request; the two actions sit quietly on the right. */}
         <div className="flex h-6 items-center gap-2 text-xs text-muted-foreground">
@@ -483,6 +487,7 @@ function BayCard({
           <span className="shrink-0 font-semibold tracking-wider uppercase">Bay {i + 1}</span>
           <span className="shrink-0 font-medium text-foreground">{b.repo}</span>
           {j && <ChangeChip job={j} className="-mx-1" />}
+          {j && <AuthorChip job={j} className="ml-1" />}
           {j && (
             <span className="-mr-2 ml-auto flex shrink-0 items-center has-[[data-armed]]:mr-0">
               {j.runner && <ActionButton action="log" job={j} icon />}

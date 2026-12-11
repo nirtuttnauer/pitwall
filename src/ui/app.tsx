@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { ago } from "../format.js";
 import { QUEUE_BESIDE, queueOnScreen } from "../layout.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
+import { AuthorFilterControl } from "./authors";
 import { Legend, Notice, Section } from "./bits";
 import { isStale, STALE_MS, useNow } from "./clock";
 import { LogDialog } from "./dialogs";
@@ -79,6 +80,8 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
         }
       </h1>
       <div className="ml-auto flex items-center gap-3">
+        {/* Whose jobs the wall shows; the Now and Pull requests screens and the queue follow it. */}
+        {m && (s.screen === "now" || s.screen === "prs") && <AuthorFilterControl m={m} value={s.authorFilter} />}
         <PluginSlot name="header" className="flex items-center gap-2" />
         {/* How fresh the screen is: amber when a poll or two has been missed, red when it is plainly stale. */}
         {checked > 0 && (
@@ -197,14 +200,19 @@ export function App() {
   const s = useStore();
   const now = useNow(s.skew);
   const m = useMemo(
-    () => (s.data ? buildModel(s.data, now, WINDOWS[s.windowKey], s.history) : null),
-    [s.data, now, s.windowKey, s.history],
+    () => (s.data ? buildModel(s.data, now, WINDOWS[s.windowKey], s.history, { authors: s.authorFilter }) : null),
+    [s.data, now, s.windowKey, s.history, s.authorFilter],
+  );
+  // The Dock badge, tab title and sidebar count every job, whatever the wall is filtered to.
+  const full = useMemo(
+    () => (s.authorFilter === "all" ? m : s.data ? buildModel(s.data, now, WINDOWS[s.windowKey], s.history) : null),
+    [m, s.authorFilter, s.data, now, s.windowKey, s.history],
   );
   const wide = useMedia(`(min-width: ${QUEUE_BESIDE}px)`);
 
   useEffect(() => {
-    if (m) updateChrome(m);
-  }, [m]);
+    if (full) updateChrome(full);
+  }, [full]);
   // Beside the dashboard on wide windows, as this screen last left it; a drawer over it on narrow ones, closed.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only a change of width resets it; a change of screen does that itself
   useEffect(() => {
@@ -249,7 +257,7 @@ export function App() {
         >
           Skip to content
         </a>
-        <AppSidebar s={s} m={m} now={now} />
+        <AppSidebar s={s} m={full} now={now} />
         <SidebarInset className="min-w-0 overflow-hidden">
           <Header s={s} m={m} now={now} />
           <div className="flex min-h-0 flex-1">

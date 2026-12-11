@@ -11,6 +11,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago, dur } from "../format.js";
+import { AuthorChip } from "./authors";
 import { ActionButton, ExtLink, KeyHint, KIND_FILL, KIND_INK, label } from "./bits";
 import { type Change, groupChanges, type Run } from "./changes";
 import { RowsLoading } from "./loading";
@@ -122,6 +123,7 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
               {latest.title}
             </ExtLink>
             {c.pr && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">#{c.pr}</span>}
+            {latest.jobs[0] && <AuthorChip job={latest.jobs[0]} />}
             {followed && (
               <span className="shrink-0 rounded-md bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
                 Following

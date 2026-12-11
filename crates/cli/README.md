@@ -25,7 +25,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | ------- | ------------- |
 | `pitwall status` | Each target (up or down, nodes, bays busy/total, queue), GitHub, repos whose latest job failed, the last six hours |
 | `pitwall queue` | Waiting jobs, oldest first, with when each should start |
-| `pitwall jobs [--status S] [--repo R] [--limit N]` | Recent jobs, running and queued first. `S` is `all`, `active`, `running`, `queued`, `failed`, `passed` or `cancelled` |
+| `pitwall jobs [--status S] [--repo R] [--author A] [--limit N]` | Recent jobs, running and queued first. `S` is `all`, `active`, `running`, `queued`, `failed`, `passed` or `cancelled`; `A` is `all`, `human`, `bot` or `agent` (AI coding agents). Each job says who is behind it |
 | `pitwall runners` | Each node's CPU and memory, and its bays: which repo and job, for how long, and how long that job usually takes |
 | `pitwall repos` | The repos with runners: pass rate, typical wait and run time, latest job |
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |

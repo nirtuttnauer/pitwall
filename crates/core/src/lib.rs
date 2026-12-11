@@ -5,6 +5,7 @@
 //!   gh     — GitHub through the `gh` CLI: the token, and a job's log
 //!   repos  — give a repo runners or take them away (pi-repo.sh), streaming its progress
 //!   config — the targets to watch, their checks, and the JSON file they live in
+//!   authors — who is behind a run: a person, a bot or an AI agent (src/authors.js)
 //!   source — the Source trait: any jobs-on-machines system as plain data, gathered onto one wall
 //!
 //! With the `poll` feature (the terminal UI):
@@ -16,6 +17,7 @@
 //!   logs   — a job's log: the runner pod's while it runs, GitHub's once it finished
 //!   release — Pitwall's own releases: a newer version, and installing the CLI/TUI from one
 
+pub mod authors;
 pub mod config;
 pub mod gh;
 pub mod repos;

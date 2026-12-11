@@ -321,3 +321,76 @@ test("repos know how long their oldest waiting job has waited", () => {
   );
   assert.equal(m.activeRepos[0].oldestQueuedAt, T0 + 5 * MIN);
 });
+
+test("the author filter mutes others' jobs in the bays and timeline, and leaves them out of the lists", () => {
+  const agent = { kind: "agent", name: "Claude", login: "dev" };
+  const bot = { kind: "bot", name: "Renovate", login: "renovate" };
+  const jobs = [
+    running({ runner: "r-1", author: agent, startedAt: iso(50 * MIN) }),
+    running({ runner: "r-2", startedAt: iso(55 * MIN) }), // a person, or untagged
+    job({ author: agent, conclusion: "failure" }),
+    job({ author: bot }),
+    job(),
+    queued({ author: bot, createdAt: iso(40 * MIN) }),
+    queued({ author: agent, createdAt: iso(45 * MIN) }),
+  ];
+  const t = target({
+    slotsPerNode: 2,
+    pods: [
+      { name: "r-1", repo: "app", phase: "Running", node: "n1", startedAt: iso(50 * MIN) },
+      { name: "r-2", repo: "app", phase: "Running", node: "n1", startedAt: iso(55 * MIN) },
+    ],
+  });
+  const all = buildModel(state([t], jobs), NOW, HOUR6);
+  const m = buildModel(state([t], jobs), NOW, HOUR6, [], { authors: "agent" });
+
+  assert.equal(all.authorFilter, "all");
+  assert.equal(m.authorFilter, "agent");
+  assert.deepEqual([all.authors.human, all.authors.bot, all.authors.agent], [2, 2, 3]);
+  assert.deepEqual(
+    all.authors.names.map((n) => [n.kind, n.name, n.jobs]),
+    [
+      ["agent", "Claude", 3],
+      ["bot", "Renovate", 2],
+    ],
+  );
+
+  // Bays: both still taken (a muted bay is never an empty one), the person's job muted.
+  const bays = m.targets[0].nodes[0].bays;
+  assert.deepEqual(
+    bays.map((b) => [b.idle, b.muted]),
+    [
+      [false, false],
+      [false, true],
+    ],
+  );
+  assert.ok(all.targets[0].nodes[0].bays.every((b) => !b.muted));
+
+  // Timeline: every job keeps its lane; others' are muted.
+  const spans = m.targets[0].lanes.flat();
+  assert.equal(spans.length, all.targets[0].lanes.flat().length);
+  assert.deepEqual(
+    spans.filter((s) => !s.muted).map((s) => s.job.author?.kind),
+    ["agent", "agent"],
+  );
+
+  // Queue: only the agent's job is listed, but it still waits behind the bot's in the estimates.
+  assert.equal(all.targets[0].queue.length, 2);
+  assert.equal(m.targets[0].queue.length, 1);
+  assert.equal(m.queueCount, 1);
+  const agentInAll = all.targets[0].queue.find((q) => q.job.author.kind === "agent");
+  assert.equal(m.targets[0].queue[0].startsAt, agentInAll.startsAt);
+
+  // Numbers and repos count only the agent's jobs.
+  assert.equal(m.metrics.jobs, 3);
+  assert.equal(m.metrics.failed, 1);
+  assert.equal(m.runningCount, 1);
+  assert.equal(m.activeRepos[0].jobs.length, 3);
+  assert.deepEqual(m.quietRepos, []);
+  assert.ok(m.metrics.busy < all.metrics.busy);
+
+  // A filter nobody matches: an empty wall, not a broken one.
+  const none = buildModel(state([t], [job()]), NOW, HOUR6, [], { authors: "bot" });
+  assert.equal(none.activeRepos.length, 0);
+  assert.equal(none.metrics.jobs, 0);
+});

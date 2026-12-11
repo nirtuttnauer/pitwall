@@ -87,6 +87,11 @@ function SpanTip({ s, now }: { s: JobSpan; now: number }) {
         {j.repo} · {j.name}
       </div>
       <div className="font-mono opacity-70">{j.branch}</div>
+      {j.author && j.author.kind !== "human" && (
+        <div className="opacity-80">
+          {j.author.kind === "agent" ? "AI agent" : "Bot"}: {j.author.name}
+        </div>
+      )}
       {failed && <div>Failed at {failed}</div>}
       <div className="flex justify-between gap-4 tabular-nums opacity-80">
         <span>waited {dur(waitMs(j))}</span>
@@ -156,6 +161,7 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
                       const hold = cn(
                         "absolute inset-y-1 min-w-[3px] rounded-[3px] border border-dashed bg-[repeating-linear-gradient(135deg,transparent_0_4px,currentColor_4px_5px)]",
                         s.stuck ? "border-run/70 text-run/50" : "border-idle/70 text-idle/40",
+                        s.muted && "opacity-30",
                       );
                       const what = `${s.repo ?? "Runner"}: ${s.stuck ? "runner has had no job" : "runner starting"} for ${approx(now - s.start)}`;
                       if (!interactive)
@@ -194,6 +200,8 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
                       "absolute inset-y-1 min-w-[3px] rounded-[3px] ring-1 ring-muted",
                       KIND_FILL[s.job.kind],
                       s.job.kind === "running" && "animate-pulse",
+                      // Someone else's job under the author filter: still there, so the bay's time adds up.
+                      s.muted && "opacity-20 saturate-50",
                     );
                     if (!interactive)
                       return <span key={s.job.id} className={bar} style={{ left: `${left}%`, width: `${width}%` }} />;

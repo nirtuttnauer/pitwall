@@ -6,6 +6,7 @@
 //   ghToken()         -> string            a GitHub token (from `gh auth token`)
 //   getConfig()       -> { targets }       the targets to watch (see config.js)
 
+import { authorOf } from "./authors.js";
 import { EVERY_MS as HEALTH_EVERY_MS, healthSample } from "./health.js";
 import { buildModel } from "./model.js";
 
@@ -460,6 +461,12 @@ export function createPoller({
         attempt: r.run_attempt ?? 1,
         event: r.event,
         actor: r.actor?.login,
+        author: authorOf({
+          login: r.actor?.login,
+          type: r.actor?.type,
+          branch: r.head_branch,
+          message: r.head_commit?.message,
+        }),
         labels: j.labels || [],
         status: j.status,
         conclusion: j.conclusion,
