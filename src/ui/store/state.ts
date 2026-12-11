@@ -128,12 +128,14 @@ export function set(patch: Partial<State>) {
   state = { ...state, ...patch };
   for (const f of listeners) f();
 }
-const subscribe = (f: () => void) => {
+export const subscribe = (f: () => void) => {
   listeners.add(f);
   return () => {
     listeners.delete(f);
   };
 };
+/** The latest state, for code outside React (plugins). */
+export const getState = () => state;
 export const useStore = () => useSyncExternalStore(subscribe, () => state);
 export const now = () => Date.now() + state.skew;
 
