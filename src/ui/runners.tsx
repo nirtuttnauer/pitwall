@@ -12,8 +12,9 @@ import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
 import { ActionButton, ChangeChip, ExtLink, KIND_INK, label, Notice } from "./bits";
 import { startsIn } from "./changes";
+import { ghostGap, stepLayout } from "./logic";
 import { openMachine, openSettings } from "./store";
-import type { Bay, Model, NodeInfo, Step, Target } from "./types";
+import type { Bay, Ghost, Model, NodeInfo, Step, Target } from "./types";
 
 const level = (x: number, warm: number, hot: number) => (x > hot ? "hot" : x > warm ? "warm" : "");
 const TONE: Record<string, string> = { hot: "text-fail-ink", warm: "text-run-ink", "": "" };
@@ -174,15 +175,6 @@ function NodeHeader({ n, target }: { n: NodeInfo; target: string }) {
   );
 }
 
-/** How long a step took, or has taken so far; null when it hasn't started or GitHub gave no times. */
-function stepMs(s: Step, now: number): number | null {
-  if (s.status === "in_progress") {
-    const at = Date.parse(s.at ?? "");
-    return Number.isFinite(at) ? Math.max(0, now - at) : null;
-  }
-  return s.status === "completed" && Number.isFinite(s.ms) ? (s.ms as number) : null;
-}
-
 /**
  * A reading over time as a soft filled area, drawn behind a fact's text. It keeps to the lower
  * part of the cell so the label above stays clear; `top` is the value at the graph's upper
@@ -264,42 +256,49 @@ function Fact({
 }
 
 /**
- * A running job's steps, drawn in time. Steps that ran are as wide as they took (a sliver at
- * least: 3% of the time so far). Steps still to come share the time the job typically has left
- * (`left`), so the filled part is also how far through the job is; with no typical run, each
- * gets an average step.
+ * A running job's steps, drawn in time along one axis (see stepLayout): steps that ran are as wide
+ * as they took, steps still to come share the time the job typically has left. When the same job
+ * has passed before, its fastest run rides along as a ghost: a faint tick where it finished each
+ * step, so a step that ends right of its tick is where this run is losing time.
  */
 function StepBar({
   st,
   now,
   left,
+  ghost,
 }: {
   st: NonNullable<ReturnType<typeof stepInfo>>;
   now: number;
   left: number | null;
+  ghost?: Ghost | null;
 }) {
-  const spent = st.steps.reduce((sum: number, x: Step) => sum + (stepMs(x, now) ?? 0), 0);
-  const slim = Math.max(1, spent * 0.03);
-  const toCome = st.steps.filter((x: Step) => stepMs(x, now) === null).length;
-  const ran = st.total - toCome;
-  const ahead = toCome ? Math.max(slim, left !== null ? left / toCome : spent / Math.max(1, ran)) : slim;
+  const { total, segments, ticks } = stepLayout(st.steps, now, left, ghost);
+  const pos = (ms: number) => `${((ms / total) * 100).toFixed(3)}%`;
   return (
-    <div className="flex h-1.5 gap-[3px]" role="img" aria-label={`Step ${st.currentIndex + 1} of ${st.total}`}>
+    <div
+      className="relative h-1.5"
+      role="img"
+      aria-label={`Step ${st.currentIndex + 1} of ${st.total}${ticks.length ? ", with the best run's steps marked" : ""}`}
+    >
       {st.steps.map((s: Step, k: number) => {
-        const took = stepMs(s, now);
+        const { start, len, took, ghost: best } = segments[k];
+        const slower =
+          took !== null && best !== null && s.status === "completed" && took - best > Math.max(5e3, best * 0.2);
         return (
           <Tooltip key={k}>
             <TooltipTrigger asChild>
               <i
-                style={{ flexGrow: took === null ? ahead : Math.max(took, slim) }}
+                style={{ left: pos(start), width: `max(2px, calc(${pos(len)} - 3px))` }}
                 className={cn(
-                  "min-w-1.5 basis-0 rounded-sm transition-[flex-grow] duration-1000 ease-linear",
+                  "absolute inset-y-0 rounded-sm transition-[left,width] duration-1000 ease-linear",
                   s.status === "in_progress"
                     ? "animate-pulse bg-run"
                     : s.conclusion === "failure"
                       ? "bg-fail"
                       : s.status === "completed"
-                        ? "bg-run/70"
+                        ? slower
+                          ? "bg-run/70 ring-1 ring-fail/60 ring-inset"
+                          : "bg-run/70"
                         : "bg-run/15",
                 )}
               />
@@ -307,11 +306,69 @@ function StepBar({
             <TooltipContent>
               {s.name}
               {took !== null ? ` · ${dur(took)}${s.status === "in_progress" ? " so far" : ""}` : " · not started"}
+              {best !== null && (
+                <span className="opacity-70">
+                  {" · best "}
+                  {dur(best)}
+                  {took !== null && s.status !== "pending" && took - best >= 1e3
+                    ? ` (+${dur(took - best)})`
+                    : took !== null && s.status === "completed" && best - took >= 1e3
+                      ? ` (−${dur(best - took)})`
+                      : ""}
+                </span>
+              )}
             </TooltipContent>
           </Tooltip>
         );
       })}
+      {/* The ghost: where the best run had finished each step. The last tick is its finish line. */}
+      {ticks.map((t, n) => (
+        <i
+          key={`g${t.index}`}
+          aria-hidden="true"
+          data-ghost-tick
+          style={{ left: `calc(${pos(t.at)} - 2px)` }}
+          className={cn(
+            "pointer-events-none absolute -top-1 -bottom-1 w-px rounded-full transition-[left] duration-1000 ease-linear",
+            n === ticks.length - 1 ? "bg-foreground/55" : "bg-foreground/30",
+          )}
+        />
+      ))}
     </div>
+  );
+}
+
+/** How this run compares with its ghost so far, as one short phrase with the details on hover. */
+function GhostGap({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepInfo>>; now: number; ghost: Ghost }) {
+  const gap = ghostGap(st.steps, now, ghost);
+  if (!gap) return null;
+  const behind = gap.ms >= 1e3;
+  const ahead = gap.ms <= -1e3;
+  const when = new Date(ghost.completed).toLocaleDateString([], { month: "short", day: "numeric" });
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          data-ghost-gap
+          className={cn(
+            "ml-auto shrink-0 pl-2 tabular-nums",
+            behind && gap.ms > Math.max(30e3, ghost.ms * 0.1) ? "text-fail-ink" : ahead ? "text-pass-ink" : undefined,
+          )}
+        >
+          {behind ? `${dur(gap.ms)} behind best` : ahead ? `${dur(-gap.ms)} ahead of best` : "level with best"}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72">
+        Racing the fastest passing run{ghost.sameBranch ? " on this branch" : ` (on ${ghost.branch})`}: {dur(ghost.ms)},{" "}
+        {when}. The ticks on the bar mark where it finished each step.
+        {gap.worst && (
+          <>
+            {" "}
+            Most time lost in {gap.worst.name} (+{dur(gap.worst.ms)}).
+          </>
+        )}
+      </TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -459,7 +516,7 @@ function BayCard({
         ) : (
           <div className="grid gap-2">
             {st ? (
-              <StepBar st={st} now={now} left={known ? Math.max(0, left) : null} />
+              <StepBar st={st} now={now} left={known ? Math.max(0, left) : null} ghost={b.ghost} />
             ) : (
               <Progress
                 value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0}
@@ -488,9 +545,12 @@ function BayCard({
                 </span>
               )}
             </div>
-            {st?.current && (
-              <p className="-mt-1 truncate text-xs text-muted-foreground">
-                {nextStep ? <>then {nextStep.name}</> : "the last step"}
+            {(st?.current || (st && b.ghost)) && (
+              <p className="-mt-1 flex min-w-0 text-xs whitespace-nowrap text-muted-foreground">
+                {st?.current && (
+                  <span className="truncate">{nextStep ? <>then {nextStep.name}</> : "the last step"}</span>
+                )}
+                {st && b.ghost && <GhostGap st={st} now={now} ghost={b.ghost} />}
               </p>
             )}
           </div>

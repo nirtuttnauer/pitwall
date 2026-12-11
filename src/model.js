@@ -2,6 +2,8 @@
 // their bays, the queue with start estimates and timeline lanes; plus metrics for a time
 // window and per-repo summaries across all targets.
 
+import { bestRun } from "./ghost.js";
+
 const t = (s) => (s ? Date.parse(s) : NaN);
 const median = (xs) => quantile(xs, 0.5);
 function quantile(xs, q) {
@@ -110,8 +112,13 @@ export function buildModel(data, now, windowMs, history = []) {
     for (const k of [`${repo}::${name}`, repo]) (runsBy.get(k) ?? runsBy.set(k, []).get(k)).push(d);
   };
   const inHistory = new Set();
+  const passedBy = new Map(); // passing runs per job, where the ghost cars come from
   for (const r of history) {
     inHistory.add(r.id);
+    if (r.result === "success") {
+      const k = `${r.repo.split("/")[1]}::${r.name}`;
+      (passedBy.get(k) ?? passedBy.set(k, []).get(k)).push(r);
+    }
     const d = r.completed - r.started;
     if (r.started && d > 0 && (r.result === "success" || r.result === "failure")) note(r.repo.split("/")[1], r.name, d);
   }
@@ -168,6 +175,7 @@ export function buildModel(data, now, windowMs, history = []) {
           repo: o.job?.repo ?? o.pod?.repo,
           since,
           expected: o.job ? expected(o.job) : NaN,
+          ghost: o.job ? bestRun(passedBy.get(`${o.job.repo}::${o.job.name}`) ?? [], o.job) : null,
           starting,
           stuck: starting && !loading && T.ok && now - since > STUCK_MS,
         };

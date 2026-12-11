@@ -2,13 +2,14 @@
 // server and the tests run them directly), so their shapes are declared once here and the
 // interface imports from this file, not from them.
 
+import * as ghost from "../ghost.js";
 import * as health from "../health.js";
 import * as insights from "../insights.js";
 import * as log from "../log.js";
 import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as whatif from "../whatif.js";
-import type { Config, HealthSample, HistoryRecord, Insights, LogSection, Model, RawState, Step } from "./types";
+import type { Config, Ghost, HealthSample, HistoryRecord, Insights, LogSection, Model, RawState, Step } from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
 export const REASON_LABEL = reasons.REASON_LABEL as Record<Reason, string>;
@@ -25,6 +26,25 @@ export const failureReasons = reasons.failureReasons as unknown as (
   history: HistoryRecord[],
   samples?: HealthSample[],
 ) => Map<number, Reason>;
+
+/** How long a step took, or has taken so far; null when it hasn't started or GitHub gave no times. */
+export const stepMs = ghost.stepMs as unknown as (s: Step, now: number) => number | null;
+export interface StepLayout {
+  total: number;
+  segments: { start: number; len: number; took: number | null; ghost: number | null }[];
+  ticks: { at: number; index: number }[];
+}
+export const stepLayout = ghost.stepLayout as unknown as (
+  steps: Step[],
+  now: number,
+  left: number | null,
+  ghost: Ghost | null | undefined,
+) => StepLayout;
+export const ghostGap = ghost.ghostGap as unknown as (
+  steps: Step[],
+  now: number,
+  ghost: Ghost | null | undefined,
+) => { ms: number; worst: { name: string; index: number; ms: number } | null } | null;
 
 export interface Fix {
   repo: string;

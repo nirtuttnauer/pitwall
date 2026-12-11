@@ -134,24 +134,31 @@ export function demoState(now) {
       }),
     );
   }
-  // Three running (two on the Pi, one on the second node) and three queued.
-  const run = (repo, n, ago, upTo, runner, b) =>
-    jobs[repo].push(
-      job(id++, repo, JOBS[repo][n], {
-        created: now - ago - 2 * MIN,
-        waitMs: 2 * MIN,
-        runMs: JOBS[repo][n].mins * MIN,
-        status: "in_progress",
-        upTo,
-        runner,
-        branch: BRANCHES[b],
-        title: TITLES[b],
-        sha: `c${id}`,
-      }),
-    );
-  run("acme/webshop", 1, 9 * MIN, 5, "pi-k3s-runner-7xk2p", 2);
-  run("acme/api", 0, 4 * MIN, 4, "pi-k3s-runner-m4qzt", 0);
-  run("acme/webshop", 0, 2 * MIN, 3, "pi-k3s-runner-c9d8h", 3);
+  // Three running (two on the Pi, one on the second node) and three queued. Each runs at its own
+  // pace (steps slower or quicker than usual) so the ghost of its best run has something to show.
+  const run = (repo, n, ago, upTo, runner, b, pace = {}) => {
+    const j = job(id++, repo, JOBS[repo][n], {
+      created: now - ago - 2 * MIN,
+      waitMs: 2 * MIN,
+      runMs: JOBS[repo][n].mins * MIN,
+      status: "in_progress",
+      upTo,
+      runner,
+      branch: BRANCHES[b],
+      title: TITLES[b],
+      sha: `c${id}`,
+    });
+    let at = now - ago;
+    for (const [k, s] of j.steps.entries()) {
+      if (s.status === "completed") s.ms = Math.round(s.ms * (pace[k] ?? pace.all ?? 1));
+      if (s.status !== "pending") s.at = iso(at);
+      at += s.ms ?? 0;
+    }
+    jobs[repo].push(j);
+  };
+  run("acme/webshop", 1, 12 * MIN, 5, "pi-k3s-runner-7xk2p", 2, { all: 0.95, 3: 1.7 });
+  run("acme/api", 0, 4 * MIN, 4, "pi-k3s-runner-m4qzt", 0, { all: 0.82 });
+  run("acme/webshop", 0, 5 * MIN, 3, "pi-k3s-runner-c9d8h", 3, { all: 0.9 });
   const queue = (repo, n, ago, b) =>
     jobs[repo].push(
       job(id++, repo, JOBS[repo][n], {
