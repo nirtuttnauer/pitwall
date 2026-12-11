@@ -26,7 +26,8 @@ Everything since 0.2.0. The first release published on GitHub.
 - **Spot bot and AI agent jobs.** Every job is tagged with who is behind its run: a person, a
   bot (Dependabot, Renovate…) or an AI coding agent (Claude, Copilot, Codex, Devin, Cursor,
   Jules…), found by the agent's GitHub App account, its `claude/`-style branch, or the
-  co-author line it leaves in the commit. Bays, the queue, the Pull requests screen and the
+  co-author line it leaves in the commit (except on main, where that line means a person merged
+  the agent's pull request). Bays, the queue, the Pull requests screen and the
   timeline show a small tag, and an Everyone / People / Bots / Agents filter narrows the wall;
   other jobs stay in the bays faintly, so the machine still looks as busy as it is.
   `pitwall jobs --author agent` and the MCP `jobs` tool's `author` do the same.
@@ -81,6 +82,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Changed
 
+- Today's new screens polished: the author filter drops kinds with no jobs and the sum on
+  Everyone; the Now screen's node headings no longer repeat the sidebar's meters (they warn
+  only when a reading runs hot); Replay names the day, shows the time like the rest of the app
+  and gets a styled day picker; the queue shows agent and bot tags as icons so branch names
+  fit; being behind a ghost run no longer reads in failure red.
 - Now, Pull requests, Insights, Settings and the sidebar polished to the machine health page's
   level; the queue is remembered per screen, and the sidebar slides out on narrow windows. ([#15])
 - CI runs on GitHub-hosted runners, so pull requests from forks never reach a self-hosted one. ([#3])

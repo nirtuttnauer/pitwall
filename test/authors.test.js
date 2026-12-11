@@ -57,6 +57,13 @@ test("agents pushing under a person's account give themselves away by branch", (
   assert.equal(authorOf({ login: "nir", branch: "claudette/x" }).kind, "human", "a prefix, not a substring");
 });
 
+test("a merge onto the main line is the person's, whatever its trailers say", () => {
+  const msg = "Fix the cart (#12)\n\nCo-Authored-By: Claude Opus <noreply@anthropic.com>";
+  for (const branch of ["main", "master", "gh-readonly-queue/main/pr-12-abc"])
+    assert.equal(authorOf({ login: "nir", type: "User", branch, message: msg }).kind, "human", branch);
+  assert.equal(authorOf({ login: "nir", type: "User", branch: "fix-cart", message: msg }).kind, "agent");
+});
+
 test("…or by the commit message they leave", () => {
   const msg = (m) => authorOf({ login: "nir", type: "User", branch: "fix-cart", message: m });
   assert.equal(msg("Fix rounding\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>").name, "Claude");

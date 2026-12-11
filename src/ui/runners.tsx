@@ -22,7 +22,7 @@ const TONE: Record<string, string> = { hot: "text-fail-ink", warm: "text-run-ink
 
 /**
  * A node's vitals for the sidebar, in one line under its name: CPU and memory as small meters.
- * Load and temperature are in the tooltip, and on the node's heading on Now. Colour only appears
+ * Load and temperature are in the tooltip; the node's heading on Now warns when one runs hot. Colour only appears
  * when a reading runs warm or hot.
  */
 export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
@@ -87,37 +87,10 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
 
 const BAR: Record<string, string> = { hot: "bg-fail", warm: "bg-run", "": "bg-[var(--series-1)]" };
 
-/** A reading the size of a word: its name, a short meter in the machine page's blue, and the value. */
-function MicroMeter({
-  name,
-  frac,
-  text,
-  tone,
-  title,
-}: {
-  name: string;
-  frac: number;
-  text: string;
-  tone: string;
-  title: string;
-}) {
-  return (
-    <span className="inline-flex items-center gap-1.5" title={title}>
-      <span className="text-muted-foreground">{name}</span>
-      <span aria-hidden="true" className="h-1 w-10 overflow-hidden rounded-full bg-foreground/10">
-        <span
-          className={cn("block h-full rounded-full transition-[width] duration-(--duration-slow)", BAR[tone])}
-          style={{ width: `${Math.max(4, Math.min(100, frac * 100))}%` }}
-        />
-      </span>
-      <span className={cn("font-medium tabular-nums", TONE[tone] || "text-foreground")}>{text}</span>
-    </span>
-  );
-}
-
 /**
- * A node's heading on Now, in the machine page's host-header grammar: its name, a few readings as
- * small meters, how many bays are busy, and the way into its machine health.
+ * A node's heading on Now: its name, how many bays are busy, and the way into its machine
+ * health. The node's meters live at the bottom of the sidebar, so here a reading only shows when
+ * it runs warm or hot, as a word of warning.
  */
 function NodeHeader({ n, target }: { n: NodeInfo; target: string }) {
   const u = n.usage,
@@ -125,8 +98,13 @@ function NodeHeader({ n, target }: { n: NodeInfo; target: string }) {
   const temp = Number.isFinite(v?.tempMilliC) ? (v?.tempMilliC ?? NaN) / 1000 : NaN;
   const busy = n.bays.filter((b) => !b.idle).length;
   const ok = n.ready && n.schedulable;
+  const warnings = [
+    u && { name: "cpu", tone: level(u.cpuM / n.cpuM, 0.85, 0.95), text: pct(u.cpuM / n.cpuM) },
+    u && { name: "mem", tone: level(u.mem / n.mem, 0.8, 0.92), text: pct(u.mem / n.mem) },
+    Number.isFinite(temp) && { name: "temp", tone: level(temp, 65, 75), text: `${Math.round(temp)}°C` },
+  ].filter((w): w is { name: string; tone: string; text: string } => !!w && !!w.tone);
   return (
-    <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1.5 text-xs">
+    <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
       <span className="flex min-w-0 items-center gap-2">
         <Server aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
         <h3 className="truncate font-mono text-sm font-semibold">{n.name}</h3>
@@ -134,35 +112,11 @@ function NodeHeader({ n, target }: { n: NodeInfo; target: string }) {
           {!n.ready ? "not ready" : !n.schedulable ? "cordoned" : `${busy} of ${n.bays.length} bays busy`}
         </span>
       </span>
-      <span className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        {u && (
-          <MicroMeter
-            name="cpu"
-            frac={u.cpuM / n.cpuM}
-            text={pct(u.cpuM / n.cpuM)}
-            tone={level(u.cpuM / n.cpuM, 0.85, 0.95)}
-            title={`${(u.cpuM / 1000).toFixed(1)} of ${(n.cpuM / 1000).toFixed(0)} cores in use`}
-          />
-        )}
-        {u && (
-          <MicroMeter
-            name="mem"
-            frac={u.mem / n.mem}
-            text={pct(u.mem / n.mem)}
-            tone={level(u.mem / n.mem, 0.8, 0.92)}
-            title={`${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`}
-          />
-        )}
-        {Number.isFinite(temp) && (
-          <MicroMeter
-            name="temp"
-            frac={temp / 85}
-            text={`${Math.round(temp)}°`}
-            tone={level(temp, 65, 75)}
-            title="CPU temperature"
-          />
-        )}
-      </span>
+      {warnings.map((w) => (
+        <span key={w.name} className={cn("shrink-0 font-medium tabular-nums", TONE[w.tone])}>
+          {w.name} {w.text}
+        </span>
+      ))}
       <Button
         variant="ghost"
         size="sm"
@@ -353,7 +307,11 @@ function GhostGap({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepIn
           data-ghost-gap
           className={cn(
             "ml-auto shrink-0 pl-2 tabular-nums",
-            behind && gap.ms > Math.max(30e3, ghost.ms * 0.1) ? "text-fail-ink" : ahead ? "text-pass-ink" : undefined,
+            behind && gap.ms > Math.max(30e3, ghost.ms * 0.1)
+              ? "font-medium text-foreground/85"
+              : ahead
+                ? "text-pass-ink"
+                : undefined,
           )}
         >
           {behind ? `${dur(gap.ms)} behind best` : ahead ? `${dur(-gap.ms)} ahead of best` : "level with best"}

@@ -156,7 +156,10 @@ pub fn author_of(
     if let Some((_, name)) = AGENT_BRANCHES.iter().find(|(p, _)| branch.starts_with(p)) {
         return make(AuthorKind::Agent, name);
     }
-    if let Some(name) = message.and_then(agent_in_message) {
+    // On the main line a trailer means a person merged what an agent helped write: theirs.
+    let main_line = ["main", "master", "trunk"].contains(&branch)
+        || branch.starts_with("gh-readonly-queue/");
+    if let Some(name) = message.filter(|_| !main_line).and_then(agent_in_message) {
         return make(AuthorKind::Agent, name);
     }
     if bot {
@@ -219,6 +222,12 @@ mod tests {
         assert_eq!(
             a("nir", "User", "fix", "aider: tidy"),
             (Agent, "Aider".into())
+        );
+        let merged = "Fix (#12)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
+        assert_eq!(a("nir", "User", "main", merged), (Human, "nir".into()));
+        assert_eq!(
+            a("nir", "User", "gh-readonly-queue/main/pr-12", merged),
+            (Human, "nir".into())
         );
         let login_kept = author_of(Some("nir"), Some("User"), "codex/x", None);
         assert_eq!(login_kept.login, "nir");

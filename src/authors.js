@@ -34,6 +34,12 @@ export const AGENT_BRANCHES = {
   "openhands/": "OpenHands",
 };
 
+/**
+ * Branches work lands on. A commit there that carries an agent's trailer is almost always a
+ * person merging a pull request the agent helped write, so it counts as the person's.
+ */
+const MAIN_LINE = /^(main|master|trunk|gh-readonly-queue\/)/;
+
 /** Lines agents leave in the commit message, tried in order. */
 const AGENT_TRAILERS = [
   [/co-authored-by:\s*claude\b/i, "Claude"],
@@ -76,8 +82,9 @@ export function authorOf({ login, type, branch, message } = {}) {
   if (isBot(login, type) && AGENT_ACCOUNTS[key]) return { kind: "agent", name: AGENT_ACCOUNTS[key], login: who };
   for (const [prefix, name] of Object.entries(AGENT_BRANCHES))
     if (String(branch ?? "").startsWith(prefix)) return { kind: "agent", name, login: who };
-  for (const [re, name] of AGENT_TRAILERS)
-    if (re.test(String(message ?? ""))) return { kind: "agent", name, login: who };
+  if (!MAIN_LINE.test(String(branch ?? "")))
+    for (const [re, name] of AGENT_TRAILERS)
+      if (re.test(String(message ?? ""))) return { kind: "agent", name, login: who };
   if (isBot(login, type)) return { kind: "bot", name: BOT_NAMES[key] ?? who, login: who };
   return { kind: "human", name: who || "someone", login: who };
 }

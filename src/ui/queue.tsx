@@ -59,7 +59,7 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                 <div className="flex min-w-0 items-center gap-2 whitespace-nowrap">
                   <span className="text-sm font-semibold">{j.repo}</span>
                   <ChangeChip job={j} className="-mx-1" />
-                  <AuthorChip job={j} />
+                  <AuthorChip job={j} compact />
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {items.length} job{items.length === 1 ? "" : "s"}
                   </span>
