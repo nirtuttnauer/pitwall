@@ -8,7 +8,7 @@
 // Targets are edited in the page's settings and saved to config.json (git-ignored).
 
 import { execFile, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { appendFile, copyFile, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { dirname, extname, join } from "node:path";
@@ -18,6 +18,7 @@ import { gzipSync } from "node:zlib";
 import { runAction } from "./src/actions.js";
 import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
 import { demoConfig, demoHealth, demoHistory, demoLog, demoState } from "./src/demo.js";
+import { displaySummary, displayText } from "./src/display.js";
 import { healthLines, healthSince, parseHealth, pruneHealth } from "./src/health.js";
 import { parseLines, prune, toLines } from "./src/history.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
@@ -38,6 +39,9 @@ const CONFIG = join(DATA, "config.json");
 const REPO_CACHE = join(DATA, ".repos.json");
 const HISTORY = join(DATA, "history.jsonl"); // finished jobs, one JSON object per line
 const HEALTH = join(DATA, "health.jsonl"); // the hosts' vitals, one sample a minute
+// Lets a desk device on your network read /api/display (and nothing else) from another
+// address, with ?token=… or "Authorization: Bearer …". Unset, /api/display is local only.
+const DISPLAY_TOKEN = process.env.PITWALL_DISPLAY_TOKEN || "";
 
 const sshOpts = [
   "-o",
@@ -294,10 +298,41 @@ async function readBody(req, limit = 64 * 1024) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+const sha = (s) => createHash("sha256").update(s).digest();
+/** A request that carries the display token, when one is set. */
+function displayTokenOk(req) {
+  if (!DISPLAY_TOKEN) return false;
+  const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
+  const given = auth ?? new URL(req.url, "http://localhost").searchParams.get("token") ?? "";
+  return timingSafeEqual(sha(given), sha(DISPLAY_TOKEN));
+}
+
+/** /api/display: JSON by default, ?format=text for plain lines (?width=, ?max= to fit the panel). */
+function sendDisplay(req, res) {
+  const q = new URL(req.url, "http://localhost").searchParams;
+  const clamp = (v, lo, hi, d) =>
+    Number.isFinite(Number(v)) && v !== null ? Math.min(hi, Math.max(lo, Math.floor(Number(v)))) : d;
+  const now = Date.now();
+  const summary = DEMO
+    ? displaySummary(demoState(now), now, demoHistory(now), { max: clamp(q.get("max"), 0, 10, 4) })
+    : displaySummary({ ...poller.state, now }, now, history, { max: clamp(q.get("max"), 0, 10, 4) });
+  if (q.get("format") === "text") {
+    res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(req.method === "HEAD" ? undefined : displayText(summary, clamp(q.get("width"), 10, 80, 20)));
+  }
+  return json(res, 200, summary);
+}
+
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   // ?since=<ms>: only the health samples after then, so the machine page can top up its graphs.
   const since = Number(new URL(req.url, "http://localhost").searchParams.get("since"));
+
+  // The desk display summary: read-only, and the one route a device on the network may
+  // reach, with the display token. Without a token it is held to the same rule as the rest.
+  if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD") && displayTokenOk(req)) {
+    return sendDisplay(req, res);
+  }
 
   // The API answers this machine's own page only. Checking Host stops another site from
   // reaching it through a domain it points at 127.0.0.1; checking Origin stops cross-site reads.
@@ -308,6 +343,8 @@ const server = createServer(async (req, res) => {
     if (!own.includes(req.headers.host) || (origin && !own.some((h) => origin === `http://${h}`)))
       return json(res, 403, { error: "Forbidden" });
   }
+
+  if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD")) return sendDisplay(req, res);
 
   if (DEMO) {
     if (path === "/api/state") return json(res, 200, demoState(Date.now()));

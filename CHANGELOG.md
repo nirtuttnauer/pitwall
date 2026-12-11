@@ -14,6 +14,12 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **A summary feed for desk displays.** `/api/display` in the browser version gives a compact
+  summary for small devices to poll: a lamp colour (green, amber, red) with its reason, bays,
+  the queue, running and queued jobs, repos whose main is failing, and each host's
+  temperature, load, memory and disk. `?format=text` sends plain ASCII lines for a character
+  LCD. `PITWALL_DISPLAY_TOKEN` lets a device on your network read it, and only it.
+  ([docs/display.md](docs/display.md))
 - **Versioning and updates.** One version for every part of Pitwall, kept in step by
   `npm run bump`; tags are checked against it and release notes come from this file.
   `pitwall update` and `pitwall-tui`'s footer tell you when a newer release is out, and

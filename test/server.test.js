@@ -107,6 +107,87 @@ test("the API answers only this machine's own page", async () => {
   assert.equal(await status("/api/history", { headers: { Origin: `http://localhost:${port}` } }), 200);
 });
 
+test("/api/display answers this machine, and nobody else without the display token", async () => {
+  const res = await fetch(`${base}/api/display`);
+  assert.equal(res.status, 200);
+  const s = await res.json();
+  assert.equal(s.v, 1);
+  assert.equal(s.lamp, "off", "no targets yet");
+  assert.deepEqual(s.bays, { busy: 0, total: 0, stuck: 0 });
+  const text = await fetch(`${base}/api/display?format=text`);
+  assert.match(text.headers.get("content-type"), /^text\/plain/);
+  assert.equal((await text.text()).split("\n")[0], "OFF 0/0 Q0");
+
+  const { request } = await import("node:http");
+  const port = new URL(base).port;
+  const get = (path, headers) =>
+    new Promise((resolve, reject) => {
+      request({ hostname: "127.0.0.1", port, path, headers }, (r) => {
+        r.resume();
+        resolve(r.statusCode);
+      })
+        .on("error", reject)
+        .end();
+    });
+  // A desk device reaches the server by its LAN address, so Host isn't localhost. No token set here.
+  assert.equal(await get("/api/display", { Host: `192.168.1.20:${port}` }), 403);
+  assert.equal(await get("/api/display?token=", { Host: `192.168.1.20:${port}` }), 403);
+});
+
+test("with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and nothing more", async () => {
+  const { request } = await import("node:http");
+  const srv = spawn(process.execPath, ["server.js", "--demo"], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: "0", PITWALL_DISPLAY_TOKEN: "s3cret-desk" },
+  });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      srv.stdout.on("data", (d) => {
+        const m = String(d).match(/http:\/\/localhost:(\d+)/);
+        if (m) resolve(m[1]);
+      });
+      srv.on("exit", (code) => reject(new Error(`server exited ${code}`)));
+    });
+    const lan = { Host: `192.168.1.20:${port}` };
+    const get = (path, headers = lan, method = "GET") =>
+      new Promise((resolve, reject) => {
+        request({ hostname: "127.0.0.1", port, path, headers, method }, (r) => {
+          let body = "";
+          r.on("data", (c) => {
+            body += c;
+          });
+          r.on("end", () => resolve({ status: r.statusCode, body }));
+        })
+          .on("error", reject)
+          .end();
+      });
+    assert.equal((await get("/api/display")).status, 403, "no token");
+    assert.equal((await get("/api/display?token=wrong")).status, 403, "wrong token");
+    assert.equal((await get("/api/display", { ...lan, Authorization: "Bearer s3cret-des" })).status, 403);
+
+    const ok = await get("/api/display?token=s3cret-desk");
+    assert.equal(ok.status, 200);
+    assert.equal(JSON.parse(ok.body).queue.count, 3, "the demo's queue");
+    const bearer = await get("/api/display?format=text&width=16", { ...lan, Authorization: "Bearer s3cret-desk" });
+    assert.equal(bearer.status, 200);
+    assert.ok(
+      bearer.body
+        .trimEnd()
+        .split("\n")
+        .every((l) => l.length <= 16),
+    );
+
+    // The token opens this one read-only route, not the rest of the API.
+    for (const path of ["/api/state?token=s3cret-desk", "/api/config?token=s3cret-desk"])
+      assert.equal((await get(path, { ...lan, Authorization: "Bearer s3cret-desk" })).status, 403, path);
+    assert.equal((await get("/api/display?token=s3cret-desk", lan, "POST")).status, 403, "GET only");
+    // And this machine's own page needs no token.
+    assert.equal((await get("/api/display", { Host: `localhost:${port}` })).status, 200);
+  } finally {
+    srv.kill();
+  }
+});
+
 test("serves nothing outside dist/", async () => {
   for (const path of [
     "/../server.js",
