@@ -112,6 +112,13 @@ Ninety days of history, kept on your machine:
 - Pass rate, wait and run time **day by day**.
 - The slowest steps, the hours when jobs wait, and the CPU and memory each job uses.
 
+### Replay: yesterday's CI, like race footage
+
+Pick a day and press play, or drag the scrubber. The bays fill and empty, the queue grows and
+drains, and a red mark above the scrubber flags every failure (click one to jump to it). Quiet
+hours are skipped, so a whole day plays in under a minute. `Space` plays and pauses, `←` `→`
+step a minute. In the browser version, **Copy link** shares the exact moment.
+
 ### And around the edges
 
 - **Menu bar**: `running · queued` at a glance, with a panel on click. Closing the window
@@ -123,7 +130,7 @@ Ninety days of history, kept on your machine:
 
 | Key | Does |
 | --- | --- |
-| `1` `2` `3` | Now, Pull requests, Insights |
+| `1` `2` `3` `4` | Now, Pull requests, Insights, Replay |
 | `Q` | Show or hide the queue |
 | `/` | Search pull requests, or the open log |
 | `J` `K` | Next and previous row |
@@ -324,8 +331,9 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - `src/` — the logic, in plain JavaScript with tests: `poller.js` (shared by both versions),
   `model.js` (bays, ETAs, timeline, metrics), `insights.js`, `history.js` (stored history),
   `health.js` (the hosts' vitals over time), `reasons.js` (why a job failed), `whatif.js`,
+  `replay.js` (a past day laid out for playback),
   `actions.js`, `log.js`, `livelog.js`, `config.js` (target format and validation), `format.js`
-- `src/ui/` — the interface (Now, Pull requests, Insights and Settings screens), in React
+- `src/ui/` — the interface (Now, Pull requests, Insights, Replay and Settings screens), in React
   and TypeScript with shadcn/ui components (`src/components/ui/`) and Tailwind. `app.tsx`
   is the shell, each screen part has its own file, and `panel.tsx` is the menu bar panel.
   `store.ts` is the state and everything that changes it, with its parts in `store/`

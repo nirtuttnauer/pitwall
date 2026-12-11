@@ -14,6 +14,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Replay.** A past day of job history played back like race footage: the bays fill and
+  empty, the queue grows and drains, and the scrubber marks every failure. Play at 1 minute to
+  1 hour a second (quiet hours are skipped), drag to any moment, or click a job to jump to it.
+  The browser version can copy a link to the moment. `4` opens it. The demo's history is
+  busier, so its days are worth replaying.
 - **A summary feed for desk displays.** `/api/display` in the browser version gives a compact
   summary for small devices to poll: a lamp colour (green, amber, red) with its reason, bays,
   the queue, running and queued jobs, repos whose main is failing, and each host's
