@@ -298,6 +298,71 @@ export function demoHistory(now) {
       if (flaky) out.push(rec("success", created + 40 * MIN)); // re-run on the same commit passes
     }
   }
+  return [...out, ...demoPushes(now)];
+}
+
+/**
+ * Busier traffic on top of the jobs above, so a replayed day looks like a real one: each push
+ * starts all of its repo's jobs at once, the weekly dependency bot opens a burst of pull
+ * requests mid-morning, and the jobs go through the garage's nine bays in arrival order, so
+ * the queue really grows and drains.
+ */
+function demoPushes(now) {
+  const r = rng(23);
+  const out = [];
+  let id = 100_000;
+  for (let d = 29; d >= 0; d--) {
+    const dayStart = new Date(now - d * DAY).setHours(0, 0, 0, 0);
+    const weekend = [0, 6].includes(new Date(dayStart).getDay());
+    const pushes = [];
+    const n = weekend ? 2 + Math.floor(r() * 4) : 9 + Math.floor(r() * 8);
+    for (let k = 0; k < n; k++) {
+      // Most pushes come in working hours, with a rush after lunch.
+      const hour = r() < 0.35 ? 13 + r() * 3 : 8.5 + r() * 10;
+      pushes.push({
+        at: dayStart + hour * HOUR,
+        repo: REPOS[Math.floor(r() * 2.6)],
+        b: Math.floor(r() * BRANCHES.length),
+      });
+    }
+    if (!weekend && r() < 0.7) {
+      const at = dayStart + (10 + r()) * HOUR;
+      for (let k = 0; k < 8; k++) pushes.push({ at: at + k * 8000, repo: REPOS[k % 3], b: 4 });
+    }
+    const jobs = pushes.flatMap((p) => {
+      const sha = `p${id++}`;
+      return JOBS[p.repo].map((def) => ({ ...p, def, sha }));
+    });
+    jobs.sort((a, b) => a.at - b.at);
+    const bays = Array.from({ length: 9 }, () => 0);
+    for (const j of jobs) {
+      const bay = bays.indexOf(Math.min(...bays));
+      const started = Math.max(j.at, bays[bay]) + (20 + r() * 25) * 1000; // a runner picks it up
+      const runMs = j.def.mins * MIN * (0.8 + r() * 0.4);
+      bays[bay] = started + runMs;
+      if (started + runMs > now - MIN) continue;
+      const flaky = j.def.name.startsWith("Browser") && r() < 0.15;
+      const result = flaky || r() < 0.08 ? "failure" : r() < 0.03 ? "cancelled" : "success";
+      out.push({
+        id: id++,
+        repo: j.repo,
+        name: j.def.name,
+        branch: BRANCHES[j.b],
+        sha: j.sha,
+        target: "demo",
+        attempt: 1,
+        result,
+        failed: result === "failure" ? j.def.steps[j.def.steps.length - 2] : null,
+        created: Math.round(j.at),
+        started: Math.round(started),
+        completed: Math.round(started + runMs),
+        steps: stepTimes(j.def, runMs).map((s) => [s.name, s.ms]),
+        cpuAvg: Math.round(700 + j.def.mins * 35 + r() * 200),
+        cpuPeak: Math.round(1300 + r() * 300),
+        memPeak: Math.round((0.5 + j.def.mins / 12 + r() * 0.3) * 2 ** 30),
+      });
+    }
+  }
   return out;
 }
 

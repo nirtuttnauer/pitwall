@@ -4,12 +4,13 @@
 
 import { errorText } from "@/lib/utils";
 import { emptyConfig } from "../config.js";
-import { failureReasons } from "./logic";
+import { failureReasons, parseReplayHash } from "./logic";
 import { sendPanel } from "./store/chrome";
 import { notifyFinished, notifyTargets, setupNotifications } from "./store/notify";
 import { chooseSource, demo, source } from "./store/source";
 import { set } from "./store/state";
 import { checkForUpdate } from "./store/updates";
+import { openReplay } from "./store/view";
 import { tauri } from "./tauri";
 import type { Config, Screen } from "./types";
 
@@ -22,6 +23,7 @@ export { checkNow, installUpdate } from "./store/updates";
 export {
   openMachine,
   openPullRequest,
+  openReplay,
   openSettings,
   setFollowed,
   setNotify,
@@ -48,6 +50,9 @@ export async function start() {
   // With nothing to watch yet, start on Settings with a blank target open.
   const first = !config.targets.length ? { screen: "settings" as Screen, targetDialog: "new" as const } : {};
   set({ config, demo: !!demo, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
+  // A shared replay link ("#replay=2026-12-10T14:32") opens that moment.
+  const at = parseReplayHash(location.hash);
+  if (at) openReplay(at.day, at.t);
   source.begin?.();
   const loadHistory = () =>
     Promise.all([source.readHistory(), source.readHealth()])

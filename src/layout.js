@@ -7,7 +7,7 @@ export const QUEUE_BESIDE = 1180;
 export const SIDEBAR_DOCKED = 1024;
 
 /** The queue beside each screen, until it is opened or closed there: open where it is the point, closed beside charts. */
-const QUEUE_DEFAULT = { now: true, prs: true, insights: false, machine: false, settings: false };
+const QUEUE_DEFAULT = { now: true, prs: true, insights: false, replay: false, machine: false, settings: false };
 
 /** The storage key that remembers the queue on one screen. */
 export const queueKey = (screen) => `pitwall:queue:${screen}`;

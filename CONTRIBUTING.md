@@ -86,7 +86,7 @@ examples/       a plugin to copy from (docs/extending.md)
 In more detail:
 
 - **Data in, numbers out.** `src/poller.js` fetches; `src/model.js`, `insights.js`,
-  `reasons.js`, `whatif.js` and `health.js` compute. `config.js` holds the target format and
+  `reasons.js`, `whatif.js`, `replay.js` and `health.js` compute. `config.js` holds the target format and
   its validation, `registry.js` adding and removing repos' runners. They are plain functions
   with tests in `test/`. Add a test with any change there.
 - **The page** (`src/ui/`). `app.tsx` is the shell and each screen part has its own file;

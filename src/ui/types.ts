@@ -2,7 +2,7 @@
 
 export type Kind = "running" | "queued" | "success" | "failure" | "cancelled" | "skipped";
 export type WindowKey = "6h" | "24h";
-export type Screen = "now" | "prs" | "insights" | "machine" | "settings";
+export type Screen = "now" | "prs" | "insights" | "replay" | "machine" | "settings";
 export type Theme = "system" | "light" | "dark";
 /** Which finished jobs raise a notification (app only). */
 export type Notify = "all" | "failures" | "off";
