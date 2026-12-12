@@ -1,49 +1,63 @@
-/* Pitwall's theme for shadcn/ui: warm neutrals, with amber, green and red kept for job status. */
+/* Pitwall's theme for shadcn/ui: a pit wall at night. Near-black stage, one amber for what is
+   running, green and red for how it ended, violet for a personal best. Geist for words and
+   Geist Mono for every number, so times line up like a timing screen. */
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
 
 @custom-variant dark (&:is(.dark *));
 
 :root {
   --radius: 0.625rem;
-  --background: #f4f3ef;
-  --foreground: #1c1b18;
+  /* The ground is the window behind the stage; the stage is where the screen sits. */
+  --background: #f8f8f6;
+  --foreground: #141518;
   --card: #ffffff;
-  --card-foreground: #1c1b18;
+  --card-foreground: #141518;
   --popover: #ffffff;
-  --popover-foreground: #1c1b18;
-  --primary: #1c1b18;
-  --primary-foreground: #f7f6f2;
-  --secondary: #ebe9e2;
-  --secondary-foreground: #1c1b18;
-  --muted: #f0eee8;
-  --muted-foreground: #716c63;
-  --accent: #ebe9e2;
-  --accent-foreground: #1c1b18;
-  --destructive: #d9472b;
-  --border: rgba(28, 24, 14, 0.1);
-  --input: rgba(28, 24, 14, 0.16);
-  --ring: #98938a;
-  --chart-1: #5d5951;
+  --popover-foreground: #141518;
+  --primary: #141518;
+  --primary-foreground: #f8f8f6;
+  --secondary: #efeeea;
+  --secondary-foreground: #141518;
+  --muted: #f1f1ee;
+  --muted-foreground: #62656d;
+  --accent: #efeeea;
+  --accent-foreground: #141518;
+  --destructive: #c62828;
+  --border: #e4e3df;
+  --input: #dcdbd6;
+  --ring: #9a9ca3;
+  --chart-1: #62656d;
   /* The machine page's series: blue first, aqua for a second series on the same scale. */
-  --series-1: #257de0;
-  --series-2: #00b894;
-  --sidebar: #eeece6;
-  --sidebar-foreground: #3a3832;
-  --sidebar-primary: #1c1b18;
-  --sidebar-primary-foreground: #f7f6f2;
-  --sidebar-accent: #e2dfd7;
-  --sidebar-accent-foreground: #1c1b18;
-  --sidebar-border: rgba(28, 24, 14, 0.1);
-  --sidebar-ring: #98938a;
+  --series-1: #2f6fe0;
+  --series-2: #0e9a80;
+  --sidebar: #ededea;
+  --sidebar-foreground: #3d4047;
+  --sidebar-primary: #141518;
+  --sidebar-primary-foreground: #f8f8f6;
+  --sidebar-accent: #e2e1dc;
+  --sidebar-accent-foreground: #141518;
+  --sidebar-border: #dddcd7;
+  --sidebar-ring: #9a9ca3;
 
-  --run: #d08a12;
-  --run-ink: #9a6406;
-  --pass: #2a9a5c;
-  --pass-ink: #1f7a48;
-  --fail: #d9472b;
-  --fail-ink: #b8361d;
-  --idle: #8c877e;
+  /* Status. -ink is the same hue dark enough to read as text. */
+  --run: #e8960f;
+  --run-ink: #b26a00;
+  --pass: #0e8a4f;
+  --pass-ink: #0e8a4f;
+  --fail: #c62828;
+  --fail-ink: #c62828;
+  --idle: #8b8e96;
+  /* A step faster than the best run so far. */
+  --best: #7a4fe0;
+  /* Steps still to come, the inside of a meter, and the sunken wells numbers sit in. */
+  --todo: #e8e7e3;
+  --well: #f1f1ee;
+  --dim: #3d4047;
+  --ghost: rgba(20, 21, 24, 0.55);
+  --lift: 0 1px 2px rgba(20, 21, 24, 0.05);
 
   /* Motion, on the transitions.dev token scale. Surface motion (a screen arriving, a row
      opening, a meter moving) eases out smoothly; closes and hovers stay quick. */
@@ -57,51 +71,57 @@
 }
 
 .dark {
-  --background: #0f0f0e;
-  --foreground: #f0eee8;
-  --card: #181816;
-  --card-foreground: #f0eee8;
-  --popover: #1c1c1a;
-  --popover-foreground: #f0eee8;
-  --primary: #f0eee8;
-  --primary-foreground: #181816;
-  --secondary: #262624;
-  --secondary-foreground: #f0eee8;
-  --muted: #20201e;
-  --muted-foreground: #a09c93;
-  --accent: #262624;
-  --accent-foreground: #f0eee8;
-  --destructive: #ec6448;
-  --border: rgba(255, 250, 240, 0.1);
-  --input: rgba(255, 250, 240, 0.15);
-  --ring: #6c6962;
-  --chart-1: #a8a49b;
-  --series-1: #338ced;
-  --series-2: #00a888;
-  --sidebar: #141413;
-  --sidebar-foreground: #c9c5bc;
-  --sidebar-primary: #f0eee8;
-  --sidebar-primary-foreground: #181816;
-  --sidebar-accent: #242422;
-  --sidebar-accent-foreground: #f0eee8;
-  --sidebar-border: rgba(255, 250, 240, 0.08);
-  --sidebar-ring: #6c6962;
+  --background: #0e0f12;
+  --foreground: #eeeff1;
+  --card: #131418;
+  --card-foreground: #eeeff1;
+  --popover: #17181c;
+  --popover-foreground: #eeeff1;
+  --primary: #eeeff1;
+  --primary-foreground: #131418;
+  --secondary: #1c1d22;
+  --secondary-foreground: #eeeff1;
+  --muted: #16171b;
+  --muted-foreground: #80848e;
+  --accent: #1e2025;
+  --accent-foreground: #eeeff1;
+  --destructive: #ff6b6b;
+  --border: #22242a;
+  --input: #2a2c33;
+  --ring: #5c606a;
+  --chart-1: #9a9ea8;
+  --series-1: #4c8dff;
+  --series-2: #2fc2a4;
+  --sidebar: #09090b;
+  --sidebar-foreground: #b4b7bf;
+  --sidebar-primary: #eeeff1;
+  --sidebar-primary-foreground: #131418;
+  --sidebar-accent: #17181c;
+  --sidebar-accent-foreground: #eeeff1;
+  --sidebar-border: #1c1d22;
+  --sidebar-ring: #5c606a;
 
-  --run: #eda53a;
-  --run-ink: #f2b45a;
-  --pass: #4cb47c;
-  --pass-ink: #5fc48d;
-  --fail: #ec6448;
-  --fail-ink: #f27c63;
-  --idle: #8e8a82;
+  --run: #f5a524;
+  --run-ink: #f5a524;
+  --pass: #3dd68c;
+  --pass-ink: #3dd68c;
+  --fail: #ff6b6b;
+  --fail-ink: #ff6b6b;
+  --idle: #80848e;
+  --best: #b18cff;
+  --todo: #24262d;
+  --well: #0a0b0d;
+  --dim: #b4b7bf;
+  --ghost: rgba(238, 239, 241, 0.55);
+  --lift: inset 0 1px 0 rgba(255, 255, 255, 0.035);
 }
 
 @theme inline {
   /* Every transition-* utility eases out smoothly unless it says otherwise. */
   --default-transition-duration: var(--duration-quick);
   --default-transition-timing-function: var(--ease-smooth-out);
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, monospace;
+  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -140,6 +160,12 @@
   --color-fail: var(--fail);
   --color-fail-ink: var(--fail-ink);
   --color-idle: var(--idle);
+  --color-best: var(--best);
+  --color-todo: var(--todo);
+  --color-well: var(--well);
+  --color-dim: var(--dim);
+  --color-ghost: var(--ghost);
+  --shadow-lift: var(--lift);
 }
 
 @layer base {
@@ -172,6 +198,11 @@
   time {
     font-variant-numeric: tabular-nums;
   }
+  /* Numbers in mono line up digit for digit, and a zero is never mistaken for an O. */
+  .font-mono {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: "zero" 1;
+  }
   /* A keyboard focus ring that is visible on every surface, not only on the shadcn controls. */
   :where(a, button, [role="button"], [tabindex]):focus-visible {
     outline: 2px solid color-mix(in oklab, var(--ring) 70%, transparent);
@@ -183,6 +214,24 @@
     background: transparent;
     overflow: hidden;
   }
+}
+
+/* A small mono label in capitals: the time over a headline, the name over a group. */
+@utility cap {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+/* What is left of a step in progress: drawn as diagonal hatching in its colour. */
+@utility hatch {
+  background-image: repeating-linear-gradient(135deg, currentColor 0 3px, transparent 3px 6px);
+  opacity: 0.32;
+}
+/* The faint dot grid the bay lights sit on. */
+@utility dotgrid {
+  background-image: radial-gradient(color-mix(in oklab, var(--foreground) 7%, transparent) 1px, transparent 1px);
+  background-size: 12px 12px;
 }
 
 /* Things that appear ease in: a screen fades, an opened row settles into place. Both are

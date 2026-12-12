@@ -1,6 +1,6 @@
 // The app shell: sidebar, header, the current screen, and the queue beside it.
 
-import { Info, ListOrdered, X } from "lucide-react";
+import { ChevronRight, Info, ListOrdered, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,7 @@ import { SidebarInset, SidebarProvider, SidebarTrigger, useSidebar } from "@/com
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { ago } from "../format.js";
+import { ago, approx } from "../format.js";
 import { QUEUE_BESIDE, queueOnScreen } from "../layout.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
 import { AuthorFilterControl } from "./authors";
@@ -28,11 +28,11 @@ import { Queue, queueSummary } from "./queue";
 import { ReplayScreen } from "./replay";
 import { Repos } from "./repos";
 import { RunnerRepos } from "./runner-repos";
-import { Fleet } from "./runners";
+import { BayLights, Fleet } from "./runners";
 import { SettingsScreen } from "./settings";
 import { ShortcutsDialog, useShortcuts } from "./shortcuts";
 import { AppSidebar } from "./sidebar";
-import { type State, saved, setQueueOpen, setWindow, tauri, updateChrome, useStore } from "./store";
+import { type State, saved, setQueueOpen, setScreen, setWindow, tauri, updateChrome, useStore } from "./store";
 import type { Model, WindowKey } from "./types";
 
 function useMedia(query: string) {
@@ -62,7 +62,7 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
     <header
       data-tauri-drag-region
       className={cn(
-        "flex h-12 shrink-0 items-center gap-2 border-b px-4",
+        "flex h-[52px] shrink-0 items-center gap-2 border-b px-4",
         tauri && (state === "collapsed" || isMobile) && "pl-20",
       )}
     >
@@ -80,26 +80,30 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
               settings: "Settings",
             }[s.screen as Exclude<typeof s.screen, `x:${string}`>]}
       </h1>
+      {/* How fresh the screen is: a quiet Live while every source answers on time, then the age in amber, then red. */}
+      {checked > 0 && (
+        <span
+          title={sources.map((x) => `${x.name}: ${ago(x.at, now)}`).join("\n")}
+          className={cn(
+            "ml-1 hidden h-[22px] items-center gap-[7px] rounded-full px-2.5 text-[11.5px] font-medium sm:inline-flex",
+            now - checked > STALE_MS
+              ? "bg-fail/10 text-fail-ink"
+              : now - checked > 45_000
+                ? "bg-run/10 text-run-ink"
+                : "bg-pass/10 text-pass-ink",
+          )}
+        >
+          <i
+            aria-hidden="true"
+            className="size-1.5 rounded-full bg-current shadow-[0_0_0_3px_color-mix(in_oklab,currentColor_20%,transparent)]"
+          />
+          {now - checked > 45_000 ? `updated ${ago(checked, now)}` : "Live"}
+        </span>
+      )}
       <div className="ml-auto flex items-center gap-3">
         {/* Whose jobs the wall shows; the Now and Pull requests screens and the queue follow it. */}
         {m && (s.screen === "now" || s.screen === "prs") && <AuthorFilterControl m={m} value={s.authorFilter} />}
         <PluginSlot name="header" className="flex items-center gap-2" />
-        {/* How fresh the screen is: amber when a poll or two has been missed, red when it is plainly stale. */}
-        {checked > 0 && (
-          <span
-            title={sources.map((x) => `${x.name}: ${ago(x.at, now)}`).join("\n")}
-            className={cn(
-              "hidden text-xs sm:inline",
-              now - checked > STALE_MS
-                ? "font-medium text-fail-ink"
-                : now - checked > 45_000
-                  ? "text-run-ink"
-                  : "text-muted-foreground",
-            )}
-          >
-            updated {ago(checked, now)}
-          </span>
-        )}
         <Button
           variant="outline"
           size="sm"
@@ -118,13 +122,109 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
   );
 }
 
-function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
-  const nodeCount = m.targets.reduce((n, T) => n + T.nodes.length, 0);
+/** The wall's one sentence: how the running jobs are doing, and when a bay comes free. */
+function headline(m: Model, now: number): [string, string] {
+  if (m.loading) return ["Checking GitHub…", "The bays show up in a moment."];
+  const bays = m.targets.flatMap((T) => (T.ok ? T.nodes.flatMap((n) => n.bays) : []));
+  const busy = bays.filter((b) => !b.idle);
+  const free = bays.length - busy.length;
+  const known = busy.filter((b) => Number.isFinite(b.expected) && b.expected > 0);
+  const over = known.filter((b) => now - b.since > b.expected).length;
+  const q = m.queueCount;
+  const queued = q ? `${q} in the queue` : "";
+  if (!busy.length)
+    return [
+      bays.length === 1 ? "The bay is free." : `All ${bays.length} bays are free.`,
+      q ? `${q} job${q === 1 ? " is" : "s are"} about to start.` : "Nothing is waiting.",
+    ];
+  const first = `${busy.length} job${busy.length === 1 ? "" : "s"} ${over ? `running, ${over} over time` : "on track"}${queued ? `, ${queued}` : ""}.`;
+  if (free) return [first, `${free} bay${free === 1 ? " is" : "s are"} free.`];
+  const soonest = Math.min(...known.map((b) => Math.max(0, b.expected - (now - b.since))));
+  return [
+    first,
+    Number.isFinite(soonest)
+      ? `A bay frees ${soonest < 60e3 ? "in under a minute" : `in about ${approx(soonest)}`}.`
+      : "Every bay is busy.",
+  ];
+}
+
+/** The last hour as a row of ticks, one per finished job, with the way to the longer story in Insights. */
+function LastHour({ m, now }: { m: Model; now: number }) {
+  const seen = new Set<number>();
+  const done = m.activeRepos
+    .flatMap((r) => r.jobs)
+    .filter((j) => {
+      const at = Date.parse(j.completedAt ?? "");
+      if (!(now - at < 3600e3) || seen.has(j.id)) return false;
+      seen.add(j.id);
+      return j.kind === "success" || j.kind === "failure" || j.kind === "cancelled";
+    })
+    .sort((a, b) => Date.parse(a.completedAt ?? "") - Date.parse(b.completedAt ?? ""));
+  const passed = done.filter((j) => j.kind === "success").length;
+  const failed = done.filter((j) => j.kind === "failure").length;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t pt-[18px] text-[12.5px]">
+      <span className="cap text-muted-foreground">Last hour</span>
+      {done.length > 0 && (
+        <span className="flex gap-[3px]" role="img" aria-label={`${done.length} jobs finished, ${failed} failed`}>
+          {done.slice(-40).map((j) => (
+            <i
+              key={j.id}
+              title={`${j.repo} · ${j.name}`}
+              className={cn(
+                "h-3.5 w-1.5 rounded-[2px]",
+                j.kind === "success" ? "bg-pass" : j.kind === "failure" ? "bg-fail" : "bg-idle/60",
+              )}
+            />
+          ))}
+        </span>
+      )}
+      <span className="font-mono text-dim">
+        {done.length ? `${passed} passed · ${failed} failed` : "nothing finished"}
+      </span>
+      <button
+        type="button"
+        onClick={() => setScreen("insights")}
+        className="ml-auto flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs text-dim transition-colors hover:bg-accent hover:text-foreground"
+      >
+        Activity and repos are in Insights
+        <ChevronRight aria-hidden="true" className="size-3.5" />
+      </button>
+    </div>
+  );
+}
+
+/** Now answers one question: is everything running as it should, and when does a bay come free? */
+function NowScreen({ m, now }: { m: Model; now: number }) {
+  const [first, second] = headline(m, now);
+  const when = new Date(now);
   return (
     <>
-      <Section title="Runners" note={nodeCount > 1 ? `${nodeCount} nodes` : undefined}>
-        <Fleet m={m} now={now} />
-      </Section>
+      {m.targets.length > 0 && (
+        <div className="flex flex-wrap items-end justify-between gap-7">
+          <div className="grid max-w-[470px] flex-[1_1_340px] gap-2.5">
+            <span className="cap text-run-ink">
+              {when.toLocaleDateString([], { weekday: "long" })} ·{" "}
+              {when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+            </span>
+            <h2 className="text-[28px] leading-[1.12] font-semibold tracking-[-0.035em] text-balance @2xl/main:text-[32px]">
+              {first} <span className="block text-muted-foreground">{second}</span>
+            </h2>
+          </div>
+          <BayLights m={m} now={now} />
+        </div>
+      )}
+      <Fleet m={m} now={now} />
+      {m.targets.length > 0 && <LastHour m={m} now={now} />}
+      <PluginSlot name="now" className="grid gap-7" />
+    </>
+  );
+}
+
+/** What used to sit under the wall: the activity timeline and the repos, now the top of Insights. */
+function ActivitySections({ s, m, now }: { s: State; m: Model; now: number }) {
+  return (
+    <>
       <Section
         title="Activity"
         action={
@@ -159,7 +259,6 @@ function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
       <Section title="Repos" action={<RunnerRepos />}>
         <Repos m={m} now={now} />
       </Section>
-      <PluginSlot name="now" className="grid gap-7" />
     </>
   );
 }
@@ -167,9 +266,9 @@ function NowScreen({ s, m, now }: { s: State; m: Model; now: number }) {
 function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?: () => void }) {
   return (
     <>
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b pr-2 pl-5">
-        <h2 className="text-sm font-semibold">Queue</h2>
-        <span className="truncate text-xs text-muted-foreground">{m ? queueSummary(m) : ""}</span>
+      <div className="flex h-[52px] shrink-0 items-center gap-2 border-b pr-2 pl-5">
+        <h2 className="text-sm font-semibold">Up next</h2>
+        <span className="truncate font-mono text-[11.5px] text-muted-foreground">{m ? queueSummary(m) : ""}</span>
         {/* How to read the queue is a hover away instead of a paragraph that is always on screen. */}
         <Tooltip>
           <TooltipTrigger asChild>
@@ -281,10 +380,13 @@ export function App() {
                 ) : s.screen === "settings" ? (
                   <SettingsScreen m={m} />
                 ) : s.screen === "insights" ? (
-                  <Insights
-                    bays={m?.targets.some((T) => T.ok) ? m.totalSlots : 0}
-                    nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))}
-                  />
+                  <>
+                    {m && <ActivitySections s={s} m={m} now={now} />}
+                    <Insights
+                      bays={m?.targets.some((T) => T.ok) ? m.totalSlots : 0}
+                      nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))}
+                    />
+                  </>
                 ) : s.screen === "replay" ? (
                   m ? (
                     <ReplayScreen s={s} m={m} now={now} />
@@ -304,7 +406,7 @@ export function App() {
                     <PrsLoading />
                   )
                 ) : m ? (
-                  <NowScreen s={s} m={m} now={now} />
+                  <NowScreen m={m} now={now} />
                 ) : (
                   <NowLoading />
                 )}

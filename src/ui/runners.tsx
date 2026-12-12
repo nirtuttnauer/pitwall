@@ -1,11 +1,10 @@
-// Runners: each node with its vitals, and a card for every bay that has a runner in it.
+// Runners as a timing tower: each node with its vitals, and a row for every bay that has a runner in it.
 
-import { Check, ChevronRight, Copy, Server } from "lucide-react";
+import { Check, ChevronRight, Copy } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Progress } from "@/components/ui/progress";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago, approx, clock, dur, pct } from "../format.js";
@@ -87,136 +86,72 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
 
 const BAR: Record<string, string> = { hot: "bg-fail", warm: "bg-run", "": "bg-[var(--series-1)]" };
 
+/** A delta against the best run as a timing screen writes it: +1:13 behind, −1:52 ahead. */
+const signed = (ms: number) => `${ms < 0 ? "−" : "+"}${clock(Math.abs(ms))}`;
+
 /**
- * A node's heading on Now: its name, how many bays are busy, and the way into its machine
- * health. The node's meters live at the bottom of the sidebar, so here a reading only shows when
- * it runs warm or hot, as a word of warning.
+ * A node's heading on Now: its name in mono, then one line of how it is doing, then the way
+ * into its machine health. A reading is only coloured when it runs warm or hot.
  */
 function NodeHeader({ n, target }: { n: NodeInfo; target: string }) {
   const u = n.usage,
     v = n.vitals;
   const temp = Number.isFinite(v?.tempMilliC) ? (v?.tempMilliC ?? NaN) / 1000 : NaN;
   const busy = n.bays.filter((b) => !b.idle).length;
-  const ok = n.ready && n.schedulable;
-  const warnings = [
+  const readings = [
     u && { name: "cpu", tone: level(u.cpuM / n.cpuM, 0.85, 0.95), text: pct(u.cpuM / n.cpuM) },
     u && { name: "mem", tone: level(u.mem / n.mem, 0.8, 0.92), text: pct(u.mem / n.mem) },
-    Number.isFinite(temp) && { name: "temp", tone: level(temp, 65, 75), text: `${Math.round(temp)}°C` },
-  ].filter((w): w is { name: string; tone: string; text: string } => !!w && !!w.tone);
+    Number.isFinite(temp) && { name: "", tone: level(temp, 65, 75), text: `${Math.round(temp)}°C` },
+  ].filter((w): w is { name: string; tone: string; text: string } => !!w);
   return (
-    <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-1.5 text-xs">
-      <span className="flex min-w-0 items-center gap-2">
-        <Server aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-        <h3 className="truncate font-mono text-sm font-semibold">{n.name}</h3>
-        <span className={cn("shrink-0", ok ? "text-muted-foreground" : "font-medium text-fail-ink")}>
-          {!n.ready ? "not ready" : !n.schedulable ? "cordoned" : `${busy} of ${n.bays.length} bays busy`}
-        </span>
+    <div className="flex min-h-7 flex-wrap items-center gap-x-3.5 gap-y-1 px-0.5">
+      <h3 className="truncate font-mono text-[13.5px] font-semibold">{n.name}</h3>
+      <span className="flex min-w-0 flex-wrap gap-x-1.5 font-mono text-[11.5px] text-muted-foreground">
+        {!n.ready ? (
+          <span className="font-medium text-fail-ink">not ready</span>
+        ) : !n.schedulable ? (
+          <span className="font-medium text-fail-ink">cordoned</span>
+        ) : (
+          <span>
+            {busy} of {n.bays.length} bays
+          </span>
+        )}
+        {readings.map((w) => (
+          <span key={w.name || "temp"} className={cn(w.tone && `font-medium ${TONE[w.tone]}`)}>
+            · {w.name} {w.text}
+          </span>
+        ))}
       </span>
-      {warnings.map((w) => (
-        <span key={w.name} className={cn("shrink-0 font-medium tabular-nums", TONE[w.tone])}>
-          {w.name} {w.text}
-        </span>
-      ))}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="ml-auto h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+      <button
+        type="button"
+        className="ml-auto flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs text-dim transition-colors hover:bg-accent hover:text-foreground"
         onClick={() => openMachine(target)}
       >
         Machine health
         <ChevronRight aria-hidden="true" className="size-3.5" />
-      </Button>
+      </button>
     </div>
   );
 }
 
-/**
- * A reading over time as a soft filled area, drawn behind a fact's text. It keeps to the lower
- * part of the cell so the label above stays clear; `top` is the value at the graph's upper
- * edge, and the newest reading is on the right.
- */
-function Spark({ series, top }: { series: number[]; top: number }) {
-  if (series.length < 2 || !(top > 0)) return null;
-  const x = (i: number) => (i / (series.length - 1)) * 100;
-  const y = (v: number) => 100 - Math.min(1, v / top) * 100;
-  const line = series.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(2)} ${y(v).toFixed(2)}`).join(" ");
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 100 100"
-      preserveAspectRatio="none"
-      className="pointer-events-none absolute inset-x-0 bottom-0 -z-10 h-[38%] w-full text-idle"
-    >
-      <path d={`${line} L100 100 L0 100 Z`} fill="currentColor" opacity="0.16" />
-      <path
-        d={line}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        opacity="0.55"
-        vectorEffect="non-scaling-stroke"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
+/** How a finished or running step went against the best run's time for it. */
+function stepTone(s: Step, took: number | null, best: number | null) {
+  if (s.conclusion === "failure") return "bg-fail";
+  if (s.status === "pending" || took === null || s.conclusion === "skipped") return "bg-todo";
+  if (s.status === "in_progress") return best !== null && took <= best ? "bg-pass" : "bg-run";
+  if (best === null) return "bg-pass";
+  if (took < best - 1e3) return "bg-best";
+  return took - best > Math.max(5e3, best * 0.2) ? "bg-run" : "bg-pass";
 }
 
 /**
- * One of the three facts along the bottom of a bay card. fill (0 to 1) draws a hairline
- * meter along the cell's lower edge: how much of something has been used.
+ * A running job's steps as sectors of a lap, drawn in time along one axis (see stepLayout):
+ * steps that ran are as wide as they took, steps to come share the time the job usually has
+ * left. A sector is violet when it beat the best run, green when it kept pace and amber where
+ * it lost time. What the best run still spent on the step in progress is hatched, and its
+ * finish of each step is a faint tick, the last one its finish line.
  */
-function Fact({
-  label,
-  value,
-  note,
-  tone,
-  fill,
-  fillTone = "bg-run",
-  behind,
-}: {
-  label: string;
-  value: React.ReactNode;
-  note?: React.ReactNode;
-  tone?: string;
-  fill?: number;
-  fillTone?: string;
-  behind?: React.ReactNode;
-}) {
-  return (
-    <div className="relative isolate min-w-0 overflow-hidden px-5 py-3">
-      {behind}
-      {Number.isFinite(fill) && (
-        <i
-          aria-hidden="true"
-          className={cn(
-            "absolute bottom-0 left-0 h-1 rounded-r-full transition-[width] duration-1000 ease-linear",
-            fillTone,
-          )}
-          style={{ width: `${Math.round(Math.min(1, Math.max(0, fill ?? 0)) * 100)}%` }}
-        />
-      )}
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className={cn("mt-0.5 truncate text-[15px] leading-tight font-semibold tabular-nums", tone)}>{value}</div>
-      {/* A narrow card cuts the note short; the whole of it is a hover away. */}
-      {note && (
-        <div
-          className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums"
-          title={typeof note === "string" ? note : undefined}
-        >
-          {note}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/**
- * A running job's steps, drawn in time along one axis (see stepLayout): steps that ran are as wide
- * as they took, steps still to come share the time the job typically has left. When the same job
- * has passed before, its fastest run rides along as a ghost: a faint tick where it finished each
- * step, so a step that ends right of its tick is where this run is losing time.
- */
-function StepBar({
+function Track({
   st,
   now,
   left,
@@ -227,34 +162,34 @@ function StepBar({
   left: number | null;
   ghost?: Ghost | null;
 }) {
-  const { total, segments, ticks } = stepLayout(st.steps, now, left, ghost);
+  const { total: base, segments, ticks } = stepLayout(st.steps, now, left, ghost);
+  const cur = st.currentIndex;
+  const c = segments[cur];
+  const extra = c && c.took !== null && c.ghost !== null ? Math.max(0, c.ghost - c.took) : 0;
+  const total = base + extra;
   const pos = (ms: number) => `${((ms / total) * 100).toFixed(3)}%`;
+  const shift = (k: number) => (cur >= 0 && k > cur ? extra : 0);
+  // The head sits where the job is now: the end of the step in progress, or of the last one done.
+  const lastRan = cur >= 0 ? cur : st.steps.findLastIndex((s: Step) => s.status === "completed");
+  const head = lastRan >= 0 ? segments[lastRan].start + segments[lastRan].len : 0;
+  const tone = cur >= 0 ? stepTone(st.steps[cur], c.took, c.ghost) : "bg-run";
+  const headColor = tone === "bg-pass" ? "var(--pass)" : "var(--run)";
   return (
     <div
-      className="relative h-1.5"
+      className="relative h-2.5"
       role="img"
-      aria-label={`Step ${st.currentIndex + 1} of ${st.total}${ticks.length ? ", with the best run's steps marked" : ""}`}
+      aria-label={`Step ${Math.max(cur, lastRan) + 1} of ${st.total}${ticks.length ? ", against its best run" : ""}`}
     >
       {st.steps.map((s: Step, k: number) => {
         const { start, len, took, ghost: best } = segments[k];
-        const slower =
-          took !== null && best !== null && s.status === "completed" && took - best > Math.max(5e3, best * 0.2);
         return (
           <Tooltip key={k}>
             <TooltipTrigger asChild>
               <i
-                style={{ left: pos(start), width: `max(2px, calc(${pos(len)} - 3px))` }}
+                style={{ left: pos(start + shift(k)), width: `max(2px, calc(${pos(len)} - 3px))` }}
                 className={cn(
-                  "absolute inset-y-0 rounded-sm transition-[left,width] duration-1000 ease-linear",
-                  s.status === "in_progress"
-                    ? "animate-pulse bg-run"
-                    : s.conclusion === "failure"
-                      ? "bg-fail"
-                      : s.status === "completed"
-                        ? slower
-                          ? "bg-run/70 ring-1 ring-fail/60 ring-inset"
-                          : "bg-run/70"
-                        : "bg-run/15",
+                  "absolute inset-y-0 rounded-[3px] transition-[left,width] duration-1000 ease-linear",
+                  stepTone(s, took, best),
                 )}
               />
             </TooltipTrigger>
@@ -276,25 +211,45 @@ function StepBar({
           </Tooltip>
         );
       })}
-      {/* The ghost: where the best run had finished each step. The last tick is its finish line. */}
+      {extra > 0 && (
+        <i
+          aria-hidden="true"
+          style={{ left: pos(head), width: `max(2px, calc(${pos(extra)} - 3px))` }}
+          className={cn(
+            "hatch absolute inset-y-0 rounded-[3px] transition-[left,width] duration-1000 ease-linear",
+            tone === "bg-pass" ? "text-pass" : "text-run",
+          )}
+        />
+      )}
       {ticks.map((t, n) => (
         <i
           key={`g${t.index}`}
           aria-hidden="true"
           data-ghost-tick
-          style={{ left: `calc(${pos(t.at)} - 2px)` }}
+          style={{ left: `calc(${pos(t.at)} - 1px)` }}
           className={cn(
-            "pointer-events-none absolute -top-1 -bottom-1 w-px rounded-full transition-[left] duration-1000 ease-linear",
-            n === ticks.length - 1 ? "bg-foreground/55" : "bg-foreground/30",
+            "pointer-events-none absolute w-0.5 rounded-full bg-ghost transition-[left] duration-1000 ease-linear",
+            n === ticks.length - 1 ? "-top-[5px] -bottom-[5px]" : "top-0.5 bottom-0.5 opacity-60",
           )}
         />
       ))}
+      {lastRan >= 0 && (
+        <i
+          aria-hidden="true"
+          style={{
+            left: `calc(${pos(head)} - 2px)`,
+            background: headColor,
+            boxShadow: `0 0 0 3px color-mix(in oklab, ${headColor} 22%, transparent), 0 0 14px ${headColor}`,
+          }}
+          className="pointer-events-none absolute -top-1 h-[18px] w-1 rounded-[2px] transition-[left] duration-1000 ease-linear"
+        />
+      )}
     </div>
   );
 }
 
-/** How this run compares with its ghost so far, as one short phrase with the details on hover. */
-function GhostGap({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepInfo>>; now: number; ghost: Ghost }) {
+/** How this run stands against its best so far, as a timing screen's delta, with the story on hover. */
+function Delta({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepInfo>>; now: number; ghost: Ghost }) {
   const gap = ghostGap(st.steps, now, ghost);
   if (!gap) return null;
   const behind = gap.ms >= 1e3;
@@ -306,20 +261,18 @@ function GhostGap({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepIn
         <span
           data-ghost-gap
           className={cn(
-            "ml-auto shrink-0 pl-2 tabular-nums",
-            behind && gap.ms > Math.max(30e3, ghost.ms * 0.1)
-              ? "font-medium text-foreground/85"
-              : ahead
-                ? "text-pass-ink"
-                : undefined,
+            "shrink-0 rounded-md px-[7px] py-[3px] font-mono text-[12.5px] font-medium",
+            behind ? "bg-run/12 text-run-ink" : ahead ? "bg-pass/12 text-pass-ink" : "bg-secondary text-dim",
           )}
         >
-          {behind ? `${dur(gap.ms)} behind best` : ahead ? `${dur(-gap.ms)} ahead of best` : "level with best"}
+          <span className="sr-only">{behind ? "behind best by " : ahead ? "ahead of best by " : ""}</span>
+          {behind || ahead ? signed(gap.ms) : "level"}
         </span>
       </TooltipTrigger>
       <TooltipContent className="max-w-72">
-        Racing the fastest passing run{ghost.sameBranch ? " on this branch" : ` (on ${ghost.branch})`}: {dur(ghost.ms)},{" "}
-        {when}. The ticks on the bar mark where it finished each step.
+        {behind ? `${dur(gap.ms)} behind` : ahead ? `${dur(-gap.ms)} ahead of` : "Level with"} the fastest passing run
+        {ghost.sameBranch ? " on this branch" : ` (on ${ghost.branch})`}: {dur(ghost.ms)}, {when}. The ticks on the
+        track mark where it finished each step.
         {gap.worst && (
           <>
             {" "}
@@ -331,10 +284,6 @@ function GhostGap({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepIn
   );
 }
 
-/**
- * A bay with a runner in it. It reads top to bottom as three answers: whose job this is,
- * how far along it is, and when the bay will be free.
- */
 /** A quiet button that copies a shell command; the command itself is in its tooltip. */
 function CopyCommand({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -366,7 +315,7 @@ function CopyCommand({ text, label }: { text: string; label: string }) {
 
 /**
  * A bay whose runner pod has no job yet. Usually that lasts seconds; when it lasts minutes the
- * card says so in one line and offers the command that shows why.
+ * row says so in one line and offers the command that shows why.
  */
 function StartingBody({ b, T }: { b: Bay; T: Target }) {
   const waitingHere = T.queue.filter((q) => q.job.repo === b.repo).length;
@@ -375,15 +324,15 @@ function StartingBody({ b, T }: { b: Bay; T: Target }) {
   const named = pod?.namespace && pod.name;
   if (!b.stuck)
     return (
-      <div className="grid gap-2">
-        <Progress value={0} className="h-1.5 animate-pulse bg-run/15 [&>div]:bg-run" />
-        <span className="text-[13px] text-muted-foreground">
+      <div className="grid gap-2.5">
+        <div className="h-2.5 animate-pulse rounded-[3px] bg-todo" />
+        <span className="text-[12.5px] text-muted-foreground">
           {pending ? "Pulling its image or waiting for the node" : "Picking up a job"}
         </span>
       </div>
     );
   return (
-    <div className="flex min-h-7 items-center gap-3 border-t border-dashed pt-3 text-[13px] text-muted-foreground">
+    <div className="flex min-h-7 items-center gap-3 text-[12.5px] text-dim">
       <span className="min-w-0 flex-1">
         {pending
           ? "Its pod is still starting."
@@ -404,21 +353,11 @@ function StartingBody({ b, T }: { b: Bay; T: Target }) {
   );
 }
 
-function BayCard({
-  b,
-  i,
-  T,
-  loading,
-  now,
-  reservedM,
-}: {
-  b: Bay;
-  i: number;
-  T: Target;
-  loading: boolean;
-  now: number;
-  reservedM: number;
-}) {
+/**
+ * One busy bay as a line on a timing tower: the bay, whose job it is, its delta to the best
+ * run and its clock; under that, the job's steps as a lap, and when the bay should be free.
+ */
+function BayRow({ b, i, T, loading, now }: { b: Bay; i: number; T: Target; loading: boolean; now: number }) {
   const j = b.job;
   const st = j ? stepInfo(j) : null;
   const elapsed = now - b.since;
@@ -426,154 +365,141 @@ function BayCard({
   const over = known && elapsed > b.expected;
   const left = b.expected - elapsed;
   const u = b.pod?.usage;
-  // How long the step in progress has been going, when GitHub says when it began.
-  const stepAt = st && st.currentIndex >= 0 ? Date.parse(st.steps[st.currentIndex].at ?? "") : NaN;
   const started = new Date(b.since).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const nextStep = st && st.currentIndex >= 0 ? (st.steps[st.currentIndex + 1] as Step | undefined) : undefined;
   return (
-    <Card
-      className={cn("gap-0 overflow-hidden py-0 transition-opacity", b.muted && "opacity-45")}
+    <article
+      className={cn("grid gap-3.5 border-b px-5 pt-[18px] pb-4 transition-opacity", b.muted && "opacity-45")}
       title={b.muted ? "Not by the authors the wall is filtered to" : undefined}
     >
-      <div className="grid gap-3.5 px-5 pt-4 pb-5">
-        {/* Whose: bay, repo, pull request; the two actions sit quietly on the right. */}
-        <div className="flex h-6 items-center gap-2 text-xs text-muted-foreground">
-          <i
-            className={cn("size-1.5 shrink-0 rounded-full bg-run", b.stuck ? "ring-2 ring-run/30" : "animate-pulse")}
-            aria-hidden="true"
-          />
-          <span className="shrink-0 font-semibold tracking-wider uppercase">Bay {i + 1}</span>
-          <span className="shrink-0 font-medium text-foreground">{b.repo}</span>
-          {j && <ChangeChip job={j} className="-mx-1" />}
-          {j && <AuthorChip job={j} className="ml-1" />}
-          {j && (
-            <span className="-mr-2 ml-auto flex shrink-0 items-center has-[[data-armed]]:mr-0">
-              {j.runner && <ActionButton action="log" job={j} icon />}
-              <ActionButton action="cancelRun" job={j} icon />
-            </span>
-          )}
-        </div>
-        <div className="min-w-0">
-          <h3 className="truncate text-xl leading-tight font-semibold tracking-tight">
+      <div className="grid grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 @2xl/main:grid-cols-[34px_minmax(0,1fr)_auto_auto]">
+        <span
+          title={
+            u
+              ? `Using ${(u.cpuM / 1000).toFixed(2)} cores and ${(u.mem / 2 ** 30).toFixed(1)} GB · up since ${started}`
+              : `Up since ${started}`
+          }
+          className="grid size-[34px] place-items-center rounded-[9px] border bg-well font-mono text-[13px] font-semibold text-dim"
+        >
+          <span className="sr-only">Bay </span>
+          {i + 1}
+        </span>
+        <div className="grid min-w-0 gap-1">
+          <div className="flex min-w-0 items-center gap-2">
+            <h3 className="min-w-0 truncate text-base leading-tight font-semibold tracking-[-0.015em]">
+              {j ? (
+                <ExtLink href={j.url}>{j.name}</ExtLink>
+              ) : (
+                <span className={b.stuck ? undefined : "text-muted-foreground"}>
+                  {loading
+                    ? "Loading job…"
+                    : b.stuck
+                      ? `No job for ${approx(now - b.since)}`
+                      : b.pod?.phase === "Pending"
+                        ? "Starting runner…"
+                        : "Waiting for a job…"}
+                </span>
+              )}
+            </h3>
+            {j && <AuthorChip job={j} />}
+          </div>
+          <div className="flex min-w-0 items-center font-mono text-[11.5px] text-muted-foreground">
+            <span className="shrink-0">{b.repo}</span>
             {j ? (
-              <ExtLink href={j.url}>{j.name}</ExtLink>
+              <>
+                <span className="px-1.5">·</span>
+                <ChangeChip job={j} className="-mx-1 text-[11.5px]" />
+                <span className="ml-2 hidden min-w-0 truncate font-sans @3xl/main:inline" title={j.title}>
+                  {j.title}
+                </span>
+              </>
             ) : (
-              <span className={b.stuck ? undefined : "text-muted-foreground"}>
-                {loading
-                  ? "Loading job…"
-                  : b.stuck
-                    ? `No job for ${approx(now - b.since)}`
-                    : b.pod?.phase === "Pending"
-                      ? "Starting runner…"
-                      : "Waiting for a job…"}
-              </span>
+              b.pod?.name && <span className="ml-2 truncate">{b.pod.name}</span>
             )}
-          </h3>
-          <p className={cn("mt-1 truncate text-[13px] text-muted-foreground", !j && "font-mono text-xs")}>
-            {j ? j.title : b.pod?.name}
-          </p>
+          </div>
         </div>
-        {/* How far: steps are the truest progress; without them, elapsed against the typical run. */}
+        <div className="flex items-baseline gap-3.5">
+          {st && b.ghost && <Delta st={st} now={now} ghost={b.ghost} />}
+          <span
+            className="font-mono text-2xl leading-none font-medium tracking-[-0.04em] @2xl/main:text-[30px]"
+            title={`Running since ${started}`}
+          >
+            {clock(elapsed)}
+          </span>
+        </div>
+        {j && (
+          <span className="col-span-3 -my-1 flex justify-end has-[[data-armed]]:mr-0 @2xl/main:col-span-1 @2xl/main:-mr-2">
+            {j.runner && <ActionButton action="log" job={j} icon />}
+            <ActionButton action="cancelRun" job={j} icon />
+          </span>
+        )}
+      </div>
+      <div className="grid gap-2.5 @2xl/main:pl-[50px]">
         {!j && !loading ? (
           <StartingBody b={b} T={T} />
         ) : (
-          <div className="grid gap-2">
+          <>
             {st ? (
-              <StepBar st={st} now={now} left={known ? Math.max(0, left) : null} ghost={b.ghost} />
+              <Track st={st} now={now} left={known ? Math.max(0, left) : null} ghost={b.ghost} />
             ) : (
-              <Progress
-                value={known ? Math.min(100, (elapsed / b.expected) * 100) : 0}
-                className={cn("h-1.5 bg-run/15 [&>div]:bg-run", !known && "animate-pulse")}
-              />
+              <div className="relative h-2.5 overflow-hidden rounded-[3px] bg-todo">
+                <i
+                  className={cn("absolute inset-y-0 left-0 rounded-[3px] bg-run", !known && "animate-pulse")}
+                  style={{ width: `${known ? Math.min(100, (elapsed / b.expected) * 100) : 0}%` }}
+                />
+              </div>
             )}
-            <div className="flex min-w-0 items-baseline gap-2 text-[13px] whitespace-nowrap">
-              {st?.current ? (
-                <>
-                  <span className="shrink-0 text-run-ink tabular-nums">
-                    Step {st.currentIndex + 1} of {st.total}
-                  </span>
-                  <span className="truncate">{st.current}</span>
-                  {Number.isFinite(stepAt) && (
-                    <span
-                      className="ml-auto shrink-0 pl-2 text-xs text-muted-foreground tabular-nums"
-                      title="How long this step has been running"
-                    >
-                      {clock(now - stepAt)}
+            <div className="flex min-w-0 items-baseline justify-between gap-3 text-[12.5px] whitespace-nowrap">
+              <span className="min-w-0 truncate text-dim">
+                {st?.current ? (
+                  <>
+                    <span className="font-medium text-foreground">
+                      Step {st.currentIndex + 1} of {st.total}
+                    </span>{" "}
+                    {st.current}
+                    <span className="text-muted-foreground">
+                      {" · "}
+                      {nextStep ? <>next: {nextStep.name}</> : "the last step"}
                     </span>
-                  )}
-                </>
-              ) : (
-                <span className="text-muted-foreground">
-                  {!j ? "Picking up a job" : st && st.done > 0 ? "Between steps" : "Waiting for its first step"}
-                </span>
-              )}
-            </div>
-            {(st?.current || (st && b.ghost)) && (
-              <p className="-mt-1 flex min-w-0 text-xs whitespace-nowrap text-muted-foreground">
-                {st?.current && (
-                  <span className="truncate">{nextStep ? <>then {nextStep.name}</> : "the last step"}</span>
+                  </>
+                ) : (
+                  <span className="text-muted-foreground">
+                    {!j ? "Picking up a job" : st && st.done > 0 ? "Between steps" : "Waiting for its first step"}
+                  </span>
                 )}
-                {st && b.ghost && <GhostGap st={st} now={now} ghost={b.ghost} />}
-              </p>
-            )}
-          </div>
+              </span>
+              <span className="shrink-0 font-mono text-dim">
+                {!known ? (
+                  <span className="text-muted-foreground">no history yet</span>
+                ) : over ? (
+                  <span className="text-fail-ink">
+                    over by {approx(elapsed - b.expected)}
+                    <span className="text-muted-foreground"> · usually {approx(b.expected)}</span>
+                  </span>
+                ) : (
+                  <>
+                    {left < 60e3 ? "under a minute" : `~${approx(left)}`} left
+                    <span className="text-muted-foreground"> · usually {approx(b.expected)}</span>
+                  </>
+                )}
+              </span>
+            </div>
+          </>
         )}
       </div>
-      {/* When: how long it has run, how long it should still take, and what it is using. */}
-      <div className="grid grid-cols-3 divide-x border-t bg-muted/40">
-        <Fact
-          label={j ? "Running for" : "Up for"}
-          value={<span className="font-mono font-medium">{clock(elapsed)}</span>}
-          tone={j ? "text-run-ink" : undefined}
-          note={`since ${started}`}
-        />
-        {!j ? (
-          <Fact
-            label="Waiting"
-            value={(() => {
-              const n = T.queue.filter((q) => q.job.repo === b.repo).length;
-              return n ? `${n} job${n === 1 ? "" : "s"}` : "none";
-            })()}
-            note={b.pod?.phase === "Pending" ? "pod starting" : `for ${b.repo}`}
-          />
-        ) : (
-          <Fact
-            label={over ? "Over typical by" : "Time left"}
-            tone={over ? "text-fail-ink" : undefined}
-            fill={known ? elapsed / b.expected : undefined}
-            fillTone={over ? "bg-fail" : "bg-run"}
-            value={
-              !known ? "—" : over ? approx(elapsed - b.expected) : left < 60e3 ? "under a minute" : `~${approx(left)}`
-            }
-            note={known ? `typically ${approx(b.expected)}` : "no history yet"}
-          />
-        )}
-        <Fact
-          label="Using now"
-          value={u ? `${(u.cpuM / 1000).toFixed(2)} cores` : "—"}
-          note={
-            u
-              ? reservedM > 0
-                ? `of ${(reservedM / 1000).toFixed(1)} reserved`
-                : `${(u.mem / 2 ** 30).toFixed(1)} GB memory`
-              : undefined
-          }
-          // Behind it: the pod's CPU since Pitwall first saw it, against what it reserves (or its own peak).
-          behind={
-            u?.cpuSeries && (
-              <Spark series={u.cpuSeries} top={Math.max(reservedM > 0 ? reservedM : 0, ...u.cpuSeries) * 1.08} />
-            )
-          }
-          fill={u && reservedM > 0 && (u.cpuSeries?.length ?? 0) < 2 ? u.cpuM / reservedM : undefined}
-          fillTone="bg-idle"
-        />
-      </div>
-    </Card>
+    </article>
   );
 }
 
+/** "Bay 3" or "Bays 2–6" or "Bays 1, 3": the free bays of a node, named as briefly as they can be. */
+function bayNames(list: number[]) {
+  if (list.length === 1) return `Bay ${list[0]}`;
+  const run = list.every((x, k) => k === 0 || x === list[k - 1] + 1);
+  return run ? `Bays ${list[0]}–${list.at(-1)}` : `Bays ${list.join(", ")}`;
+}
+
 /**
- * A node with nothing running. One calm card that confirms it at a glance: the bays are
+ * A node with nothing running. One calm panel that confirms it at a glance: the bays are
  * free, how the last job went, and what is next.
  */
 function IdleCard({
@@ -596,17 +522,11 @@ function IdleCard({
   const waitingJobs = next ? T.queue.filter((q) => q.job.runId === next.job.runId).length : 0;
   const free = bays === 1 ? "The bay is free" : bays === 2 ? "Both bays are free" : `All ${bays} bays are free`;
   return (
-    <Card className="gap-0 overflow-hidden py-0">
-      <div className="grid gap-1 px-5 py-5">
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <i
-            className={cn("size-1.5 shrink-0 rounded-full", blocked ? "animate-pulse bg-run" : "bg-idle/60")}
-            aria-hidden="true"
-          />
-          <span className="font-semibold tracking-wider uppercase">
-            {nodes > 1 ? `${bays} bays on ${nodes} nodes` : bays === 1 ? "Bay 1" : `Bays 1 to ${bays}`}
-          </span>
-        </div>
+    <div className="grid overflow-hidden rounded-[14px] border bg-card shadow-lift @xl/main:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="grid gap-1.5 px-5 py-5">
+        <span className={cn("cap", blocked ? "text-run-ink" : "text-muted-foreground")}>
+          {nodes > 1 ? `${bays} bays on ${nodes} nodes` : bays === 1 ? "Bay 1" : `Bays 1–${bays}`}
+        </span>
         <h3 className="text-xl leading-tight font-semibold tracking-tight">{blocked ? "Waiting for CPU" : free}</h3>
         <p className="text-[13px] text-muted-foreground">
           {blocked
@@ -618,41 +538,43 @@ function IdleCard({
                 : "New jobs start as soon as they are queued."}
         </p>
       </div>
-      <div className="grid grid-cols-2 divide-x border-t bg-muted/40">
-        <Fact
-          label="Last finished"
-          value={
-            last ? (
-              <span className={cn((last.kind === "success" || last.kind === "failure") && KIND_INK[last.kind])}>
-                {label(last.kind)}
-              </span>
-            ) : (
-              "—"
-            )
-          }
-          note={
-            last
+      <dl className="grid grid-cols-2 divide-x border-t bg-well/60 @xl/main:border-t-0 @xl/main:border-l">
+        <div className="grid min-w-0 content-center gap-0.5 px-5 py-4">
+          <dt className="cap text-muted-foreground">Last finished</dt>
+          <dd
+            className={cn(
+              "truncate text-[15px] font-semibold",
+              last && (last.kind === "success" || last.kind === "failure") && KIND_INK[last.kind],
+            )}
+          >
+            {last ? label(last.kind) : "—"}
+          </dd>
+          <dd className="truncate text-[11.5px] text-muted-foreground">
+            {last
               ? `${last.repo} · ${last.name}, ${ago(Date.parse(last.completedAt ?? ""), now)}`
               : m.loading
                 ? "loading…"
-                : "nothing yet"
-          }
-        />
-        <Fact
-          label="Next"
-          value={next ? startsIn(next, now, false) : "Nothing waiting"}
-          note={
-            next
-              ? `${next.job.repo} ${next.job.pr ? `#${next.job.pr}` : next.job.branch} · ${waitingJobs} job${waitingJobs === 1 ? "" : "s"}`
-              : undefined
-          }
-        />
-      </div>
-    </Card>
+                : "nothing yet"}
+          </dd>
+        </div>
+        <div className="grid min-w-0 content-center gap-0.5 px-5 py-4">
+          <dt className="cap text-muted-foreground">Next</dt>
+          <dd className="truncate text-[15px] font-semibold">
+            {next ? startsIn(next, now, false) : "Nothing waiting"}
+          </dd>
+          {next && (
+            <dd className="truncate text-[11.5px] text-muted-foreground">
+              {next.job.repo} {next.job.pr ? `#${next.job.pr}` : next.job.branch} · {waitingJobs} job
+              {waitingJobs === 1 ? "" : "s"}
+            </dd>
+          )}
+        </div>
+      </dl>
+    </div>
   );
 }
 
-/** Busy bays are cards; free ones are a quiet row of chips, so running work dominates. */
+/** A node's busy bays as rows of one panel, with its free bays as a quiet line at the foot. */
 function NodeBays({ n, T, m, now }: { n: NodeInfo; T: Target; m: Model; now: number }) {
   if (!n.bays.length)
     return <p className="py-3 text-sm text-muted-foreground">No bays: this node isn't taking runner pods.</p>;
@@ -661,39 +583,78 @@ function NodeBays({ n, T, m, now }: { n: NodeInfo; T: Target; m: Model; now: num
     free = all.filter((x) => x.b.idle);
   // A runner pod the scheduler can't place yet means a "free" bay is really waiting for CPU.
   const blocked = T.waiting.length > 0;
-  const lastDone = free[0]?.b.lastDone;
   if (!busy.length) return <IdleCard bays={n.bays.length} T={T} m={m} now={now} blocked={blocked} />;
   return (
-    <>
-      {busy.length > 0 && (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(340px,1fr))] gap-4">
-          {busy.map((x) => (
-            <BayCard key={x.i} b={x.b} i={x.i} T={T} loading={m.loading} now={now} reservedM={T.runnerCpuM} />
-          ))}
-        </div>
-      )}
+    <div className="overflow-hidden rounded-[14px] border bg-card shadow-lift [&>article:last-child]:border-b-0">
+      {busy.map((x) => (
+        <BayRow key={x.i} b={x.b} i={x.i} T={T} loading={m.loading} now={now} />
+      ))}
       {free.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          <span className={cn("mr-1 font-semibold", blocked ? "text-run-ink" : "text-foreground/80")}>
-            {blocked ? "Waiting for CPU" : free.length === n.bays.length ? "All free" : "Free"}
+        <div className="flex items-center gap-2.5 border-t bg-well/60 px-5 py-[11px] text-[12.5px] text-dim">
+          <i
+            aria-hidden="true"
+            className={cn("size-1.5 shrink-0 rounded-full border-[1.5px]", blocked ? "border-run" : "border-pass")}
+          />
+          <span className="font-medium text-foreground">{bayNames(free.map((x) => x.i + 1))}</span>
+          <span className="truncate text-muted-foreground">
+            {blocked
+              ? "waiting for a running pod to free its reserved CPU"
+              : free.length === 1
+                ? "free, ready for the next job"
+                : "free, ready for the next jobs"}
           </span>
-          {free.map((x) => (
-            <Badge
-              key={x.i}
-              variant="outline"
-              className={cn("border-dashed font-normal text-muted-foreground", blocked && "border-run/50")}
-            >
-              Bay {x.i + 1}
-            </Badge>
-          ))}
-          {blocked ? (
-            <span className="ml-1.5">a runner is queued and starts once a running pod frees its reserved CPU</span>
-          ) : !busy.length && Number.isFinite(lastDone) ? (
-            <span className="ml-1.5">last job finished {ago(lastDone, now)}</span>
-          ) : null}
         </div>
       )}
-    </>
+    </div>
+  );
+}
+
+/**
+ * Every bay at a glance, as lights on a panel: each one fills as its job runs, amber while it is
+ * on time and red once it runs past its usual time. Free bays stay dark.
+ */
+export function BayLights({ m, now }: { m: Model; now: number }) {
+  const nodes = m.targets.filter((T) => T.ok).flatMap((T) => T.nodes.filter((n) => n.bays.length));
+  if (!nodes.length) return null;
+  return (
+    <div
+      role="img"
+      aria-label={`${m.runningCount} of ${m.totalSlots} bays busy`}
+      className="dotgrid flex shrink-0 flex-wrap items-end gap-[22px] rounded-[14px] border bg-well px-[18px] pt-3.5 pb-3"
+    >
+      {nodes.map((n) => (
+        <div key={n.name} className="grid gap-2">
+          <div className="flex gap-[5px]">
+            {n.bays.map((b, k) => {
+              const elapsed = now - b.since;
+              const known = Number.isFinite(b.expected) && b.expected > 0;
+              const fill = b.idle ? 0 : known ? Math.min(1, elapsed / b.expected) : 0.5;
+              const over = !b.idle && known && elapsed > b.expected;
+              const color = over ? "var(--fail)" : "var(--run)";
+              return (
+                <span
+                  key={k}
+                  title={`Bay ${k + 1}: ${b.idle ? "free" : (b.job?.name ?? "starting")}`}
+                  className="relative h-11 w-[22px] overflow-hidden rounded-md border bg-card"
+                >
+                  {!b.idle && (
+                    <i
+                      className="absolute inset-x-0 bottom-0 transition-[height] duration-1000 ease-linear"
+                      style={{
+                        height: `${Math.max(8, fill * 100)}%`,
+                        background: color,
+                        boxShadow: `0 0 10px color-mix(in oklab, ${color} 30%, transparent)`,
+                      }}
+                    />
+                  )}
+                </span>
+              );
+            })}
+          </div>
+          <span className="font-mono text-[11px] text-muted-foreground">{n.name}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -769,7 +730,7 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
           )}
           {(T.ok || T.lastOkAt) && (
             // Last known picture while the target is unreachable: shown, but faded so it doesn't pass for live.
-            <div className={cn("grid gap-3", !T.ok && "opacity-55 saturate-50")} aria-hidden={!T.ok || undefined}>
+            <div className={cn("grid gap-7", !T.ok && "opacity-55 saturate-50")} aria-hidden={!T.ok || undefined}>
               {/* With every node idle, one card speaks for the whole target; the last job and the next are the same for all of them. */}
               {T.nodes.length > 1 && T.slots > 0 && T.nodes.every((n) => n.bays.every((b) => b.idle)) ? (
                 <IdleCard
@@ -781,11 +742,11 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
                   blocked={T.waiting.length > 0}
                 />
               ) : (
-                T.nodes.map((n, k) => (
-                  <div key={n.name} className={cn("grid gap-3", k > 0 && "border-t border-dashed pt-4")}>
+                T.nodes.map((n) => (
+                  <section key={n.name} aria-label={n.name} className="grid gap-2.5">
                     <NodeHeader n={n} target={T.id} />
                     <NodeBays n={n} T={T} m={m} now={now} />
-                  </div>
+                  </section>
                 ))
               )}
               {T.waiting.length > 0 && (
