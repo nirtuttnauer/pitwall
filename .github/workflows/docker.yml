@@ -24,7 +24,7 @@ permissions:
   packages: write
 
 concurrency:
-  group: docker-${{ github.ref }}
+  group: docker-${{ inputs.tag || github.ref }}
   cancel-in-progress: true
 
 jobs:
