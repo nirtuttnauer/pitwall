@@ -4,12 +4,11 @@
 import { ChevronDown, ChevronLeft, ChevronRight, Link2, Pause, Play, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { clock, dur, hourLabel, timeLabel } from "../format.js";
-import { KIND_FILL, Legend, Section } from "./bits";
+import { KIND_FILL } from "./bits";
 import {
   advance,
   dayStart,
@@ -29,11 +28,13 @@ import type { Model } from "./types";
 
 const MIN = 60_000;
 
+const dateName = (day: number) =>
+  new Date(day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 const dayName = (day: number, now: number) => {
   const today = dayStart(now);
   if (day === today) return "Today";
   if (day === dayStart(today - 1)) return "Yesterday";
-  return new Date(day).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  return dateName(day);
 };
 
 // Spelled out in full so Tailwind sees every class.
@@ -51,64 +52,57 @@ const WORD: Record<ReplayJob["kind"], string> = {
   skipped: "Skipped",
 };
 
-/** One bay at the playhead: what is in it and how far along, or how the last job just went. */
-function BayTile({ b, t }: { b: ReplayBay; t: number }) {
-  const j = b.job;
-  if (!j)
-    return (
-      <div className="grid h-[104px] content-between rounded-lg border border-dashed px-3.5 py-3 text-muted-foreground">
-        <span className="flex items-center gap-2 text-[11px] font-semibold tracking-wider uppercase">
-          <i aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-foreground/15" />
-          Bay {b.lane + 1}
-        </span>
-        <span className="text-xs text-muted-foreground/70">Free</span>
-      </div>
-    );
+/** One busy bay at the playhead, as a row like Now's: the job, how far along, and its clock. */
+function WallRow({ b, t }: { b: ReplayBay; t: number }) {
+  const j = b.job as ReplayJob;
   const running = b.state === "running";
   const tone = running ? "run" : j.kind === "success" ? "pass" : j.kind === "failure" ? "fail" : "idle";
   const c = TONE[tone];
+  const done = Math.min(1, Math.max(0, b.progress));
   return (
-    <div
-      className={cn(
-        "grid h-[104px] content-between gap-1 overflow-hidden rounded-lg border px-3.5 py-3 transition-colors duration-300",
-        tone === "run" && "border-run/40 bg-run/5",
-        tone === "pass" && "border-pass/40 bg-pass/10",
-        tone === "fail" && "border-fail/50 bg-fail/10",
-        tone === "idle" && "bg-muted/50",
-      )}
-    >
-      <div className="flex items-center gap-2 text-[11px]">
-        <i aria-hidden="true" className={cn("size-1.5 shrink-0 rounded-full", c.dot, running && "animate-pulse")} />
-        <span className="font-semibold tracking-wider text-muted-foreground uppercase">Bay {b.lane + 1}</span>
-        <span className="ml-auto truncate font-mono text-muted-foreground">{j.branch}</span>
+    <div className="grid grid-cols-[48px_minmax(0,1fr)_64px] items-center gap-x-4 gap-y-2 border-b px-[18px] py-[13px] @2xl/main:grid-cols-[48px_minmax(0,1fr)_minmax(0,1fr)_64px]">
+      <span className="font-mono text-xs text-muted-foreground">BAY {b.lane + 1}</span>
+      <div className="grid min-w-0 gap-[3px]">
+        <span className="truncate text-sm font-semibold">{j.name}</span>
+        <span className="truncate font-mono text-[11.5px] text-muted-foreground">
+          {j.repo} · {j.branch}
+        </span>
       </div>
-      <div className="min-w-0">
-        <div className="truncate text-sm leading-tight font-semibold">{j.name}</div>
-        <div className="truncate text-xs text-muted-foreground">{j.repo}</div>
+      <div className="col-span-3 col-start-1 grid gap-1 @2xl/main:col-span-1 @2xl/main:col-start-auto">
+        {running ? (
+          <div className="relative flex h-2 gap-[3px]" aria-hidden="true">
+            <i className={cn("rounded-[3px]", c.bar)} style={{ flex: done }} />
+            <i className="hatch rounded-[3px] text-idle" style={{ flex: 1 - done }} />
+            <i
+              className="absolute -top-1 h-4 w-1 rounded-[2px] bg-run shadow-[0_0_12px_var(--run)]"
+              style={{ left: `calc(${(done * 100).toFixed(2)}% - 2px)` }}
+            />
+          </div>
+        ) : (
+          <span className={cn("truncate text-xs font-medium", c.ink)}>
+            {WORD[j.kind]}
+            {j.kind === "failure" && j.failed ? ` at ${j.failed}` : ""}
+          </span>
+        )}
       </div>
-      <div className="grid gap-1">
-        <div className={cn("h-1 overflow-hidden rounded-full", c.track)}>
-          <div className={cn("h-full rounded-full", c.bar)} style={{ width: `${Math.min(1, b.progress) * 100}%` }} />
-        </div>
-        <div className="flex justify-between gap-2 text-[11px] tabular-nums">
-          {running ? (
-            <>
-              <span className="text-run-ink">running {clock(b.elapsed)}</span>
-              <span className="text-muted-foreground">of {dur((j.completed ?? t) - (j.started ?? t))}</span>
-            </>
-          ) : (
-            <>
-              <span className={cn("min-w-0 truncate font-medium", c.ink)}>
-                {WORD[j.kind]}
-                {j.kind === "failure" && j.failed ? ` at ${j.failed}` : ""}
-              </span>
-              <span className="shrink-0 text-muted-foreground">{dur(b.elapsed)}</span>
-            </>
-          )}
-        </div>
-      </div>
+      <span
+        className={cn(
+          "row-start-1 text-right font-mono text-[15px] col-start-3 @2xl/main:col-start-4",
+          running ? "text-foreground" : "text-muted-foreground",
+        )}
+        title={running ? `of ${dur((j.completed ?? t) - (j.started ?? t))}` : undefined}
+      >
+        {clock(b.elapsed)}
+      </span>
     </div>
   );
+}
+
+/** "Bay 3", "Bays 5–9" or "Bays 1, 4": free bays named as briefly as they can be. */
+function freeNames(list: number[]) {
+  if (list.length === 1) return `Bay ${list[0]}`;
+  const run = list.every((x, k) => k === 0 || x === list[k - 1] + 1);
+  return run ? `Bays ${list[0]}–${list.at(-1)}` : `Bays ${list.join(", ")}`;
 }
 
 /**
@@ -131,10 +125,11 @@ function Scrubber({
   const n = rp.depth.length;
   const top = Math.max(1, maxBays, ...rp.depth);
   const x = (i: number) => ((i + 0.5) / n) * 1000;
-  const y = (v: number) => 56 - (v / top) * 52;
+  const y = (v: number) => 118 - (v / top) * 108;
   const area = (series: number[]) =>
-    `M0,56 ${series.map((v, i) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")} L1000,56 Z`;
-  const line = rp.depth.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    `M0,118 ${series.map((v, i) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")} L1000,118 Z`;
+  const path = (series: number[]) =>
+    series.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
   const step = W > 12 * 3600e3 ? 3 * 3600e3 : 3600e3;
   const hours: number[] = [];
   for (let h = Math.ceil(rp.from / step) * step; h < rp.to; h += step) hours.push(h);
@@ -168,22 +163,39 @@ function Scrubber({
           </Tooltip>
         ))}
       </div>
-      <div className="relative h-14 overflow-hidden rounded-md bg-muted">
-        <svg viewBox="0 0 1000 56" preserveAspectRatio="none" className="absolute inset-0 size-full" aria-hidden="true">
-          <path d={area(rp.busy)} className="fill-run/25" />
+      <div className="relative h-[120px] overflow-hidden rounded-[10px] border bg-well">
+        <svg
+          viewBox="0 0 1000 120"
+          preserveAspectRatio="none"
+          className="absolute inset-0 size-full"
+          aria-hidden="true"
+        >
+          <path d={area(rp.busy)} className="fill-run/[0.18]" />
           <path
-            d={line}
+            d={path(rp.busy)}
             fill="none"
-            className="stroke-foreground/60"
+            className="stroke-run"
             strokeWidth={1.5}
+            vectorEffect="non-scaling-stroke"
+          />
+          <path
+            d={path(rp.depth)}
+            fill="none"
+            className="stroke-foreground/80"
+            strokeWidth={1.2}
+            strokeDasharray="3 3"
             vectorEffect="non-scaling-stroke"
           />
         </svg>
         {hours.map((h) => (
-          <span key={h} className="absolute inset-y-0 w-px bg-border" style={{ left: `${at(h)}%` }} />
+          <span key={h} className="absolute inset-y-0 w-px bg-border/70" style={{ left: `${at(h)}%` }} />
         ))}
         <span
-          className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-foreground shadow-[0_0_0_2px_var(--color-background)]"
+          className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-foreground"
+          style={{ left: `${at(t)}%` }}
+        />
+        <span
+          className="pointer-events-none absolute top-1.5 size-3 -translate-x-1/2 rounded-full bg-foreground shadow-[0_0_0_4px_color-mix(in_oklab,var(--foreground)_15%,transparent)]"
           style={{ left: `${at(t)}%` }}
         />
         <input
@@ -221,14 +233,16 @@ function DayLanes({ rp, t, onSeek }: { rp: ReplayData; t: number; onSeek: (t: nu
   const at = (ms: number) => ((Math.min(Math.max(ms, rp.from), rp.to) - rp.from) / W) * 100;
   const multi = rp.targets.length > 1;
   return (
-    <div className="grid gap-1.5">
+    <div className="grid gap-[7px]">
       {rp.targets.map((T) => (
-        <div key={T.id} className="grid gap-1.5">
-          {multi && <div className="pl-12 text-xs font-medium text-muted-foreground">{T.name}</div>}
+        <div key={T.id} className="grid gap-[7px]">
+          {multi && <div className="cap pl-16 text-muted-foreground">{T.name}</div>}
           {T.lanes.map((lane, li) => (
-            <div key={li} className="grid grid-cols-[3rem_minmax(0,1fr)] items-center">
-              <span className={cn("text-xs text-muted-foreground", li >= T.slots && "italic")}>Bay {li + 1}</span>
-              <div className="relative h-5 rounded-md bg-muted">
+            <div key={li} className="grid grid-cols-[48px_minmax(0,1fr)] items-center gap-4">
+              <span className={cn("font-mono text-[11.5px] text-muted-foreground", li >= T.slots && "italic")}>
+                BAY {li + 1}
+              </span>
+              <div className="relative h-3.5 rounded-[3px] bg-todo/60">
                 {lane.map((j) => {
                   const started = j.started ?? j.created;
                   const left = at(started);
@@ -243,7 +257,7 @@ function DayLanes({ rp, t, onSeek }: { rp: ReplayData; t: number; onSeek: (t: nu
                       title={`${j.repo} · ${j.name}: ${WORD[j.kind].toLowerCase()}, ${timeLabel(started)}–${timeLabel(j.completed)}`}
                       onClick={() => onSeek(started)}
                       className={cn(
-                        "absolute inset-y-1 min-w-[3px] cursor-pointer rounded-[3px] transition-opacity",
+                        "absolute inset-y-0.5 min-w-[3px] cursor-pointer rounded-[2px] transition-opacity",
                         !ahead && j.completed > t ? "bg-run" : KIND_FILL[j.kind],
                         ahead && "opacity-25",
                       )}
@@ -252,7 +266,7 @@ function DayLanes({ rp, t, onSeek }: { rp: ReplayData; t: number; onSeek: (t: nu
                   );
                 })}
                 <span
-                  className="pointer-events-none absolute -inset-y-0.5 w-px bg-foreground/70"
+                  className="pointer-events-none absolute -inset-y-1 w-[1.5px] bg-foreground"
                   style={{ left: `${at(t)}%` }}
                 />
               </div>
@@ -379,204 +393,220 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
   const newer = at > 0 ? days[at - 1]?.day : [...days].reverse().find((d) => d.day > day)?.day;
   const empty = !rp.jobs.length;
 
+  const failedToday = rp.jobs.filter((j) => j.kind === "failure").length;
+  const panel = "rounded-[14px] border bg-card shadow-lift";
+  const busyNow = frame.targets.flatMap((T) => T.bays.filter((b) => b.job));
+  const freeNow = frame.targets.flatMap((T) => T.bays.filter((b) => !b.job).map((b) => b.lane + 1));
+  const waitingNow = frame.targets.flatMap((T) => T.waiting);
+
   return (
     <>
-      {/* The header already says Replay: the section names the day being played. */}
-      <Section
-        title={dayName(day, now)}
-        note={
-          days.length
-            ? `${rp.jobs.length} job${rp.jobs.length === 1 ? "" : "s"}${rp.peak.queue ? `, queue peaked at ${rp.peak.queue} around ${timeLabel(rp.peak.at)}` : ""}`
-            : undefined
-        }
-        action={<Legend className="hidden @2xl/main:flex" />}
-      >
-        <Card>
-          <CardContent className="grid gap-4">
-            {/* The controls: which day, play, how fast, where the playhead is, and a link to it. */}
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-              <div className="flex items-center">
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="The day before"
-                  disabled={older === undefined}
-                  onClick={() => older !== undefined && pick(older)}
-                >
-                  <ChevronLeft />
-                </Button>
-                <span className="relative">
-                  <select
-                    aria-label="Day to replay"
-                    value={day}
-                    onChange={(e) => pick(Number(e.target.value))}
-                    className="h-8 w-full cursor-pointer appearance-none rounded-md border border-input bg-background pr-8 pl-3 text-sm font-medium shadow-xs outline-none transition-colors hover:bg-accent focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50"
-                  >
-                    {!days.some((d) => d.day === day) && <option value={day}>{dayName(day, now)}</option>}
-                    {days.map((d) => (
-                      <option key={d.day} value={d.day}>
-                        {dayName(d.day, now)} · {d.jobs} jobs{d.failed ? `, ${d.failed} failed` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown
-                    aria-hidden="true"
-                    className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                  />
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="The day after"
-                  disabled={newer === undefined}
-                  onClick={() => newer !== undefined && pick(newer)}
-                >
-                  <ChevronRight />
-                </Button>
-              </div>
-              <Button size="sm" onClick={play} disabled={empty} title="Play or pause (Space)" className="w-[92px]">
-                {playing ? <Pause /> : time >= rp.to && !empty ? <RotateCcw /> : <Play />}
-                {playing ? "Pause" : time >= rp.to && !empty ? "Again" : "Play"}
-              </Button>
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                size="sm"
-                value={speed}
-                onValueChange={(v) => {
-                  if (!v) return;
-                  saved.set("pitwall:replay-speed", v);
-                  setSpeed(v);
-                }}
-                aria-label="Playback speed"
-              >
-                {REPLAY_SPEEDS.map((x) => (
-                  <ToggleGroupItem key={x.key} value={x.key} className="h-7 px-2.5 text-xs">
-                    {x.label}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
-              <div className="ml-auto flex items-center gap-3">
-                <span className="text-2xl font-semibold tracking-tight tabular-nums" aria-live="off">
-                  {timeLabel(time)}
-                </span>
-                {/* A link only means something where others can open it: the browser version. */}
-                {!tauri && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={copyLink}
-                    disabled={empty}
-                    title="Copy a link to this moment"
-                  >
-                    <Link2 />
-                    {copied ? "Copied" : "Copy link"}
-                  </Button>
-                )}
-              </div>
-            </div>
-            <Scrubber rp={rp} t={time} onSeek={seek} maxBays={bays} />
-            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              <span>
-                <b className={cn("font-semibold tabular-nums", frame.running ? "text-run-ink" : "text-foreground")}>
-                  {frame.running}
-                </b>{" "}
-                of {bays} bays busy
+      {/* The day in one sentence: what ran, and when the queue was at its worst. */}
+      <div className="grid max-w-[960px] gap-2.5">
+        <span className="cap text-run-ink">
+          {[dayName(day, now), dateName(day)].filter((x, k, all) => all.indexOf(x) === k).join(" · ")}
+        </span>
+        <h2 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance @2xl/main:text-[34px]">
+          {empty ? (
+            days.length ? (
+              "No jobs ran on this day."
+            ) : (
+              "Nothing to replay yet."
+            )
+          ) : (
+            <>
+              {rp.jobs.length} job{rp.jobs.length === 1 ? "" : "s"}
+              {failedToday ? `, ${failedToday} failed.` : ", none failed."}{" "}
+              <span className="block text-muted-foreground">
+                {rp.peak.queue
+                  ? `The queue peaked at ${rp.peak.queue} around ${timeLabel(rp.peak.at)}.`
+                  : "Nothing ever had to wait."}
               </span>
-              <span>
-                <b className="font-semibold text-foreground tabular-nums">{frame.waiting}</b> waiting
-              </span>
-              <span className="ml-auto">So far</span>
-              <span>
-                <b className={cn("font-semibold tabular-nums", frame.passed ? "text-pass-ink" : "text-foreground")}>
-                  {frame.passed}
-                </b>{" "}
-                passed
-              </span>
-              <span>
-                <b className={cn("font-semibold tabular-nums", frame.failed ? "text-fail-ink" : "text-foreground")}>
-                  {frame.failed}
-                </b>{" "}
-                failed
-              </span>
-              {frame.cancelled > 0 && (
-                <span>
-                  <b className="font-semibold text-foreground tabular-nums">{frame.cancelled}</b> cancelled
-                </span>
-              )}
-              <span className="hidden border-l pl-4 @2xl/main:inline">
-                <i className="mr-1 inline-block h-2 w-3 rounded-sm bg-run/25 align-middle" />
-                bays busy
-                <i className="mr-1 ml-3 inline-block h-0.5 w-3 bg-foreground/60 align-middle" />
-                queue
-              </span>
-            </div>
-          </CardContent>
-        </Card>
-      </Section>
+            </>
+          )}
+          {empty && !days.length && (
+            <span className="block text-muted-foreground">
+              Finished jobs are kept for 90 days, so this fills up as Pitwall watches.
+            </span>
+          )}
+        </h2>
+      </div>
 
-      {empty ? (
-        <Card>
-          <CardContent className="grid place-items-center py-10 text-sm text-muted-foreground">
-            {days.length
-              ? "No jobs ran on this day."
-              : "Nothing to replay yet. Finished jobs are kept for 90 days, so this fills up as Pitwall watches."}
-          </CardContent>
-        </Card>
-      ) : (
-        <>
-          <Section title="The wall" note={timeLabel(time)}>
-            <div className="grid gap-4 @4xl/main:grid-cols-[minmax(0,1fr)_260px]">
-              <div className="grid gap-4">
-                {frame.targets.map((T) => (
-                  <div key={T.id} className="grid gap-2">
-                    {frame.targets.length > 1 && (
-                      <div className="text-xs font-medium text-muted-foreground">{T.name}</div>
-                    )}
-                    <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
-                      {T.bays.map((b) => (
-                        <BayTile key={b.lane} b={b} t={time} />
-                      ))}
-                    </div>
-                  </div>
+      {/* The controls: which day, play, how fast, where the playhead is, and a link to it. */}
+      <section aria-label="Playback" className={cn(panel, "grid gap-[18px] px-[22px] pt-5 pb-4")}>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex h-9 items-center overflow-hidden rounded-lg border">
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="h-9 rounded-none"
+              aria-label="The day before"
+              disabled={older === undefined}
+              onClick={() => older !== undefined && pick(older)}
+            >
+              <ChevronLeft />
+            </Button>
+            <span className="relative">
+              <select
+                aria-label="Day to replay"
+                value={day}
+                onChange={(e) => pick(Number(e.target.value))}
+                className="h-9 cursor-pointer appearance-none bg-transparent pr-7 pl-2 text-[13px] font-medium outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                {!days.some((d) => d.day === day) && <option value={day}>{dayName(day, now)}</option>}
+                {days.map((d) => (
+                  <option key={d.day} value={d.day}>
+                    {dayName(d.day, now)} · {d.jobs} job{d.jobs === 1 ? "" : "s"}
+                    {d.failed ? `, ${d.failed} failed` : ""}
+                  </option>
                 ))}
-              </div>
-              <Card className="gap-0 self-start py-0">
-                <div className="flex h-10 items-center border-b px-4 text-sm font-semibold">
-                  Waiting
-                  <span className="ml-2 text-xs font-normal text-muted-foreground tabular-nums">{frame.waiting}</span>
+              </select>
+              <ChevronDown
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 right-1.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+              />
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="h-9 rounded-none"
+              aria-label="The day after"
+              disabled={newer === undefined}
+              onClick={() => newer !== undefined && pick(newer)}
+            >
+              <ChevronRight />
+            </Button>
+          </div>
+          <Button
+            onClick={play}
+            disabled={empty}
+            title="Play or pause (Space)"
+            className="h-9 w-[96px] bg-run font-semibold text-[#1a1203] hover:bg-run/90"
+          >
+            {playing ? <Pause /> : time >= rp.to && !empty ? <RotateCcw /> : <Play className="fill-current" />}
+            {playing ? "Pause" : time >= rp.to && !empty ? "Again" : "Play"}
+          </Button>
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={speed}
+            onValueChange={(v) => {
+              if (!v) return;
+              saved.set("pitwall:replay-speed", v);
+              setSpeed(v);
+            }}
+            aria-label="Playback speed"
+          >
+            {REPLAY_SPEEDS.map((x) => (
+              <ToggleGroupItem key={x.key} value={x.key} className="h-8 px-2.5 font-mono text-xs">
+                {x.label}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+          <div className="ml-auto flex items-center gap-4">
+            <span
+              className="font-mono text-[32px] leading-none font-medium tracking-[-0.03em] @2xl/main:text-[40px]"
+              aria-live="off"
+            >
+              {timeLabel(time)}
+            </span>
+            {/* A link only means something where others can open it: the browser version. */}
+            {!tauri && (
+              <Button variant="outline" onClick={copyLink} disabled={empty} title="Copy a link to this moment">
+                <Link2 />
+                {copied ? "Copied" : "Copy link"}
+              </Button>
+            )}
+          </div>
+        </div>
+        <Scrubber rp={rp} t={time} onSeek={seek} maxBays={bays} />
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[12.5px] text-dim">
+          <span className="flex items-center gap-2">
+            <i aria-hidden="true" className="h-2 w-3.5 rounded-[2px] bg-run/45" />
+            bays busy <b className="font-mono font-medium text-foreground">{frame.running}</b>
+            <span className="text-muted-foreground">of {bays}</span>
+          </span>
+          <span className="flex items-center gap-2">
+            <i aria-hidden="true" className="w-3.5 border-t-[1.5px] border-dashed border-foreground" />
+            waiting <b className="font-mono font-medium text-foreground">{frame.waiting}</b>
+          </span>
+          <span className="flex items-center gap-2">
+            <i aria-hidden="true" className="h-2.5 w-[3px] bg-fail" />a failure: click to jump
+          </span>
+          <span className="ml-auto font-mono">
+            so far: <span className={frame.passed ? "text-pass-ink" : undefined}>{frame.passed} passed</span> ·{" "}
+            <span className={frame.failed ? "text-fail-ink" : undefined}>{frame.failed} failed</span>
+            {frame.cancelled > 0 && ` · ${frame.cancelled} cancelled`}
+          </span>
+        </div>
+      </section>
+
+      {!empty && (
+        <>
+          <div className="grid gap-5 @4xl/main:grid-cols-[minmax(0,1fr)_300px]">
+            <section className="grid content-start gap-2.5">
+              <h3 className="mx-1 text-[15px] font-semibold">
+                The wall at {timeLabel(time)}{" "}
+                <span className="font-normal text-muted-foreground">
+                  · {frame.running} of {bays} bays busy
+                </span>
+              </h3>
+              <div className={cn(panel, "overflow-hidden")}>
+                {frame.targets.length > 1
+                  ? frame.targets.map((T) => (
+                      <div key={T.id}>
+                        <div className="cap border-b bg-well/60 px-[18px] py-2 text-muted-foreground">{T.name}</div>
+                        {T.bays
+                          .filter((b) => b.job)
+                          .map((b) => (
+                            <WallRow key={b.lane} b={b} t={time} />
+                          ))}
+                      </div>
+                    ))
+                  : busyNow.map((b) => <WallRow key={b.lane} b={b} t={time} />)}
+                <div className="px-[18px] py-[11px] font-mono text-xs text-muted-foreground">
+                  {busyNow.length === 0
+                    ? "Every bay is free"
+                    : freeNow.length
+                      ? `${frame.targets.length > 1 ? `${freeNow.length} bays` : freeNames(freeNow)} free`
+                      : "No bay free"}
                 </div>
+              </div>
+            </section>
+            <section className="grid content-start gap-2.5">
+              <h3 className="mx-1 text-[15px] font-semibold">
+                Waiting{" "}
+                <span className={cn("font-mono font-normal", frame.waiting ? "text-run-ink" : "text-muted-foreground")}>
+                  {frame.waiting}
+                </span>
+              </h3>
+              <div className={cn(panel, "px-4 py-1.5")}>
                 {frame.waiting ? (
                   <ol className="grid max-h-[340px] divide-y overflow-y-auto">
-                    {frame.targets
-                      .flatMap((T) => T.waiting)
-                      .map((j) => (
-                        <li key={j.id} className="grid gap-0.5 px-4 py-2 text-xs">
-                          <div className="flex justify-between gap-2">
-                            <span className="truncate font-medium text-foreground">{j.name}</span>
-                            <span className="shrink-0 text-muted-foreground tabular-nums">
-                              {clock(time - j.created)}
-                            </span>
-                          </div>
-                          <span className="truncate text-muted-foreground">
-                            {j.repo} · <span className="font-mono">{j.branch}</span>
-                          </span>
-                        </li>
-                      ))}
+                    {waitingNow.map((j) => (
+                      <li key={j.id} className="flex justify-between gap-2.5 py-[9px] text-[13px]">
+                        <span className="min-w-0 truncate" title={`${j.repo} · ${j.branch}`}>
+                          {j.name} <span className="text-muted-foreground">· {j.repo}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-muted-foreground">{clock(time - j.created)}</span>
+                      </li>
+                    ))}
                   </ol>
                 ) : (
-                  <p className="px-4 py-3 text-xs text-muted-foreground">Nobody waiting.</p>
+                  <p className="py-[9px] text-[12.5px] text-muted-foreground">Nobody waiting.</p>
                 )}
-              </Card>
+              </div>
+            </section>
+          </div>
+          <section className="grid gap-2.5">
+            <h3 className="mx-1 text-[15px] font-semibold">
+              The day <span className="font-normal text-muted-foreground">· click a job to jump to it</span>
+            </h3>
+            <div className={cn(panel, "px-[18px] py-3.5")}>
+              <DayLanes rp={rp} t={time} onSeek={seek} />
             </div>
-          </Section>
-          <Section title="The day" note="click a job to jump to it">
-            <Card>
-              <CardContent>
-                <DayLanes rp={rp} t={time} onSeek={seek} />
-              </CardContent>
-            </Card>
-          </Section>
+          </section>
         </>
       )}
     </>

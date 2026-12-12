@@ -322,12 +322,21 @@ function Meter({
   top?: number;
 }) {
   return (
-    <Card className="min-w-0 gap-2 px-4 py-4">
-      <div className="flex items-center gap-2 text-xs text-muted-foreground [&_svg]:size-3.5">
+    <div className="flex min-w-0 flex-col gap-1.5 bg-card px-[18px] pt-4 pb-3">
+      <div className="flex items-center gap-2 text-[12.5px] text-dim [&_svg]:size-3.5 [&_svg]:opacity-70">
         {icon}
         {label}
       </div>
-      <div className={cn("text-2xl font-semibold tracking-tight tabular-nums", TONE_TEXT[tone])}>{value}</div>
+      <div
+        className={cn(
+          "text-[26px] leading-tight font-medium tracking-[-0.02em]",
+          // Readings in mono so they line up; a word (OK, Throttled) in the text face.
+          typeof value === "string" && /^[\d—]/.test(value) && "font-mono",
+          TONE_TEXT[tone],
+        )}
+      >
+        {value}
+      </div>
       {fill !== undefined && Number.isFinite(fill) && (
         <div className="h-1.5 overflow-hidden rounded-full bg-muted">
           <div
@@ -336,7 +345,7 @@ function Meter({
           />
         </div>
       )}
-      {detail && <div className="truncate text-xs text-muted-foreground">{detail}</div>}
+      {detail && <div className="truncate text-[11.5px] text-muted-foreground">{detail}</div>}
       {history && (
         <MiniLine
           values={history}
@@ -344,7 +353,7 @@ function Meter({
           color={tone === "ok" ? BLUE : `var(--${tone === "hot" ? "fail" : "run"})`}
         />
       )}
-    </Card>
+    </div>
   );
 }
 
@@ -539,117 +548,135 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
             tone: "ok" as Tone,
           };
 
+  const hostName = v?.hostname ?? host?.name ?? T.name;
+  const busyNow = `${pods} of ${T.slots} bay${T.slots === 1 ? "" : "s"} busy`;
+  const verdict = !up
+    ? { head: "isn't answering.", sub: "Pitwall can't reach it over SSH right now." }
+    : power?.under
+      ? { head: "is short of power.", sub: "It reports under-voltage right now. Check the supply and cable." }
+      : power && (power.throttled || power.soft || power.capped)
+        ? { head: "is running hot.", sub: `It is slowing itself down to keep cool, with ${busyNow}.` }
+        : toneOf(cpuNow, 0.75, 0.9) === "hot" || toneOf(memFrac, 0.8, 0.92) === "hot"
+          ? { head: "is working hard.", sub: `CPU ${pct(cpuNow)} and memory ${pct(memFrac)}, with ${busyNow}.` }
+          : {
+              head: "is healthy.",
+              sub:
+                power && (power.everUnder || power.everThrottled || power.everSoft)
+                  ? `It had ${[power.everUnder && "under-voltage", (power.everThrottled || power.everSoft) && "throttling"].filter(Boolean).join(" and ")} since boot, but none now.`
+                  : power
+                    ? `No power or heat trouble since boot, with ${busyNow}.`
+                    : `CPU ${pct(cpuNow)}, with ${busyNow}.`,
+            };
+
   return (
     <>
-      <Card className="gap-4 px-4 py-4 sm:px-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="min-w-0">
-            <h2 className="mb-2 text-2xl font-semibold tracking-tight">{v?.hostname ?? host?.name ?? T.name}</h2>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-foreground/85">
-              <span className="flex items-center gap-2" title={up ? `Reached over ${T.host}` : (T.error ?? "")}>
-                <span className="relative flex size-2.5">
-                  {up && (
-                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-pass opacity-60 [animation-duration:1.6s]" />
-                  )}
-                  <span className={cn("relative inline-flex size-2.5 rounded-full", up ? "bg-pass" : "bg-fail")} />
-                </span>
-                {up ? "Up" : "Not reachable"}
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
+        {/* The machine in one sentence: is it well, and what has troubled it. */}
+        <div className="grid min-w-0 max-w-[960px] gap-3">
+          <span className="cap text-muted-foreground">{T.name}</span>
+          <h2 className="text-[28px] leading-[1.15] font-semibold tracking-[-0.03em] text-balance @2xl/main:text-[34px]">
+            {hostName} {verdict.head} <span className="block text-muted-foreground">{verdict.sub}</span>
+          </h2>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 font-mono text-[12.5px] text-dim">
+            <span className="flex items-center gap-2" title={up ? `Reached over ${T.host}` : (T.error ?? "")}>
+              <span className="relative flex size-2.5">
+                {up && (
+                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-pass opacity-60 [animation-duration:1.6s]" />
+                )}
+                <span className={cn("relative inline-flex size-2.5 rounded-full", up ? "bg-pass" : "bg-fail")} />
               </span>
-              <Fact icon={<Server />} title="Target and SSH host">
-                {T.name}
-                {T.host && T.host !== (v?.hostname ?? host?.name) ? ` via ${T.host}` : ""}
+              {up ? "Up" : "Not reachable"}
+            </span>
+            <Fact icon={<Server />} title="Target and SSH host">
+              {T.name}
+              {T.host && T.host !== (v?.hostname ?? host?.name) ? ` via ${T.host}` : ""}
+            </Fact>
+            {Number.isFinite(v?.uptime) && (
+              <Fact icon={<Clock />} title="Uptime">
+                up {uptime(v?.uptime ?? 0)}
               </Fact>
-              {Number.isFinite(v?.uptime) && (
-                <Fact icon={<Clock />} title="Uptime">
-                  up {uptime(v?.uptime ?? 0)}
-                </Fact>
-              )}
-              {host && (
-                <Fact icon={<Cpu />} title="Architecture and cores">
-                  {host.arch ? `${host.arch} · ` : ""}
-                  {Math.round(host.cpuM / 1000)} cores
-                </Fact>
-              )}
-              {v?.memTotal ? (
-                <Fact icon={<MemoryStick />} title="Memory">
-                  {(v.memTotal / GB).toFixed(0)} GB
-                </Fact>
-              ) : null}
-              {disk && (
-                <Fact icon={<HardDrive />} title="Root filesystem">
-                  {(disk[0] / 1e9).toFixed(0)} GB disk
-                </Fact>
-              )}
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {m.targets.length > 1 && (
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                size="sm"
-                value={T.id}
-                onValueChange={(id) => id && openMachine(id)}
-                aria-label="Target"
-              >
-                {m.targets.map((t) => (
-                  <ToggleGroupItem key={t.id} value={t.id} className="h-8 px-2.5 text-xs">
-                    {t.name}
-                  </ToggleGroupItem>
-                ))}
-              </ToggleGroup>
             )}
+            {host && (
+              <Fact icon={<Cpu />} title="Architecture and cores">
+                {host.arch ? `${host.arch} · ` : ""}
+                {Math.round(host.cpuM / 1000)} cores
+              </Fact>
+            )}
+            {v?.memTotal ? (
+              <Fact icon={<MemoryStick />} title="Memory">
+                {(v.memTotal / GB).toFixed(0)} GB
+              </Fact>
+            ) : null}
+            {disk && (
+              <Fact icon={<HardDrive />} title="Root filesystem">
+                {(disk[0] / 1e9).toFixed(0)} GB disk
+              </Fact>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {m.targets.length > 1 && (
             <ToggleGroup
               type="single"
               variant="outline"
               size="sm"
-              value={mode}
-              onValueChange={(v) => {
-                if (!v) return;
-                localStorage.setItem("pitwall:machine-mode", v);
-                setMode(v as Mode);
-              }}
-              aria-label="Show"
+              value={T.id}
+              onValueChange={(id) => id && openMachine(id)}
+              aria-label="Target"
             >
-              <ToggleGroupItem
-                value="avg"
-                className="h-8 px-2.5 text-xs"
-                title="Each point is the average of its minutes"
-              >
-                Average
-              </ToggleGroupItem>
-              <ToggleGroupItem
-                value="max"
-                className="h-8 px-2.5 text-xs"
-                title="Each point is the highest minute in it"
-              >
-                Peak
-              </ToggleGroupItem>
-            </ToggleGroup>
-            <ToggleGroup
-              type="single"
-              variant="outline"
-              size="sm"
-              value={range}
-              onValueChange={(r) => {
-                if (!r) return;
-                localStorage.setItem("pitwall:machine-range", r);
-                setRange(r as RangeKey);
-              }}
-              aria-label="Time range"
-            >
-              {Object.keys(RANGES).map((k) => (
-                <ToggleGroupItem key={k} value={k} className="h-8 px-2.5 text-xs">
-                  {k}
+              {m.targets.map((t) => (
+                <ToggleGroupItem key={t.id} value={t.id} className="h-8 px-2.5 text-xs">
+                  {t.name}
                 </ToggleGroupItem>
               ))}
             </ToggleGroup>
-          </div>
+          )}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={mode}
+            onValueChange={(v) => {
+              if (!v) return;
+              localStorage.setItem("pitwall:machine-mode", v);
+              setMode(v as Mode);
+            }}
+            aria-label="Show"
+          >
+            <ToggleGroupItem
+              value="avg"
+              className="h-8 px-2.5 text-xs"
+              title="Each point is the average of its minutes"
+            >
+              Average
+            </ToggleGroupItem>
+            <ToggleGroupItem value="max" className="h-8 px-2.5 text-xs" title="Each point is the highest minute in it">
+              Peak
+            </ToggleGroupItem>
+          </ToggleGroup>
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            value={range}
+            onValueChange={(r) => {
+              if (!r) return;
+              localStorage.setItem("pitwall:machine-range", r);
+              setRange(r as RangeKey);
+            }}
+            aria-label="Time range"
+          >
+            {Object.keys(RANGES).map((k) => (
+              <ToggleGroupItem key={k} value={k} className="h-8 px-2.5 text-xs">
+                {k}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
         </div>
-        {!T.ok && T.error && <p className="text-sm text-fail-ink">{T.error}</p>}
-      </Card>
+      </div>
+      {!T.ok && T.error && <p className="text-sm text-fail-ink">{T.error}</p>}
 
-      <div className="grid grid-cols-2 gap-3 @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
+      <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[14px] border bg-border shadow-lift @2xl/main:grid-cols-3 @5xl/main:grid-cols-6">
         <Meter
           icon={<Cpu />}
           label="CPU"
