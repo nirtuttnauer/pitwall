@@ -47,9 +47,11 @@ jobs:
         env:
           LEVEL: ${{ github.event.label.name }}
         run: |
-          git fetch -q origin main
+          git fetch -q --tags origin main
           base=$(git show origin/main:package.json | jq -r .version)
-          v=$(node scripts/version.js prepare "${LEVEL#release:}" "$base")
+          # Every merge is also released as a patch on its own (tag-release.yml), so count on
+          # from the highest release tag when it is past main's version.
+          v=$(node scripts/version.js prepare "${LEVEL#release:}" "$base" $(git tag -l 'v*'))
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "$base → $v"
       - name: Commit to the pull request
