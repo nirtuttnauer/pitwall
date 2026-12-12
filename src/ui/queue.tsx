@@ -70,8 +70,8 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                   {j.title}
                 </span>
                 <span className="flex min-w-0 items-baseline gap-3 font-mono text-[11px] text-muted-foreground">
-                  <span className="flex min-w-0 items-center">
-                    <span className="shrink-0">{j.repo}</span>
+                  <span className="flex min-w-0 items-center overflow-hidden">
+                    <span className="min-w-0 truncate">{j.repo}</span>
                     <span className="px-1">·</span>
                     <ChangeChip job={j} className="-mx-1 text-[11px]" />
                   </span>
