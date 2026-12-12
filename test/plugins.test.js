@@ -136,3 +136,77 @@ test("plugin routes refuse other hosts, and plugin scripts are served as JavaScr
   assert.equal(js.headers.get("x-content-type-options"), "nosniff");
   assert.equal((await fetch(`${base}/x/hello/index.js`)).status, 404);
 });
+
+test("listeners hear events after they happen; a broken one is logged, never thrown", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-plugins-"));
+  try {
+    await writeFile(
+      join(dir, "ear.js"),
+      `export const heard = [];
+       export default { id: "ear", setup(api) {
+         api.on("config", (e) => heard.push(e));
+         api.on("action", () => { throw new Error("deaf"); });
+         api.on("repos", async () => { throw new Error("late"); });
+       } };`,
+    );
+    await writeFile(
+      join(dir, "bad.js"),
+      `export default { id: "bad", setup(api) { api.on("everything", () => {}); } };`,
+    );
+    const errors = [];
+    const reg = await loadPlugins([join(dir, "ear.js"), join(dir, "bad.js")], host, { log: (m) => errors.push(m) });
+    assert.equal(reg.size, 1);
+    assert.match(errors[0], /unknown event "everything"/);
+    const { heard } = await import(join(dir, "ear.js"));
+    const logged = [];
+    reg.emit("config", { targets: ["pi"] }, { log: (m) => logged.push(m) });
+    reg.emit("action", { action: "cancelRun" }, { log: (m) => logged.push(m) });
+    reg.emit("repos", {}, { log: (m) => logged.push(m) });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(heard, [{ targets: ["pi"] }]);
+    assert.deepEqual(logged, ["Plugin ear: action listener: deaf", "Plugin ear: repos listener: late"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the real server tells listeners when the targets are saved", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-plugins-"));
+  await writeFile(
+    join(dir, "ear.js"),
+    `const heard = [];
+     export default { id: "ear", setup(api) {
+       api.on("config", (e) => heard.push(e));
+       api.route("GET", "heard", (req, res, { json }) => json(200, heard));
+     } };`,
+  );
+  const p = spawn(process.execPath, ["server.js"], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      PORT: "0",
+      PITWALL_DATA: dir,
+      PITWALL_PLUGINS: join(dir, "ear.js"),
+      PITWALL_NO_UPDATE_CHECK: "1",
+    },
+  });
+  try {
+    const url = await new Promise((resolve, reject) => {
+      p.stdout.on("data", (d) => {
+        const m = String(d).match(/http:\/\/localhost:(\d+)/);
+        if (m) resolve(`http://127.0.0.1:${m[1]}`);
+      });
+      p.on("exit", (code) => reject(new Error(`server exited ${code}`)));
+    });
+    const put = await fetch(`${url}/api/config`, {
+      method: "PUT",
+      headers: { "X-Pitwall": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ targets: [] }),
+    });
+    assert.equal(put.status, 200);
+    assert.deepEqual(await (await fetch(`${url}/api/x/ear/heard`)).json(), [{ targets: [] }]);
+  } finally {
+    p.kill();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

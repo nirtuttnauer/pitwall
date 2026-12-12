@@ -28,6 +28,13 @@ const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SUBPATH = /^[\w-]+(\/[\w-]+)*$/;
 const FILE = /^[\w-][\w.-]*\.(js|mjs|css)$/;
 const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
+/**
+ * What a plugin can hear about with api.on(event, fn), after it has happened:
+ *   action   a job or run was re-run or cancelled: { action, repo, id }
+ *   config   the targets were saved: { targets } (their ids; no hosts)
+ *   repos    a repo got runners or lost them: { op, owner, repo, label, ok, message | error }
+ */
+export const EVENTS = ["action", "config", "repos"];
 
 /** The module paths named in PITWALL_PLUGINS, resolved against `cwd`. */
 export function pluginSpecs(env = process.env.PITWALL_PLUGINS, cwd = process.cwd()) {
@@ -59,6 +66,7 @@ export async function loadPlugins(specs, host, { log = console.error } = {}) {
         version: def.version ?? null,
         routes: [],
         files: new Map(),
+        listeners: [],
       };
       await def.setup(pluginApi(plugin, host));
       plugins.push(plugin);
@@ -88,6 +96,12 @@ function pluginApi(plugin, host) {
       if (!SUBPATH.test(subpath)) throw new Error(`route: "${subpath}" is not a plain path`);
       if (typeof handler !== "function") throw new Error("route: handler must be a function");
       plugin.routes.push({ method: m, subpath, handler });
+    },
+    /** Hear about something the page changed, after it happened. See EVENTS. */
+    on(event, fn) {
+      if (!EVENTS.includes(event)) throw new Error(`on: unknown event "${event}" (${EVENTS.join(", ")})`);
+      if (typeof fn !== "function") throw new Error("on: the listener must be a function");
+      plugin.listeners.push({ event, fn });
     },
     /** Serve a script (or stylesheet) the page loads. Takes a path or a file: URL. */
     ui(file) {
@@ -129,6 +143,20 @@ export function createRegistry(plugins, errors = []) {
         body: await readFile(file),
         type: extname(file) === ".css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
       };
+    },
+    /**
+     * Tell every listener about an event. A listener that throws or rejects is logged and
+     * skipped; it never holds up or breaks the request that caused the event.
+     */
+    emit(event, payload, { log = console.error } = {}) {
+      for (const p of plugins)
+        for (const l of p.listeners ?? [])
+          if (l.event === event)
+            try {
+              Promise.resolve(l.fn(payload)).catch((e) => log(`Plugin ${p.id}: ${event} listener: ${e?.message ?? e}`));
+            } catch (e) {
+              log(`Plugin ${p.id}: ${event} listener: ${e?.message ?? e}`);
+            }
     },
     size: plugins.length,
   };
