@@ -7,6 +7,7 @@
   "scripts": {
     "start": "npm run build:web && node server.js",
     "demo": "npm run build:web && node server.js --demo",
+    "tauri": "tauri",
     "dev": "tauri dev",
     "dev:web": "vite",
     "build": "tauri build",
