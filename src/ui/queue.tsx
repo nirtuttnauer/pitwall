@@ -61,6 +61,7 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
               >
                 {i + 1}
               </span>
+              {/* The title gets the whole width; the estimate and the wait sit on the lines under it. */}
               <div className="grid min-w-0 gap-[3px]">
                 <span
                   className="truncate text-[13.5px] font-semibold tracking-[-0.01em]"
@@ -68,40 +69,42 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                 >
                   {j.title}
                 </span>
-                <span className="flex min-w-0 items-center font-mono text-[11px] text-muted-foreground">
-                  <span className="shrink-0">{j.repo}</span>
-                  <span className="px-1">·</span>
-                  <ChangeChip job={j} className="-mx-1 text-[11px]" />
+                <span className="flex min-w-0 items-baseline gap-3 font-mono text-[11px] text-muted-foreground">
+                  <span className="flex min-w-0 items-center">
+                    <span className="shrink-0">{j.repo}</span>
+                    <span className="px-1">·</span>
+                    <ChangeChip job={j} className="-mx-1 text-[11px]" />
+                  </span>
+                  <span
+                    className={cn(
+                      "ml-auto shrink-0 text-[12px] font-medium whitespace-nowrap",
+                      i === 0 ? "text-run-ink" : "text-dim",
+                    )}
+                  >
+                    {startsIn(first, now, allBusy)}
+                  </span>
                 </span>
                 <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-dim">
                   <span className="truncate">{items.length === 1 ? items[0].job.name : `${items.length} jobs`}</span>
                   <AuthorChip job={j} compact />
-                </span>
-              </div>
-              {/* Capped, so a long estimate ("when a bay frees up") wraps instead of eating the title. */}
-              <div className="relative grid max-w-[8.5rem] content-start justify-items-end gap-[3px]">
-                <span className="flex items-start gap-1 font-mono text-[13px] font-medium">
-                  <span className={cn("text-right text-balance", i === 0 ? "text-run-ink" : "text-dim")}>
-                    {startsIn(first, now, allBusy)}
+                  {/* Only the push at the head of the queue turns red; a column of red says nothing. */}
+                  <span
+                    className={cn(
+                      "ml-auto shrink-0 font-mono text-[10.5px] whitespace-nowrap text-muted-foreground group-focus-within/push:hidden group-hover/push:hidden group-has-[[data-armed]]/push:hidden",
+                      i === 0 && waited > 3600e3 && "text-fail-ink",
+                    )}
+                  >
+                    waited {approx(waited)}
                   </span>
-                  <ChevronRight
-                    className={cn("mt-[3px] size-3.5 shrink-0 text-muted-foreground turn", open && "rotate-90")}
-                  />
-                </span>
-                {/* Only the push at the head of the queue turns red; a column of red says nothing. */}
-                <span
-                  className={cn(
-                    "font-mono text-[10.5px] whitespace-nowrap text-muted-foreground",
-                    i === 0 && waited > 3600e3 && "text-fail-ink",
-                  )}
-                >
-                  waited {approx(waited)}
-                </span>
-                {/* Cancel lies over the times on hover, so it takes no room the rest of the time. */}
-                <span className="pointer-events-none absolute inset-0 flex items-center justify-end bg-card opacity-0 transition-opacity group-focus-within/push:pointer-events-auto group-focus-within/push:opacity-100 group-hover/push:pointer-events-auto group-hover/push:opacity-100 has-[[data-armed]]:pointer-events-auto has-[[data-armed]]:opacity-100">
-                  <ActionButton action="cancelRun" job={j} />
+                  {/* Cancel takes the wait's place on hover, so it takes no room the rest of the time. */}
+                  <span className="-my-1 ml-auto hidden shrink-0 group-focus-within/push:flex group-hover/push:flex group-has-[[data-armed]]/push:flex">
+                    <ActionButton action="cancelRun" job={j} />
+                  </span>
                 </span>
               </div>
+              <ChevronRight
+                className={cn("mt-[3px] size-3.5 shrink-0 text-muted-foreground turn", open && "rotate-90")}
+              />
             </div>
             {open && (
               <ul className="reveal mx-2.5 mb-3 ml-[46px] grid gap-1 border-t border-dashed pt-2">
