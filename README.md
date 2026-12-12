@@ -366,6 +366,15 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 
 </details>
 
+## Pitwall Pro (coming soon)
+
+Pitwall stays free and open source under Apache 2.0, and everything in this repository
+stays in it. Pro will be a separate paid layer for teams, built on top of Pitwall:
+alerts to Slack or Discord, flaky-job and slow-step reports, runner cost per team, and
+policies for AI agents' CI runs. It isn't out yet; the
+[website](https://tutn.io/projects/pitwall) has the full list.
+
 ## License
 
-Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Pitwall Pro is a
+separate product with its own license; it isn't part of this repository.
