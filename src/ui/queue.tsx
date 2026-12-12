@@ -78,15 +78,20 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                   <AuthorChip job={j} compact />
                 </span>
               </div>
-              <div className="relative grid content-start justify-items-end gap-[3px]">
-                <span className="flex items-center gap-1 font-mono text-[13px] font-medium whitespace-nowrap">
-                  <span className={i === 0 ? "text-run-ink" : "text-dim"}>{startsIn(first, now, allBusy)}</span>
-                  <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground turn", open && "rotate-90")} />
+              {/* Capped, so a long estimate ("when a bay frees up") wraps instead of eating the title. */}
+              <div className="relative grid max-w-[8.5rem] content-start justify-items-end gap-[3px]">
+                <span className="flex items-start gap-1 font-mono text-[13px] font-medium">
+                  <span className={cn("text-right text-balance", i === 0 ? "text-run-ink" : "text-dim")}>
+                    {startsIn(first, now, allBusy)}
+                  </span>
+                  <ChevronRight
+                    className={cn("mt-[3px] size-3.5 shrink-0 text-muted-foreground turn", open && "rotate-90")}
+                  />
                 </span>
                 {/* Only the push at the head of the queue turns red; a column of red says nothing. */}
                 <span
                   className={cn(
-                    "font-mono text-[10.5px] text-muted-foreground",
+                    "font-mono text-[10.5px] whitespace-nowrap text-muted-foreground",
                     i === 0 && waited > 3600e3 && "text-fail-ink",
                   )}
                 >
