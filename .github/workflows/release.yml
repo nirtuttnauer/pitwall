@@ -156,3 +156,41 @@ jobs:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --draft=false --latest
+
+  # Homebrew: write the tap's formula (CLI and terminal UI) and cask (desktop app) for this
+  # release and push them to nirtuttnauer/homebrew-tap (scripts/homebrew.js). Needs a
+  # HOMEBREW_TAP_TOKEN secret, a token that can push to that repository; without it this job
+  # only notes that the tap wasn't updated.
+  homebrew:
+    needs: publish
+    runs-on: ubuntu-latest
+    env:
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - if: env.TAP_TOKEN == ''
+        run: echo "::notice::No HOMEBREW_TAP_TOKEN secret, so the Homebrew tap wasn't updated."
+      - if: env.TAP_TOKEN != ''
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - if: env.TAP_TOKEN != ''
+        uses: actions/checkout@v4
+        with:
+          repository: nirtuttnauer/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+      - if: env.TAP_TOKEN != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: env.TAP_TOKEN != ''
+        run: node scripts/homebrew.js "$TAG" tap
+      - if: env.TAP_TOKEN != ''
+        working-directory: tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula Casks
+          if git diff --cached --quiet; then echo "The tap already has $TAG."; exit 0; fi
+          git commit -m "pitwall ${TAG#v}"
+          git push

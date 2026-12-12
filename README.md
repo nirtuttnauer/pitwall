@@ -206,6 +206,17 @@ so SmartScreen may say it protected your PC: choose **More info**, then **Run an
 Pitwall uses the OpenSSH client that ships with Windows 10 and 11 and your keys in
 `%USERPROFILE%\.ssh`, plus the [GitHub CLI](https://cli.github.com) as on a Mac.
 
+**With Homebrew (macOS or Linux).** The desktop app as a cask, and the `pitwall` CLI with
+`pitwall-tui` as a formula (on a Mac, Apple silicon only):
+
+```bash
+brew install --cask nirtuttnauer/tap/pitwall   # the desktop app
+brew install nirtuttnauer/tap/pitwall          # pitwall and pitwall-tui
+```
+
+The tap updates with every release. The app still updates itself, and `brew upgrade` keeps
+the CLI current.
+
 **Desktop app, downloaded.** Builds are published on
 [Releases](https://github.com/nirtuttnauer/pitwall/releases). Every change is released, and the
 app updates itself from there over the air: by itself when its window is in the background, or
