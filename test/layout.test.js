@@ -26,6 +26,10 @@ test("the queue is remembered for each screen on its own", () => {
   assert.equal(savedQueueOpen(s.get, "prs"), true);
   assert.equal(savedQueueOpen(s.get, "machine"), false);
   assert.equal(savedQueueOpen(s.get, "settings"), false);
+  // A plugin's page is a report: closed until it is opened there.
+  assert.equal(savedQueueOpen(s.get, "x:pro/engineer"), false);
+  s.set(queueKey("x:pro/engineer"), "open");
+  assert.equal(savedQueueOpen(s.get, "x:pro/engineer"), true);
 });
 
 test("the one choice older versions kept stands in until a screen has its own", () => {

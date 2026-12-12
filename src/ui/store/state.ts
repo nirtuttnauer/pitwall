@@ -89,7 +89,9 @@ export interface State {
   notifyPermission: NotificationPermission | "unsupported";
 }
 
-const firstScreen: Screen = ((v) => (v === "insights" || v === "prs" || v === "replay" || v === "machine" ? v : "now"))(
+// A plugin's page is kept too: the page waits for its plugin, and falls back to Now if it never comes.
+const firstScreen: Screen = ((v) =>
+  v === "insights" || v === "prs" || v === "replay" || v === "machine" || v.startsWith("x:") ? (v as Screen) : "now")(
   saved.get("pitwall:screen", "now"),
 );
 

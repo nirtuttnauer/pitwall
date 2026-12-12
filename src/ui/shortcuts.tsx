@@ -2,6 +2,7 @@
 
 import { Fragment, useEffect } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { pluginPages, usePluginPages } from "./plugins";
 import { openSettings, setQueueOpen, setScreen, setShortcutsOpen, useStore } from "./store";
 
 /** The modifier key for shortcuts: ⌘ on a Mac, Ctrl elsewhere (the browser version runs anywhere). */
@@ -27,6 +28,14 @@ const SHORTCUTS: [string, string][] = [
 
 export function ShortcutsDialog() {
   const { shortcutsOpen } = useStore();
+  const pages = usePluginPages().slice(0, 5);
+  const list: [string, string][] = pages.length
+    ? [
+        SHORTCUTS[0],
+        [pages.map((_, i) => String(i + 5)).join(" "), pages.map((p) => p.title).join(", ")],
+        ...SHORTCUTS.slice(1),
+      ]
+    : SHORTCUTS;
   return (
     <Dialog open={shortcutsOpen} onOpenChange={setShortcutsOpen}>
       <DialogContent className="sm:max-w-[440px]">
@@ -35,7 +44,7 @@ export function ShortcutsDialog() {
           <DialogDescription>They work whenever you are not typing in a field.</DialogDescription>
         </DialogHeader>
         <dl className="grid grid-cols-[auto_1fr] gap-x-5 gap-y-2 text-sm">
-          {SHORTCUTS.map(([keys, what]) => (
+          {list.map(([keys, what]) => (
             <Fragment key={keys}>
               <dt className="flex flex-wrap items-center gap-1 whitespace-nowrap">
                 {keys.split(/(, | )/).map((k, i) =>
@@ -84,6 +93,16 @@ export function useShortcuts(queueOpen: boolean, wide: boolean) {
           return setScreen("insights");
         case "4":
           return setScreen("replay");
+        case "5":
+        case "6":
+        case "7":
+        case "8":
+        case "9": {
+          // Plugins' pages follow the built-in screens, in the sidebar's order.
+          const p = pluginPages()[Number(e.key) - 5];
+          if (p) setScreen(p.screen);
+          return;
+        }
         case "q":
           return setQueueOpen(!queueOpen, wide);
         case "?":

@@ -12,7 +12,8 @@ export interface Author {
   /** The GitHub account the run ran as. */
   login: string;
 }
-export type Screen = "now" | "prs" | "insights" | "replay" | "machine" | "settings";
+/** A built-in screen, or a page a plugin added: "x:<plugin>/<page>" (see plugins.tsx). */
+export type Screen = "now" | "prs" | "insights" | "replay" | "machine" | "settings" | `x:${string}`;
 export type Theme = "system" | "light" | "dark";
 /** Which finished jobs raise a notification (app only). */
 export type Notify = "all" | "failures" | "off";

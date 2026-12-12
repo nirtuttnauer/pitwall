@@ -20,7 +20,8 @@ export const queueKey = (screen) => `pitwall:queue:${screen}`;
 export function savedQueueOpen(get, screen) {
   const v = get(queueKey(screen), "") || get("pitwall:rail", "");
   if (v === "open" || v === "closed") return v === "open";
-  return QUEUE_DEFAULT[screen] ?? true;
+  // Plugins' pages are reports, like the charts: the queue starts closed beside them.
+  return QUEUE_DEFAULT[screen] ?? !String(screen).startsWith("x:");
 }
 
 /** Whether the queue is open after moving to a screen: beside the page it follows that screen's choice; as a drawer it starts closed. */
