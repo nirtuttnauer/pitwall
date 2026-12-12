@@ -31,6 +31,12 @@ pub fn run(check_only: bool, yes: bool, as_json: bool) -> Result<(), String> {
     let me = std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|e| format!("can't tell where pitwall is installed: {e}"))?;
+    if from_homebrew(&me) {
+        return Err(format!(
+            "pitwall {} is out, and this copy came from Homebrew: run `brew upgrade pitwall` to update it.",
+            latest.version
+        ));
+    }
     let mut targets = vec![("pitwall", me.clone())];
     if let Some(tui) = beside(&me, "pitwall-tui") {
         targets.push(("pitwall-tui", tui));
@@ -93,8 +99,31 @@ fn summary(latest: &Release, newer: bool) -> Value {
 }
 
 /// Another of our binaries in the same folder as this one.
+/// Installed by Homebrew (its files live in a Cellar), which keeps track of what it put there.
+fn from_homebrew(me: &Path) -> bool {
+    me.components().any(|c| c.as_os_str() == "Cellar")
+}
+
 fn beside(me: &Path, bin: &str) -> Option<PathBuf> {
     let name = format!("{bin}{}", std::env::consts::EXE_SUFFIX);
     let p = me.parent()?.join(name);
     p.is_file().then_some(p)
+}
+
+#[cfg(test)]
+mod homebrew_tests {
+    use super::from_homebrew;
+    use std::path::Path;
+
+    #[test]
+    fn spots_a_homebrew_install() {
+        assert!(from_homebrew(Path::new(
+            "/opt/homebrew/Cellar/pitwall/0.2.3/bin/pitwall"
+        )));
+        assert!(from_homebrew(Path::new(
+            "/home/linuxbrew/.linuxbrew/Cellar/pitwall/0.2.3/bin/pitwall"
+        )));
+        assert!(!from_homebrew(Path::new("/Users/me/.cargo/bin/pitwall")));
+        assert!(!from_homebrew(Path::new("/usr/local/bin/pitwall")));
+    }
 }

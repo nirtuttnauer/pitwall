@@ -1,0 +1,71 @@
+{{- if .Values.rbac.create }}
+# Read-only: what pi-snapshot.sh asks for. Scale sets, runner pods and nodes, and their live
+# CPU and memory from metrics-server when it is installed.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "pitwall.fullname" . }}
+  labels:
+    {{- include "pitwall.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["actions.github.com"]
+    resources: ["autoscalingrunnersets"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["metrics.k8s.io"]
+    resources: ["pods", "nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "pitwall.fullname" . }}
+  labels:
+    {{- include "pitwall.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "pitwall.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pitwall.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if .Values.rbac.liveLogs.enabled }}
+{{- range .Values.rbac.liveLogs.namespaces }}
+---
+# Live logs: read a running job's log file from inside its runner pod, in this namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "pitwall.fullname" $ }}-live-logs
+  namespace: {{ . }}
+  labels:
+    {{- include "pitwall.labels" $ | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "pitwall.fullname" $ }}-live-logs
+  namespace: {{ . }}
+  labels:
+    {{- include "pitwall.labels" $ | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "pitwall.fullname" $ }}-live-logs
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pitwall.serviceAccountName" $ }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+{{- end }}
+{{- end }}

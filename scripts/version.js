@@ -59,6 +59,7 @@ export const FILES = [
   ["src-tauri/Cargo.lock", [lockEntry("pitwall"), lockEntry("pitwall-core")]],
   ["crates/Cargo.toml", [replaceIn(/(\[workspace\.package\]\nversion = ")([^"]+)(")/)]],
   ["crates/Cargo.lock", [lockEntry("pitwall-cli"), lockEntry("pitwall-core"), lockEntry("pitwall-tui")]],
+  ["charts/pitwall/Chart.yaml", [replaceIn(/(\nversion: )(\S+)(\n)/), replaceIn(/(\nappVersion: ")([^"]+)(")/)]],
 ];
 
 const read = (file) => readFileSync(join(ROOT, file), "utf8");

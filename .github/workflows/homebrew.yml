@@ -1,0 +1,52 @@
+name: Homebrew tap
+
+# After a release is published, writes its formula (the CLI and terminal UI) and cask (the
+# desktop app) with scripts/homebrew.js and pushes them to nirtuttnauer/homebrew-tap, so
+#   brew install nirtuttnauer/tap/pitwall           the `pitwall` CLI and `pitwall-tui`
+#   brew install --cask nirtuttnauer/tap/pitwall    the desktop app
+# get it. Needs the repo secret HOMEBREW_TAP_TOKEN: a fine-grained token with
+# "Contents: read and write" on the tap repository only. Without it this does nothing.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The published release, like v0.3.0
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release, like v0.3.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  tap:
+    runs-on: ubuntu-latest
+    env:
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - if: env.TAP_TOKEN == ''
+        run: echo "::notice::No HOMEBREW_TAP_TOKEN secret, so the Homebrew tap isn't updated."
+      - if: env.TAP_TOKEN != ''
+        uses: actions/checkout@v4
+      - if: env.TAP_TOKEN != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: env.TAP_TOKEN != ''
+        run: |
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/${{ github.repository_owner }}/homebrew-tap" "$RUNNER_TEMP/tap"
+          node scripts/homebrew.js "$TAG" "$RUNNER_TEMP/tap"
+          cd "$RUNNER_TEMP/tap"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula Casks
+          if git diff --cached --quiet; then echo "The tap already has $TAG."; exit 0; fi
+          git commit -qm "pitwall ${TAG#v}"
+          git push origin HEAD
+          echo "### Homebrew tap updated to $TAG" >> "$GITHUB_STEP_SUMMARY"

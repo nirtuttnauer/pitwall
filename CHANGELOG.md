@@ -14,6 +14,15 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **A Helm chart.** `helm install pitwall oci://ghcr.io/nirtuttnauer/charts/pitwall` runs the
+  browser version inside the cluster it watches, next to Actions Runner Controller. It reads the
+  cluster with a read-only service account (live logs add exec in the runner namespace only),
+  so no SSH or kubeconfig is needed: its target's host is `in-cluster`. Published with every
+  release; see `charts/pitwall/README.md`. `PITWALL_HOSTS` lets the API answer names other than
+  localhost, for an Ingress.
+- **Homebrew.** `brew install nirtuttnauer/tap/pitwall` (CLI, MCP server and terminal UI) and
+  `brew install --cask nirtuttnauer/tap/pitwall` (the app), updated after every release.
+  `pitwall update` leaves a Homebrew copy to `brew upgrade`.
 - **Updates over the air, after every change.** Every merge to `main` that changes Pitwall is
   now released on its own, as the next patch version, so the desktop app, `pitwall update` and
   the Docker image pick it up without rebuilding or reinstalling. The desktop app checks every
@@ -90,6 +99,9 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Changed
 
+- The Docker image now includes `kubectl` (checked against its published checksum), for the Helm
+  chart. The host snapshot reads memory and swap from `/proc/meminfo` rather than `free`, so it
+  also works on hosts and images without procps.
 - Today's new screens polished: the author filter drops kinds with no jobs and the sum on
   Everyone; the Now screen's node headings no longer repeat the sidebar's meters (they warn
   only when a reading runs hot); Replay names the day, shows the time like the rest of the app

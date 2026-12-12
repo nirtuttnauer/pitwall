@@ -15,6 +15,10 @@ COPY . .
 RUN npm run build:web
 
 FROM node:22-bookworm-slim
+# kubectl, for the Helm chart (charts/pitwall), where Pitwall runs as a pod and reads its own
+# cluster with no SSH. Checked against the sha256 Kubernetes publishes beside it.
+ARG KUBECTL_VERSION=v1.34.2
+ARG TARGETARCH
 # The GitHub CLI from GitHub's own apt repository (https://github.com/cli/cli/blob/trunk/docs/install_linux.md).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openssh-client ca-certificates wget \
@@ -25,6 +29,10 @@ RUN apt-get update \
     > /etc/apt/sources.list.d/github-cli.list \
  && apt-get update \
  && apt-get install -y --no-install-recommends gh \
+ && arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+ && wget -qO /usr/local/bin/kubectl "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" \
+ && echo "$(wget -qO- "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${arch}/kubectl.sha256")  /usr/local/bin/kubectl" | sha256sum -c - \
+ && chmod 755 /usr/local/bin/kubectl \
  && apt-get purge -y wget && apt-get autoremove -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/dist ./dist

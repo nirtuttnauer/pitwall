@@ -1,0 +1,20 @@
+apiVersion: v2
+name: pitwall
+description: See every job on your self-hosted GitHub Actions runners as it runs. Pitwall's browser version, inside the cluster next to Actions Runner Controller, with read-only access.
+type: application
+# Both follow Pitwall's one version (scripts/version.js keeps them in step).
+version: 0.2.0
+appVersion: "0.2.0"
+home: https://github.com/nirtuttnauer/pitwall
+sources:
+  - https://github.com/nirtuttnauer/pitwall
+icon: https://raw.githubusercontent.com/nirtuttnauer/pitwall/main/assets/logo.svg
+keywords:
+  - github-actions
+  - actions-runner-controller
+  - ci
+  - dashboard
+  - self-hosted
+maintainers:
+  - name: Nir Tuttnauer
+    url: https://github.com/nirtuttnauer

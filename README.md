@@ -38,12 +38,15 @@
 <p align="center">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-desktop%20app-e38d17" alt="Desktop app for macOS, Linux and Windows">
   <img src="https://img.shields.io/badge/or-in%20your%20browser-e38d17" alt="Or in your browser">
+  <img src="https://img.shields.io/badge/also-Helm%20%C2%B7%20Docker%20%C2%B7%20Homebrew-e38d17" alt="Also as a Helm chart, a Docker image and with Homebrew">
+  <a href="https://github.com/nirtuttnauer/pitwall/releases/latest"><img src="https://img.shields.io/github/v/release/nirtuttnauer/pitwall?color=555&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/license-Apache%202.0-555" alt="License: Apache 2.0">
 </p>
 
 <p align="center">
   <a href="https://tutn.io/projects/pitwall">Website</a> ·
   <a href="#try-it-in-a-minute">Try the demo</a> ·
+  <a href="#install">Install</a> ·
   <a href="#what-you-get">What you get</a> ·
   <a href="#set-up">Set up</a> ·
   <a href="#run">Run</a> ·
@@ -65,7 +68,19 @@ npm install
 npm run demo
 ```
 
-Then open http://localhost:4377.
+Then open http://localhost:4377. Or, with only Docker:
+`docker run --rm -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtuttnauer/pitwall`.
+
+## Install
+
+Pick the one that fits. They all show the same dashboard and update themselves or with one command.
+
+| Where | How |
+| ----- | --- |
+| **Your Mac, Linux or Windows desktop** | Download from [Releases](https://github.com/nirtuttnauer/pitwall/releases/latest), or `brew install --cask nirtuttnauer/tap/pitwall` |
+| **Inside your cluster, next to ARC** | `helm install pitwall oci://ghcr.io/nirtuttnauer/charts/pitwall --set target.label=<runs-on label>` ([details](#in-your-cluster-with-helm)) |
+| **A browser, from Docker** | `docker run … ghcr.io/nirtuttnauer/pitwall` ([details](#in-a-browser-with-docker)) |
+| **A terminal, scripts and AI agents** | `brew install nirtuttnauer/tap/pitwall` for the `pitwall` CLI, its MCP server and `pitwall-tui` |
 
 ## What you get
 
@@ -150,7 +165,9 @@ No runners yet? [`runner-setup/`](runner-setup/) has the scripts for a k3s clust
 
 ### Before you start
 
-On each cluster you want to watch:
+Running Pitwall [inside the cluster with Helm](#in-your-cluster-with-helm)? Then you only need
+step 1 and a GitHub token: it reads the cluster directly, with no SSH or kubeconfig.
+Everywhere else, on each cluster you want to watch:
 
 1. **Actions Runner Controller** with at least one runner scale set
    ([GitHub's guide](https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners-with-actions-runner-controller/quickstart-for-actions-runner-controller)).
@@ -234,6 +251,24 @@ first: `docker run --rm -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtutt
 - The token is stored with the container. `gh auth token` gives the one your GitHub CLI
   already uses.
 
+**In your cluster, with Helm.** Pitwall runs as one pod beside Actions Runner Controller and
+reads the cluster through the Kubernetes API with a read-only service account, so there is no
+SSH and no kubeconfig to copy:
+
+```bash
+helm install pitwall oci://ghcr.io/nirtuttnauer/charts/pitwall \
+  --namespace pitwall --create-namespace \
+  --set target.label=arc-runner-set --set github.token="$(gh auth token)"
+kubectl port-forward -n pitwall svc/pitwall 4377:4377
+```
+
+Then open http://localhost:4377. `target.label` is your runners' `runs-on` label (with ARC,
+the scale set's name), and `--set demo=true` shows fictional data instead.
+[charts/pitwall/README.md](charts/pitwall/README.md) lists the values, the exact permissions it
+asks for (live logs need exec in the runner namespace only, and can be turned off) and how to
+put it behind an Ingress. In the browser version's Settings, the SSH host `in-cluster` means
+"the cluster this pod runs in".
+
 **In a browser, from source.** `npm install` once, then:
 
 ```bash
@@ -265,7 +300,8 @@ and runs as an [MCP](https://modelcontextprotocol.io) server so Claude (or any M
 ask what is queued, why a PR is red, how hot the Pi is, or whether now is a good time to push. Same Rust core, same `config.json`:
 
 ```bash
-cargo install --path crates/cli     # or download a build from Releases
+brew install nirtuttnauer/tap/pitwall   # pitwall and pitwall-tui (Apple silicon, Linux)
+cargo install --path crates/cli     # or from source, or download a build from Releases
 pitwall status                      # targets, bays, the queue and the last six hours
 pitwall jobs --status failed        # recent failures, with job and run ids
 pitwall log 123456 --lines 50       # the end of a job's log, live while it runs
@@ -360,6 +396,10 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   its `poll` feature, a Rust port of the poller, model and demo data for the terminal UI.
   `tui/` is `pitwall-tui`, a ratatui frontend on that core; `cli/` is `pitwall`, the
   command line tool and MCP server
+- `charts/pitwall/` — the Helm chart: the browser version as a pod, with read-only RBAC.
+  Published to `oci://ghcr.io/nirtuttnauer/charts/pitwall` with each release (`chart.yml`)
+- `packaging/homebrew/` — how the Homebrew tap is kept up to date: `scripts/homebrew.js`
+  writes the formula and cask for each release (`homebrew.yml`)
 - `server.js` — the browser version: runs the same poller, serves `dist/`, and saves
   targets and runs actions through `/api/config` and `/api/action` (accepted only from
   this page)

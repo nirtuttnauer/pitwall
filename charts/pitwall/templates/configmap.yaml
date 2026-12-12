@@ -1,0 +1,14 @@
+{{- if .Values.target.label }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pitwall.fullname" . }}-seed
+  labels:
+    {{- include "pitwall.labels" . | nindent 4 }}
+data:
+  # Pitwall's first target: this cluster, read from inside (host "in-cluster"). Copied to the
+  # volume the first time Pitwall starts; changes made in Settings are kept after that.
+  config.json: |
+    {{- $target := dict "id" "incluster" "name" (default .Release.Name .Values.target.name | trunc 40) "hosts" (list "in-cluster") "label" .Values.target.label "slotsPerNode" .Values.target.slotsPerNode "enabled" true }}
+    {{- dict "targets" (list $target) | toPrettyJson | nindent 4 }}
+{{- end }}

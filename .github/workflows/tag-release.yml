@@ -103,3 +103,18 @@ jobs:
     uses: ./.github/workflows/docker.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
+
+  chart:
+    needs: [tag, docker]
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/chart.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+
+  homebrew:
+    needs: [tag, release]
+    if: needs.tag.outputs.tag != ''
+    uses: ./.github/workflows/homebrew.yml
+    with:
+      tag: ${{ needs.tag.outputs.tag }}
+    secrets: inherit

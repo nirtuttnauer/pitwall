@@ -1,0 +1,45 @@
+name: Helm chart
+
+# Checks charts/pitwall on pull requests that touch it, and publishes it with each release to
+# oci://ghcr.io/nirtuttnauer/charts/pitwall (tag-release.yml calls this after tagging), so
+#   helm install pitwall oci://ghcr.io/nirtuttnauer/charts/pitwall
+# installs the release's chart, which runs the same version's Docker image.
+on:
+  pull_request:
+    paths: ["charts/**", ".github/workflows/chart.yml"]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release tag to publish, like v0.3.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      - uses: azure/setup-helm@v4
+      - name: Lint and render
+        run: |
+          helm lint charts/pitwall
+          helm lint charts/pitwall --set target.label=arc-runner-set --set github.token=x --set ingress.enabled=true
+          helm template t charts/pitwall --set target.label=arc-runner-set --set github.token=x --set ingress.enabled=true > /dev/null
+          helm template t charts/pitwall --set demo=true --set rbac.liveLogs.enabled=false --set persistence.enabled=false > /dev/null
+      - name: Publish
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          v=$(grep '^version:' charts/pitwall/Chart.yaml | awk '{ print $2 }')
+          [ "v$v" = "$TAG" ] || { echo "Chart.yaml says $v, the tag is $TAG"; exit 1; }
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package charts/pitwall -d "$RUNNER_TEMP"
+          helm push "$RUNNER_TEMP/pitwall-$v.tgz" oci://ghcr.io/${{ github.repository_owner }}/charts

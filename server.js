@@ -22,6 +22,7 @@ import { displaySummary, displayText } from "./src/display.js";
 import { healthLines, healthSince, parseHealth, pruneHealth } from "./src/health.js";
 import { parseLines, prune, toLines } from "./src/history.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
+import { isOwnHost, isOwnOrigin } from "./src/origin.js";
 import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
 import { addableRepos, checkRepoChange, lineSplitter, REPO_CHANGE_TIMEOUT_MS, repoCommand } from "./src/registry.js";
@@ -65,6 +66,18 @@ const sshOpts = [
         "ControlPersist=120",
       ]),
 ];
+// A target whose host is "in-cluster" is the cluster this server runs in, as a pod (the Helm
+// chart in charts/pitwall): its scripts run right here, and kubectl uses the pod's service account.
+const IN_CLUSTER = "in-cluster";
+const IN_POD = Boolean(process.env.KUBERNETES_SERVICE_HOST);
+
+/** The program and arguments that run a script on a target's host: over ssh, or here in a pod. */
+function onHost(host, command) {
+  if (host !== IN_CLUSTER) return ["ssh", [...sshOpts, host, command]];
+  if (!IN_POD) throw new Error("this host only works when Pitwall runs inside Kubernetes (see the Helm chart).");
+  return ["bash", ["-c", command]]; // as a login shell over ssh would be: dash's echo would mangle the JSON
+}
+
 const remote = await readFile(join(HERE, "pi-snapshot.sh"), "utf8"); // shared with the Tauri app
 const liveLogScript = await readFile(join(HERE, "pi-livelog.sh"), "utf8");
 const repoScript = await readFile(join(HERE, "pi-repo.sh"), "utf8");
@@ -78,7 +91,7 @@ function changeRepo({ hosts, ...change }, onLine) {
   const host = hosts.find(isValidHost);
   if (!host) return Promise.reject(new Error("No valid SSH host for that target."));
   return new Promise((resolve, reject) => {
-    const child = spawn("ssh", [...sshOpts, host, command], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(...onHost(host, command), { stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => child.kill(), REPO_CHANGE_TIMEOUT_MS);
     let last = "";
     let err = "";
@@ -122,7 +135,7 @@ function sshError(e) {
     .split("\n")
     .pop();
   if (said) return said;
-  return typeof e.code === "number" ? `ssh exited with code ${e.code}` : String(e.code ?? e.message ?? e);
+  return typeof e.code === "number" ? `exited with code ${e.code}` : String(e.code ?? e.message ?? e);
 }
 
 async function piSnapshot(hosts, { full = true } = {}) {
@@ -133,7 +146,7 @@ async function piSnapshot(hosts, { full = true } = {}) {
       continue;
     }
     try {
-      const { stdout } = await run("ssh", [...sshOpts, host, `FULL=${full ? 1 : 0}\n${remote}`], {
+      const { stdout } = await run(...onHost(host, `FULL=${full ? 1 : 0}\n${remote}`), {
         timeout: 20_000,
         maxBuffer: 64 << 20,
       });
@@ -346,13 +359,12 @@ const server = createServer(async (req, res) => {
     return sendDisplay(req, res);
   }
 
-  // The API answers this machine's own page only. Checking Host stops another site from
-  // reaching it through a domain it points at 127.0.0.1; checking Origin stops cross-site reads.
+  // The API answers this machine's own page only (and the names in PITWALL_HOSTS). Checking Host
+  // stops another site from reaching it through a domain it points at 127.0.0.1; checking
+  // Origin stops cross-site reads (src/origin.js).
+  const port = server.address().port;
   if (path.startsWith("/api/")) {
-    const port = server.address().port;
-    const own = [`localhost:${port}`, `127.0.0.1:${port}`];
-    const origin = req.headers.origin;
-    if (!own.includes(req.headers.host) || (origin && !own.some((h) => origin === `http://${h}`)))
+    if (!isOwnHost(req.headers.host, port) || !isOwnOrigin(req.headers.origin, port))
       return json(res, 403, { error: "Forbidden" });
   }
 
@@ -364,12 +376,8 @@ const server = createServer(async (req, res) => {
     const route = plugins.route(req.method, path);
     if (!route) return json(res, 404, { error: "No such plugin route." });
     // The same rule as Pitwall's own API: only this page may call what changes something.
-    if (req.method !== "GET") {
-      const origin = req.headers.origin;
-      const port = server.address().port;
-      const mine = !origin || origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`;
-      if (req.headers["x-pitwall"] !== "1" || !mine) return json(res, 403, { error: "Forbidden" });
-    }
+    if (req.method !== "GET" && (req.headers["x-pitwall"] !== "1" || !isOwnOrigin(req.headers.origin, port)))
+      return json(res, 403, { error: "Forbidden" });
     try {
       return await route.handler(req, res, {
         json: (status, body) => json(res, status, body),
@@ -441,7 +449,7 @@ const server = createServer(async (req, res) => {
       );
       const host = hosts.find(isValidHost);
       if (!host) throw new Error("No valid SSH host for that target.");
-      const { stdout } = await run("ssh", [...sshOpts, host, liveLogCommand(liveLogScript, namespace, pod)], {
+      const { stdout } = await run(...onHost(host, liveLogCommand(liveLogScript, namespace, pod)), {
         timeout: 20_000,
         maxBuffer: 8 << 20,
       });
@@ -465,14 +473,7 @@ const server = createServer(async (req, res) => {
   // Everything below changes something, so only this page may call it: a custom header
   // forces a CORS preflight that other sites can't pass, and the Origin, when sent, must
   // be this server.
-  const ownPage = () => {
-    const origin = req.headers.origin;
-    const port = server.address().port;
-    return (
-      req.headers["x-pitwall"] === "1" &&
-      (!origin || origin === `http://localhost:${port}` || origin === `http://127.0.0.1:${port}`)
-    );
-  };
+  const ownPage = () => req.headers["x-pitwall"] === "1" && isOwnOrigin(req.headers.origin, port);
 
   if (path === "/api/action" && req.method === "POST") {
     if (!ownPage()) return json(res, 403, { error: "Forbidden" });

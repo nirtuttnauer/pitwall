@@ -1,0 +1,109 @@
+# Pitwall's browser version, running in the cluster it watches. It reads Actions Runner
+# Controller's scale sets and runner pods through the Kubernetes API (no SSH), and GitHub
+# through a token. Open it with:
+#   kubectl port-forward -n <namespace> svc/<release> 4377:4377   then http://localhost:4377
+
+image:
+  repository: ghcr.io/nirtuttnauer/pitwall
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# The cluster Pitwall watches is this one. It is added as a target the first time Pitwall
+# starts; after that, targets live in Settings (and on the volume).
+target:
+  name: ""            # what the dashboard calls it; defaults to the release name
+  label: ""           # the runs-on label your workflows use for these runners, like arc-runner-set. Required to add the target
+  slotsPerNode: null  # bays per node; null works it out from each node's CPU
+
+# GitHub access, for runs, pull requests and logs: a token with read access to the repos'
+# Actions (a fine-grained token with "Actions: read" and "Metadata: read" is enough to watch;
+# "Actions: write" lets you re-run and cancel from the dashboard).
+github:
+  token: ""                 # set here (stored in a Secret this chart makes), or…
+  existingSecret: ""        # …name a Secret you made yourself
+  existingSecretKey: GH_TOKEN
+
+# Fictional data, no cluster or token needed. For trying the chart out.
+demo: false
+
+# Names Pitwall is reached at besides localhost, so its API answers them (PITWALL_HOSTS).
+# The ingress hosts below are added on their own.
+extraHosts: []
+
+# Lets a desk display on your network read /api/display with this token (PITWALL_DISPLAY_TOKEN).
+displayToken: ""
+
+# Turn off the check for newer Pitwall releases (PITWALL_NO_UPDATE_CHECK).
+disableUpdateCheck: false
+
+extraEnv: []
+
+# History (90 days of finished jobs), the hosts' health and your targets.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""
+  accessMode: ReadWriteOnce
+  existingClaim: ""
+
+rbac:
+  create: true
+  # Live logs read a running job's log from inside its runner pod (kubectl exec), which takes
+  # exec rights. They are granted only in these namespaces, where ARC puts runner pods.
+  # Set enabled: false to keep Pitwall strictly read-only; logs of finished jobs still work.
+  liveLogs:
+    enabled: true
+    namespaces:
+      - arc-runners
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 4377
+
+# Anyone who can reach Pitwall can re-run and cancel jobs with its token. Put an
+# authenticating proxy in front (oauth2-proxy, your ingress's auth) before exposing it.
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: pitwall.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
