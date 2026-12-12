@@ -496,7 +496,7 @@ export function SettingsScreen({ m }: { m: Model | null }) {
           {tauri && !s.demo && (
             <Setting
               name="Install updates automatically"
-              note="Every change to Pitwall is released. With this on, a new version installs itself the next time this window is hidden or in the background, and Pitwall reopens on it."
+              note="New versions install while this window is in the background, then Pitwall reopens."
             >
               <Switch
                 checked={s.autoUpdate}
