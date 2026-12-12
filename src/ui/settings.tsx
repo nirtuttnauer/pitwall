@@ -26,6 +26,7 @@ import {
   installUpdate,
   type State,
   saveConfig,
+  setAutoUpdate,
   setNotify,
   setTargetDialog,
   setTheme,
@@ -492,6 +493,18 @@ export function SettingsScreen({ m }: { m: Model | null }) {
               </div>
             )}
           </Setting>
+          {tauri && !s.demo && (
+            <Setting
+              name="Install updates automatically"
+              note="New versions install while this window is in the background, then Pitwall reopens."
+            >
+              <Switch
+                checked={s.autoUpdate}
+                aria-label="Install updates automatically"
+                onCheckedChange={setAutoUpdate}
+              />
+            </Setting>
+          )}
         </Card>
       </Section>
       <PluginsSection />

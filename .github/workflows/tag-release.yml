@@ -1,13 +1,23 @@
 name: Tag release
 
-# When a push to main changes the version (a pull request labeled release:* was merged, or one
-# with `npm run bump` in it), tag that commit vX.Y.Z and build, attach and publish the release
-# and the Docker image. A tag pushed with the workflow's own token doesn't start other
-# workflows, so this calls them directly. Pushing a v* tag by hand still works too.
+# Every merge to main that changes Pitwall itself is released, so installed apps update over
+# the air instead of being rebuilt by hand:
+#   - A merge that raised the version (a pull request labeled release:patch/minor/major, or one
+#     with `npm run bump` in it) is tagged vX.Y.Z as it is, with CHANGELOG.md's notes for it.
+#   - Any other merge is released as the next patch version after the highest of main's version
+#     and the existing tags. main only takes pull requests, so the bump goes on a release commit
+#     on top of the merge that only the tag points to, with the merged pull requests' titles as
+#     its notes. main keeps its version and its Unreleased section.
+# Then this builds, attaches and publishes the release (release.yml) and the Docker image
+# (docker.yml). A tag pushed with the workflow's own token doesn't start other workflows, so
+# this calls them directly. Pushing a v* tag by hand still works too. Merges that only touch
+# docs, Markdown or images aren't released; Actions › Tag release › Run workflow releases main
+# on demand.
 on:
   push:
     branches: [main]
-    paths: [package.json]
+    paths: ["**", "!docs/**", "!assets/**", "!**.md", "!.github/ISSUE_TEMPLATE/**"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -25,27 +35,49 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - id: tag
         run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           v=$(node scripts/version.js check)
           before=$(git show HEAD^:package.json 2>/dev/null | jq -r .version)
-          if [ "$v" = "$before" ]; then
-            echo "The version is still $v: nothing to release."
-            exit 0
+          tags=$(git tag -l 'v*' --sort=-v:refname)
+          last=$(echo "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+
+          if [ "$v" != "$before" ] && ! git rev-parse -q --verify "refs/tags/v$v" >/dev/null; then
+            # A labeled release: main already carries the version and its changelog section.
+            node scripts/version.js notes "$v" >/dev/null
+            tag="v$v"
+            git tag "$tag" "$GITHUB_SHA"
+          else
+            # Already released this exact commit (a re-run)? Then there's nothing to do.
+            if [ -n "$last" ] && git merge-base --is-ancestor HEAD "$last" 2>/dev/null; then
+              echo "$last already holds this commit: nothing to release."
+              exit 0
+            fi
+            base=$(node scripts/version.js base $tags)
+            next=$(node -e 'import("./scripts/version.js").then(m => console.log(m.nextVersion(process.argv[1], "patch")))' "$base")
+            # Notes: the merges since the last release. The first release ever takes Unreleased.
+            if [ -n "$last" ]; then
+              git log --first-parent --no-merges --format='- %s' "$last..HEAD" > "$RUNNER_TEMP/notes.md"
+            else
+              node scripts/version.js notes Unreleased > "$RUNNER_TEMP/notes.md" || true
+            fi
+            [ -s "$RUNNER_TEMP/notes.md" ] || git log -1 --format='- %s' > "$RUNNER_TEMP/notes.md"
+            node scripts/version.js auto "$next" "$RUNNER_TEMP/notes.md"
+            node scripts/version.js check "v$next"
+            git commit -qam "Release $next" -m "Automatic release of $(git rev-parse --short HEAD) from main."
+            tag="v$next"
+            git tag "$tag"
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
-            echo "v$v is already tagged: nothing to release."
-            exit 0
-          fi
-          node scripts/version.js notes "$v" >/dev/null
-          git tag "v$v" "$GITHUB_SHA"
-          git push origin "v$v"
-          echo "tag=v$v" >> "$GITHUB_OUTPUT"
-          echo "### Tagged v$v" >> "$GITHUB_STEP_SUMMARY"
+
+          git push origin "$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "### Tagged $tag" >> "$GITHUB_STEP_SUMMARY"
 
   release:
     needs: tag

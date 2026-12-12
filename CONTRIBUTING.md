@@ -210,12 +210,20 @@ no line unless they change how Pitwall is installed or used.
 
 ## Releasing
 
-Releases come from a label on a pull request:
+**Every merge is released.** When a merge to `main` changes Pitwall (anything but docs,
+Markdown and images), [`tag-release.yml`](.github/workflows/tag-release.yml) releases it as the
+next patch version after the highest of `main`'s version and the release tags. `main` only takes
+pull requests, so it makes that version's bump as a release commit on top of the merge that only
+the tag points to, with the titles of the pull requests merged since the last release as its
+notes; `main` keeps its version and its Unreleased section. That's how installed apps get every
+change over the air. Actions › Tag release › Run workflow releases `main` on demand.
+
+For a minor or major release, or one whose notes come from CHANGELOG.md, use a label:
 
 1. Put **`release:patch`**, **`release:minor`** or **`release:major`** on the pull request that
    should ship (it can be the one with the change itself, or a pull request that only releases
    what is already under Unreleased). [`release-label.yml`](.github/workflows/release-label.yml)
-   commits the bump to it: the next version after `main`'s in every file, and CHANGELOG.md's
+   commits the bump to it: the next version after `main`'s (or the highest release tag's) in every file, and CHANGELOG.md's
    Unreleased section dated as that version. The label needs something under Unreleased, and
    only one release label at a time. Changing the label redoes the bump.
 2. **Merge it.** [`tag-release.yml`](.github/workflows/tag-release.yml) sees that the version on

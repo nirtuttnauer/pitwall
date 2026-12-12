@@ -207,8 +207,9 @@ Pitwall uses the OpenSSH client that ships with Windows 10 and 11 and your keys 
 `%USERPROFILE%\.ssh`, plus the [GitHub CLI](https://cli.github.com) as on a Mac.
 
 **Desktop app, downloaded.** Builds are published on
-[Releases](https://github.com/nirtuttnauer/pitwall/releases), and the app updates itself
-from there (you click to install). The macOS build isn't notarized by Apple, so the first
+[Releases](https://github.com/nirtuttnauer/pitwall/releases). Every change is released, and the
+app updates itself from there over the air: by itself when its window is in the background, or
+with a click (Settings › About). The macOS build isn't notarized by Apple, so the first
 time, right-click the app and choose **Open**, or run
 `xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
 
