@@ -107,6 +107,10 @@ Everything since 0.2.0. The first release published on GitHub.
   can't freeze the dashboard, even after a Mac wakes from sleep. ([#5])
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.4] - 2026-12-12
+
+- Keep the free-bays panel in shape at every width, and say each thing once (#34)
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
