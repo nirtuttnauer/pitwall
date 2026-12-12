@@ -1,7 +1,7 @@
 // Runners as a timing tower: each node with its vitals, and a row for every bay that has a runner in it.
 
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -372,7 +372,7 @@ function BayRow({ b, i, T, loading, now }: { b: Bay; i: number; T: Target; loadi
       className={cn("grid gap-3.5 border-b px-5 pt-[18px] pb-4 transition-opacity", b.muted && "opacity-45")}
       title={b.muted ? "Not by the authors the wall is filtered to" : undefined}
     >
-      <div className="grid grid-cols-[34px_minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 @2xl/main:grid-cols-[34px_minmax(0,1fr)_auto_auto]">
+      <div className="grid grid-cols-[34px_minmax(0,1fr)_auto_auto] items-center gap-x-3 @lg/main:gap-x-4">
         <span
           title={
             u
@@ -418,7 +418,7 @@ function BayRow({ b, i, T, loading, now }: { b: Bay; i: number; T: Target; loadi
             )}
           </div>
         </div>
-        <div className="flex items-baseline gap-3.5">
+        <div className="flex items-baseline gap-2.5 @2xl/main:gap-3.5">
           {st && b.ghost && <Delta st={st} now={now} ghost={b.ghost} />}
           <span
             className="font-mono text-2xl leading-none font-medium tracking-[-0.04em] @2xl/main:text-[30px]"
@@ -428,13 +428,13 @@ function BayRow({ b, i, T, loading, now }: { b: Bay; i: number; T: Target; loadi
           </span>
         </div>
         {j && (
-          <span className="col-span-3 -my-1 flex justify-end has-[[data-armed]]:mr-0 @2xl/main:col-span-1 @2xl/main:-mr-2">
+          <span className="-my-1 -mr-2 flex justify-end has-[[data-armed]]:mr-0">
             {j.runner && <ActionButton action="log" job={j} icon />}
             <ActionButton action="cancelRun" job={j} icon />
           </span>
         )}
       </div>
-      <div className="grid gap-2.5 @2xl/main:pl-[50px]">
+      <div className="grid gap-2.5 @lg/main:pl-[50px]">
         {!j && !loading ? (
           <StartingBody b={b} T={T} />
         ) : (
@@ -498,9 +498,21 @@ function bayNames(list: number[]) {
   return run ? `Bays ${list[0]}–${list.at(-1)}` : `Bays ${list.join(", ")}`;
 }
 
+/** A cell of the idle panel: a small label, one value, and a quiet line under it. */
+function IdleFact({ label, value, note, tone }: { label: string; value: ReactNode; note?: ReactNode; tone?: string }) {
+  return (
+    <div className="grid min-w-0 content-start gap-1 px-5 py-4">
+      <dt className="cap text-muted-foreground">{label}</dt>
+      <dd className={cn("truncate text-[15px] font-semibold", tone)}>{value}</dd>
+      {note && <dd className="truncate text-[11.5px] text-muted-foreground">{note}</dd>}
+    </div>
+  );
+}
+
 /**
- * A node with nothing running. One calm panel that confirms it at a glance: the bays are
- * free, how the last job went, and what is next.
+ * A node with nothing running. The headline already says the bays are free, so the panel says
+ * what it adds: how the last job went and what is next, with the free bays as the same quiet
+ * line that sits under a busy node.
  */
 function IdleCard({
   bays,
@@ -520,56 +532,50 @@ function IdleCard({
   const last = m.lastFinished;
   const next = T.queue.length ? T.queue.reduce((a, b) => (b.startsAt < a.startsAt ? b : a)) : null;
   const waitingJobs = next ? T.queue.filter((q) => q.job.runId === next.job.runId).length : 0;
-  const free = bays === 1 ? "The bay is free" : bays === 2 ? "Both bays are free" : `All ${bays} bays are free`;
   return (
-    <div className="grid overflow-hidden rounded-[14px] border bg-card shadow-lift @xl/main:grid-cols-[minmax(0,1fr)_auto]">
-      <div className="grid gap-1.5 px-5 py-5">
-        <span className={cn("cap", blocked ? "text-run-ink" : "text-muted-foreground")}>
-          {nodes > 1 ? `${bays} bays on ${nodes} nodes` : bays === 1 ? "Bay 1" : `Bays 1–${bays}`}
-        </span>
-        <h3 className="text-xl leading-tight font-semibold tracking-tight">{blocked ? "Waiting for CPU" : free}</h3>
-        <p className="text-[13px] text-muted-foreground">
-          {blocked
-            ? "A runner is queued and starts once the node has its reserved CPU to give."
-            : m.loading
-              ? "Checking GitHub for what is waiting…"
-              : next
-                ? "A job is waiting and should be picked up in a moment."
-                : "New jobs start as soon as they are queued."}
-        </p>
-      </div>
-      <dl className="grid grid-cols-2 divide-x border-t bg-well/60 @xl/main:border-t-0 @xl/main:border-l">
-        <div className="grid min-w-0 content-center gap-0.5 px-5 py-4">
-          <dt className="cap text-muted-foreground">Last finished</dt>
-          <dd
-            className={cn(
-              "truncate text-[15px] font-semibold",
-              last && (last.kind === "success" || last.kind === "failure") && KIND_INK[last.kind],
-            )}
-          >
-            {last ? label(last.kind) : "—"}
-          </dd>
-          <dd className="truncate text-[11.5px] text-muted-foreground">
-            {last
+    <div className="overflow-hidden rounded-[14px] border bg-card shadow-lift">
+      <dl className="grid grid-cols-1 divide-y @lg/main:grid-cols-2 @lg/main:divide-x @lg/main:divide-y-0">
+        <IdleFact
+          label="Last finished"
+          value={last ? label(last.kind) : "—"}
+          tone={last && (last.kind === "success" || last.kind === "failure") ? KIND_INK[last.kind] : undefined}
+          note={
+            last
               ? `${last.repo} · ${last.name}, ${ago(Date.parse(last.completedAt ?? ""), now)}`
               : m.loading
                 ? "loading…"
-                : "nothing yet"}
-          </dd>
-        </div>
-        <div className="grid min-w-0 content-center gap-0.5 px-5 py-4">
-          <dt className="cap text-muted-foreground">Next</dt>
-          <dd className="truncate text-[15px] font-semibold">
-            {next ? startsIn(next, now, false) : "Nothing waiting"}
-          </dd>
-          {next && (
-            <dd className="truncate text-[11.5px] text-muted-foreground">
-              {next.job.repo} {next.job.pr ? `#${next.job.pr}` : next.job.branch} · {waitingJobs} job
-              {waitingJobs === 1 ? "" : "s"}
-            </dd>
-          )}
-        </div>
+                : "nothing yet"
+          }
+        />
+        <IdleFact
+          label="Next"
+          value={next ? startsIn(next, now, false) : m.loading ? "—" : "Nothing waiting"}
+          tone={next ? "text-run-ink" : undefined}
+          note={
+            next
+              ? `${next.job.repo} ${next.job.pr ? `#${next.job.pr}` : next.job.branch} · ${waitingJobs} job${waitingJobs === 1 ? "" : "s"}`
+              : m.loading
+                ? "checking GitHub…"
+                : "new jobs start as soon as they are queued"
+          }
+        />
       </dl>
+      <div className="flex items-center gap-2.5 border-t bg-well/60 px-5 py-[11px] text-[12.5px]">
+        <i
+          aria-hidden="true"
+          className={cn("size-1.5 shrink-0 rounded-full border-[1.5px]", blocked ? "border-run" : "border-pass")}
+        />
+        <span className="shrink-0 font-medium text-foreground">
+          {nodes > 1 ? `${bays} bays on ${nodes} nodes` : bayNames(Array.from({ length: bays }, (_, k) => k + 1))}
+        </span>
+        <span className="truncate text-muted-foreground">
+          {blocked
+            ? "a runner is queued and starts once the node has its reserved CPU to give"
+            : bays === 1
+              ? "free, ready for the next job"
+              : "free, ready for the next jobs"}
+        </span>
+      </div>
     </div>
   );
 }
