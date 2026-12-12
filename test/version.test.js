@@ -7,6 +7,9 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  addReleaseSection,
+  baseVersion,
+  compareVersions,
   FILES,
   nextVersion,
   notes,
@@ -121,4 +124,32 @@ test("preparing a release, then changing the label, starts again from main's ver
   assert.equal(notes(log, nextVersion(base, "minor")), "", "the minor section is gone");
   assert.equal((log.match(/^## \[/gm) ?? []).length, 3, "Unreleased, the patch and 0.2.0");
   assert.deepEqual(survey((f) => disk.get(f)).mismatches, []);
+});
+
+test("automatic releases count on from the highest of main's version and the tags", () => {
+  assert.equal(baseVersion("0.2.0", []), "0.2.0");
+  assert.equal(baseVersion("0.2.0", ["v0.2.3", "v0.2.10", "v0.2.9"]), "0.2.10");
+  assert.equal(baseVersion("0.3.0", ["v0.2.10"]), "0.3.0");
+  assert.equal(baseVersion("0.2.0", ["v0.9.0-beta.1", "nightly", "v0.2.1"]), "0.2.1");
+  assert.equal(nextVersion(baseVersion("0.2.0", ["v0.2.10"]), "patch"), "0.2.11");
+  assert.ok(compareVersions("1.0.0", "1.0.0-rc.1") > 0);
+  assert.equal(compareVersions("v1.2.3", "1.2.3"), 0);
+});
+
+test("an automatic release adds its own section and leaves Unreleased alone", () => {
+  const log = read("CHANGELOG.md");
+  const out = addReleaseSection(log, "9.9.9", "2026-12-12", "- Fixed a thing (#40)\n");
+  assert.equal(notes(out, "9.9.9"), "- Fixed a thing (#40)");
+  assert.equal(notes(out, "Unreleased"), notes(log, "Unreleased"));
+  assert.ok(out.indexOf("## [Unreleased]") < out.indexOf("## [9.9.9]"));
+  assert.throws(() => addReleaseSection(out, "9.9.9", "2026-12-12", "- again"), /already/);
+  assert.throws(() => addReleaseSection(log, "9.9.8", "2026-12-12", "  "), /no release notes/);
+});
+
+test("a release label counts on from automatic releases' tags past main's version", () => {
+  const disk = new Map([...FILES.map(([f]) => [f, read(f)]), ["CHANGELOG.md", read("CHANGELOG.md")]]);
+  const { version } = survey();
+  const tag = nextVersion(nextVersion(version, "patch"), "patch");
+  const out = prepare("patch", baseVersion(version, [`v${tag}`]), (f) => disk.get(f), "2026-12-12", version);
+  assert.equal(out.version, nextVersion(tag, "patch"));
 });

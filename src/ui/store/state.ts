@@ -82,6 +82,8 @@ export interface State {
   update: { version: string; busy: boolean; failed: boolean; url?: string } | null;
   /** The moment the Replay screen shows, when a link or a click chose one (it keeps its own after that). */
   replayAt: { day: number; t: number | null } | null;
+  /** The desktop app installs a newer release by itself, when its window isn't in use. */
+  autoUpdate: boolean;
   /** The last manual "check for updates". */
   updateCheck: "idle" | "checking" | "current" | "failed";
   demo: boolean;
@@ -129,6 +131,7 @@ export let state: State = {
   shortcutsOpen: false,
   update: null,
   replayAt: null,
+  autoUpdate: saved.get("pitwall:auto-update", "1") === "1",
   updateCheck: "idle",
   demo: false,
   notifyPermission: typeof Notification !== "undefined" ? Notification.permission : "unsupported",

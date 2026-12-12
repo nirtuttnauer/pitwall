@@ -14,6 +14,12 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Updates over the air, after every change.** Every merge to `main` that changes Pitwall is
+  now released on its own, as the next patch version, so the desktop app, `pitwall update` and
+  the Docker image pick it up without rebuilding or reinstalling. The desktop app checks every
+  hour instead of every 6, and installs a new version by itself the next time its window is in
+  the background (Settings › About › Install updates automatically, on by default).
+
 - **Who ran each job, in history.** Stored history records now keep the job's author (person,
   bot or AI agent, from `src/authors.js`), so per-author numbers like failure rate, compute and
   fix-push-fail loops can be counted over time, by Pitwall and by plugins. Older records have
