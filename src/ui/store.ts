@@ -19,7 +19,7 @@ export { type PanelPayload, updateChrome } from "./store/chrome";
 export { setupNotifications } from "./store/notify";
 export { type Action, readHealth, readHistory, saveConfig } from "./store/source";
 export { now, type State, saved, useStore } from "./store/state";
-export { checkNow, installUpdate } from "./store/updates";
+export { checkNow, installUpdate, setAutoUpdate } from "./store/updates";
 export {
   openMachine,
   openPullRequest,
@@ -65,7 +65,7 @@ export async function start() {
   setInterval(loadHistory, 5 * 60_000);
   setupNotifications();
   checkForUpdate();
-  setInterval(checkForUpdate, 6 * 3600_000);
+  setInterval(checkForUpdate, 3600_000);
   // The menu bar panel asks for what we have when it opens.
   tauri?.event.listen("pitwall:panel-ready", () => sendPanel(true));
   poll();

@@ -7,9 +7,20 @@
 //   node scripts/version.js set 0.3.0       write 0.3.0 everywhere and date CHANGELOG.md's
 //                                           Unreleased section as 0.3.0
 //   node scripts/version.js notes 0.3.0     print CHANGELOG.md's section for 0.3.0 (release notes)
-//   node scripts/version.js prepare minor 0.2.0
-//                                           the next minor version after 0.2.0, set as above. Run
-//                                           again with another level, it redoes it from 0.2.0
+//   node scripts/version.js prepare minor 0.2.0 [v0.2.4 …]
+//                                           the next minor version after 0.2.0 (or after the
+//                                           highest release tag given), set as above. Run again
+//                                           with another level, it redoes it from there
+//   node scripts/version.js base v0.2.3 v0.2.4  the version to count on from: the highest of the
+//                                           files' version and the release tags given
+//   node scripts/version.js auto 0.2.5 notes.md
+//                                           an automatic release: write 0.2.5 everywhere and add
+//                                           a 0.2.5 section with notes.md to CHANGELOG.md, leaving
+//                                           Unreleased as it is
+//
+// Every merge to main that changes the app is released on its own as the next patch version
+// (tag-release.yml runs `base` and `auto` on a release commit that only the tag points to, as
+// main only takes pull requests). That's how installed apps get every change over the air.
 //
 // A `release:patch`, `release:minor` or `release:major` label on a pull request runs `prepare`
 // in CI and pushes the result to the pull request (.github/workflows/release-label.yml);
@@ -114,15 +125,54 @@ export function unrollChangelog(text, v) {
 }
 
 /**
- * Files' new text for the `level` release after `base` (the version on main). If they were
- * already prepared for another version (the label changed), that is undone first.
+ * Files' new text for the `level` release after `base` (the highest of main's version and the
+ * release tags; `main` is main's own version). If they were already prepared for another
+ * version (the label changed), that is undone first.
  */
-export function prepare(level, base, readFile = read, date = new Date().toISOString().slice(0, 10)) {
+export function prepare(level, base, readFile = read, date = new Date().toISOString().slice(0, 10), main = base) {
   const v = nextVersion(base, level);
   const current = survey(readFile).version;
   let log = readFile("CHANGELOG.md");
-  if (current !== base) log = unrollChangelog(log, current);
+  if (current !== main) log = unrollChangelog(log, current);
   return { version: v, files: [...setVersion(v, readFile), ["CHANGELOG.md", rollChangelog(log, v, date, base)]] };
+}
+
+/** Compare two versions like 1.2.3 (pre-releases sort before their release). */
+export function compareVersions(a, b) {
+  const p = (v) => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(String(v).trim());
+    if (!m) throw new Error(`${v} isn't a version like 1.2.3`);
+    return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] ? 0 : 1];
+  };
+  const x = p(a),
+    y = p(b);
+  for (let i = 0; i < 4; i++) if (x[i] !== y[i]) return x[i] - y[i];
+  return 0;
+}
+
+/** The highest of `version` and the release tags (v1.2.3; anything else is skipped). */
+export function baseVersion(version, tags = []) {
+  return tags
+    .map((t) => t.trim())
+    .filter((t) => /^v\d+\.\d+\.\d+$/.test(t))
+    .map((t) => t.slice(1))
+    .reduce((hi, v) => (compareVersions(v, hi) > 0 ? v : hi), version);
+}
+
+/**
+ * CHANGELOG.md with a section for `v` holding `body`, right after Unreleased (which stays as it
+ * is, since an automatic release is made on a commit main never sees).
+ */
+export function addReleaseSection(text, v, date, body) {
+  if (text.includes(`## [${v}]`)) throw new Error(`CHANGELOG.md already has a section for ${v}`);
+  if (!body.trim()) throw new Error(`no release notes for ${v}`);
+  const lines = text.split("\n");
+  const start = lines.findIndex((l) => l.startsWith("## [Unreleased]"));
+  if (start < 0) throw new Error("CHANGELOG.md has no ## [Unreleased] section");
+  let at = lines.findIndex((l, i) => i > start && (l.startsWith("## [") || /^\[[^\]]+\]: /.test(l)));
+  if (at < 0) at = lines.length;
+  lines.splice(at, 0, `## [${v}] - ${date}`, "", body.trim(), "");
+  return lines.join("\n");
 }
 
 /** The body of one CHANGELOG.md section, without its heading. */
@@ -137,7 +187,7 @@ export function notes(text, v) {
     .trim();
 }
 
-function main([cmd, arg, arg2]) {
+function main([cmd, arg, arg2, ...rest]) {
   const { version, mismatches } = survey();
   const fail = (msg) => {
     console.error(`version: ${msg}`);
@@ -174,12 +224,32 @@ function main([cmd, arg, arg2]) {
     case "prepare": {
       let out;
       try {
-        out = prepare(arg, arg2 ?? version);
+        const main = arg2 ?? version;
+        out = prepare(arg, baseVersion(main, rest), read, undefined, main);
       } catch (e) {
         fail(e.message);
       }
       for (const [file, text] of out.files) writeFileSync(join(ROOT, file), text);
       console.log(out.version);
+      return;
+    }
+    case "base":
+      report();
+      console.log(baseVersion(version, [arg, arg2, ...rest].filter(Boolean)));
+      return;
+    case "auto": {
+      if (!arg || !arg2) fail("say the version and a notes file: auto 0.2.5 notes.md");
+      const v = arg.replace(/^v/, "");
+      const date = new Date().toISOString().slice(0, 10);
+      try {
+        const files = setVersion(v);
+        const log = addReleaseSection(read("CHANGELOG.md"), v, date, readFileSync(arg2, "utf8"));
+        for (const [file, text] of files) writeFileSync(join(ROOT, file), text);
+        writeFileSync(join(ROOT, "CHANGELOG.md"), log);
+      } catch (e) {
+        fail(e.message);
+      }
+      console.log(v);
       return;
     }
     case "notes": {
@@ -189,7 +259,7 @@ function main([cmd, arg, arg2]) {
       return;
     }
     default:
-      fail(`unknown command ${cmd}: use check, set, prepare or notes`);
+      fail(`unknown command ${cmd}: use check, set, prepare, base, auto or notes`);
   }
 }
 
