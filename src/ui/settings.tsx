@@ -1,7 +1,7 @@
 // Settings: the runner targets Pitwall watches, and how the app looks and notifies.
 
 import { Pencil, Plus, Server, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -366,150 +366,239 @@ const CHECK_NOTE = {
   failed: "Couldn't check: no release found, or you're offline.",
 };
 
+type RailItem = { id: string; label: string; pro: boolean };
+
+/**
+ * The sections down the left, read from the page itself, so a plugin's section (Pro's licence,
+ * Fleet rules, Garage commands) gets its own entry without telling anyone.
+ */
+function SettingsRail({ root }: { root: React.RefObject<HTMLDivElement | null> }) {
+  const [items, setItems] = useState<RailItem[]>([]);
+  const [active, setActive] = useState("");
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const scan = () => {
+      const next = [...el.querySelectorAll("h2")]
+        .map((h) => {
+          const sec = (h.closest("section, .pwp-section") as HTMLElement | null) ?? h;
+          const label = (h.textContent ?? "").trim();
+          if (!sec.id) sec.id = `settings-${label.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+          return { id: sec.id, label, pro: !!h.closest("[data-slot=settings]") };
+        })
+        .filter((x) => x.label);
+      setItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    };
+    scan();
+    const mo = new MutationObserver(scan);
+    mo.observe(el, { childList: true, subtree: true });
+    return () => mo.disconnect();
+  }, [root]);
+  // The entry for the section nearest the top of the view is the lit one.
+  useEffect(() => {
+    if (!items.length) return;
+    const io = new IntersectionObserver(
+      (es) => {
+        const seen = es
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (seen[0]) setActive(seen[0].target.id);
+      },
+      { rootMargin: "0px 0px -70% 0px" },
+    );
+    for (const it of items) {
+      const node = document.getElementById(it.id);
+      if (node) io.observe(node);
+    }
+    return () => io.disconnect();
+  }, [items]);
+  const go = (id: string) => {
+    setActive(id);
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const link = (it: RailItem) => (
+    <button
+      key={it.id}
+      type="button"
+      onClick={() => go(it.id)}
+      aria-current={active === it.id ? "true" : undefined}
+      className="flex h-8 items-center rounded-[7px] px-2.5 text-left text-[13.5px] text-dim transition-colors hover:bg-accent hover:text-foreground aria-[current]:bg-accent aria-[current]:text-foreground"
+    >
+      <span className="truncate">{it.label}</span>
+    </button>
+  );
+  const general = items.filter((x) => !x.pro);
+  const pro = items.filter((x) => x.pro);
+  return (
+    <nav
+      aria-label="Settings sections"
+      className="sticky top-0 hidden w-[200px] shrink-0 flex-col gap-[18px] self-start @4xl/main:flex"
+    >
+      <div className="grid gap-0.5">{general.map(link)}</div>
+      {pro.length > 0 && (
+        <div className="grid gap-0.5">
+          <div className="cap px-2.5 pb-1.5 text-muted-foreground">Plugins</div>
+          {pro.map(link)}
+        </div>
+      )}
+    </nav>
+  );
+}
+
 export function SettingsScreen({ m }: { m: Model | null }) {
   const s = useStore();
   const [error, setError] = useState("");
   const targets = s.config.targets;
-  // Settings read as a form, so they keep a form's measure instead of the dashboard's full width.
+  const body = useRef<HTMLDivElement>(null);
+  // Settings read as a form, so they keep a form's measure instead of the dashboard's full width,
+  // with the sections listed down the left where there is room.
   return (
-    <div className="grid w-full max-w-3xl gap-7">
-      <Section
-        title="Runner targets"
-        note="the clusters Pitwall watches"
-        action={
-          <Button size="sm" onClick={() => setTargetDialog("new")}>
-            <Plus />
-            Add target
-          </Button>
-        }
+    <div className="flex w-full gap-10">
+      <SettingsRail root={body} />
+      <div
+        ref={body}
+        className="grid w-full min-w-0 max-w-3xl gap-10 [&_h2]:text-xl [&_h2]:tracking-[-0.02em] [&_section]:scroll-mt-6"
       >
-        <Card className="gap-0 py-0">
-          {targets.length ? (
-            <ul>
-              {targets.map((t, i) => (
-                <TargetRow key={t.id} t={t} index={i} m={m} onError={setError} />
-              ))}
-            </ul>
-          ) : (
-            <CardContent className="py-8 text-center text-sm text-muted-foreground">
-              No targets yet. Add one for each cluster you want to watch.
-            </CardContent>
+        <Section
+          title="Runner targets"
+          note="the clusters Pitwall watches; each one shows up as machines on Now"
+          action={
+            <Button onClick={() => setTargetDialog("new")}>
+              <Plus />
+              Add target
+            </Button>
+          }
+        >
+          <Card className="gap-0 py-0">
+            {targets.length ? (
+              <ul>
+                {targets.map((t, i) => (
+                  <TargetRow key={t.id} t={t} index={i} m={m} onError={setError} />
+                ))}
+              </ul>
+            ) : (
+              <CardContent className="py-8 text-center text-sm text-muted-foreground">
+                No targets yet. Add one for each cluster you want to watch.
+              </CardContent>
+            )}
+          </Card>
+          {error && <p className="text-sm text-fail-ink">{error}</p>}
+          {s.demo && (
+            <p className="text-xs text-muted-foreground">This is the demo: changes to targets aren't saved.</p>
           )}
-        </Card>
-        {error && <p className="text-sm text-fail-ink">{error}</p>}
-        {s.demo && <p className="text-xs text-muted-foreground">This is the demo: changes to targets aren't saved.</p>}
-      </Section>
+        </Section>
 
-      <Section title="General">
-        <Card className="gap-0 py-0">
-          <Setting name="Appearance" note="Follow the system, or stay light or dark.">
-            <Choice<Theme>
-              label="Appearance"
-              value={s.theme}
-              onChange={setTheme}
-              options={[
-                ["system", "System"],
-                ["light", "Light"],
-                ["dark", "Dark"],
-              ]}
-            />
-          </Setting>
-          {s.notifyPermission !== "unsupported" && (
-            <Setting
-              name="Notifications"
-              note={<NotifyNote permission={s.notifyPermission} off={s.notify === "off"} />}
-            >
-              <Choice<Notify>
-                label="Notifications"
-                value={s.notify}
-                onChange={setNotify}
+        <Section title="General">
+          <Card className="gap-0 py-0">
+            <Setting name="Appearance" note="Follow the system, or stay light or dark.">
+              <Choice<Theme>
+                label="Appearance"
+                value={s.theme}
+                onChange={setTheme}
                 options={[
-                  ["all", "Every job"],
-                  ["failures", "Failures only"],
-                  ["off", "Off"],
+                  ["system", "System"],
+                  ["light", "Light"],
+                  ["dark", "Dark"],
                 ]}
               />
             </Setting>
-          )}
-        </Card>
-      </Section>
+            {s.notifyPermission !== "unsupported" && (
+              <Setting
+                name="Notifications"
+                note={<NotifyNote permission={s.notifyPermission} off={s.notify === "off"} />}
+              >
+                <Choice<Notify>
+                  label="Notifications"
+                  value={s.notify}
+                  onChange={setNotify}
+                  options={[
+                    ["all", "Every job"],
+                    ["failures", "Failures only"],
+                    ["off", "Off"],
+                  ]}
+                />
+              </Setting>
+            )}
+          </Card>
+        </Section>
 
-      <Section title="About">
-        <Card className="gap-0 py-0">
-          <Setting
-            name={`Pitwall ${__APP_VERSION__}`}
-            note={
-              <>
-                Source and releases on{" "}
-                <ExtLink href="https://github.com/nirtuttnauer/pitwall" className="text-foreground/80">
-                  GitHub
-                </ExtLink>
-                .
-                {!tauri && s.update && (
-                  <>
-                    {" "}
-                    To update with Docker, <code>docker pull ghcr.io/nirtuttnauer/pitwall</code> and run the container
-                    again; from source, <code>git pull</code>, <code>npm install</code> and <code>npm start</code>.
-                  </>
-                )}
-              </>
-            }
-          >
-            {!tauri && !s.demo && (
-              <div className="flex flex-wrap items-center justify-end gap-3">
-                <span className="text-xs text-muted-foreground">
-                  {s.update ? (
-                    <>
-                      Version {s.update.version} is available.{" "}
-                      <ExtLink href={s.update.url ?? RELEASES} className="text-foreground/80">
-                        What's new
-                      </ExtLink>
-                    </>
-                  ) : (
-                    CHECK_NOTE[s.updateCheck]
-                  )}
-                </span>
-                {!s.update && (
-                  <Button size="sm" variant="outline" disabled={s.updateCheck === "checking"} onClick={checkNow}>
-                    Check for updates
-                  </Button>
-                )}
-              </div>
-            )}
-            {tauri && !s.demo && (
-              <div className="flex items-center gap-3">
-                <span className="text-xs text-muted-foreground">
-                  {s.update ? `Version ${s.update.version} is available.` : CHECK_NOTE[s.updateCheck]}
-                </span>
-                {s.update ? (
-                  <Button size="sm" disabled={s.update.busy} onClick={installUpdate}>
-                    {s.update.busy ? "Updating…" : "Update and restart"}
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="outline" disabled={s.updateCheck === "checking"} onClick={checkNow}>
-                    Check for updates
-                  </Button>
-                )}
-              </div>
-            )}
-          </Setting>
-          {tauri && !s.demo && (
+        <Section title="About">
+          <Card className="gap-0 py-0">
             <Setting
-              name="Install updates automatically"
-              note="New versions install while this window is in the background, then Pitwall reopens."
+              name={`Pitwall ${__APP_VERSION__}`}
+              note={
+                <>
+                  Source and releases on{" "}
+                  <ExtLink href="https://github.com/nirtuttnauer/pitwall" className="text-foreground/80">
+                    GitHub
+                  </ExtLink>
+                  .
+                  {!tauri && s.update && (
+                    <>
+                      {" "}
+                      To update with Docker, <code>docker pull ghcr.io/nirtuttnauer/pitwall</code> and run the container
+                      again; from source, <code>git pull</code>, <code>npm install</code> and <code>npm start</code>.
+                    </>
+                  )}
+                </>
+              }
             >
-              <Switch
-                checked={s.autoUpdate}
-                aria-label="Install updates automatically"
-                onCheckedChange={setAutoUpdate}
-              />
+              {!tauri && !s.demo && (
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  <span className="text-xs text-muted-foreground">
+                    {s.update ? (
+                      <>
+                        Version {s.update.version} is available.{" "}
+                        <ExtLink href={s.update.url ?? RELEASES} className="text-foreground/80">
+                          What's new
+                        </ExtLink>
+                      </>
+                    ) : (
+                      CHECK_NOTE[s.updateCheck]
+                    )}
+                  </span>
+                  {!s.update && (
+                    <Button size="sm" variant="outline" disabled={s.updateCheck === "checking"} onClick={checkNow}>
+                      Check for updates
+                    </Button>
+                  )}
+                </div>
+              )}
+              {tauri && !s.demo && (
+                <div className="flex items-center gap-3">
+                  <span className="text-xs text-muted-foreground">
+                    {s.update ? `Version ${s.update.version} is available.` : CHECK_NOTE[s.updateCheck]}
+                  </span>
+                  {s.update ? (
+                    <Button size="sm" disabled={s.update.busy} onClick={installUpdate}>
+                      {s.update.busy ? "Updating…" : "Update and restart"}
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="outline" disabled={s.updateCheck === "checking"} onClick={checkNow}>
+                      Check for updates
+                    </Button>
+                  )}
+                </div>
+              )}
             </Setting>
-          )}
-        </Card>
-      </Section>
-      <PluginsSection />
-      <PluginSlot name="settings" className="grid gap-7" />
-      <TargetDialog />
+            {tauri && !s.demo && (
+              <Setting
+                name="Install updates automatically"
+                note="New versions install while this window is in the background, then Pitwall reopens."
+              >
+                <Switch
+                  checked={s.autoUpdate}
+                  aria-label="Install updates automatically"
+                  onCheckedChange={setAutoUpdate}
+                />
+              </Setting>
+            )}
+          </Card>
+        </Section>
+        <PluginsSection />
+        <PluginSlot name="settings" className="grid gap-10" />
+        <TargetDialog />
+      </div>
     </div>
   );
 }
