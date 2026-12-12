@@ -40,6 +40,8 @@ jobs:
         with:
           node-version: 22
       - id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -61,9 +63,17 @@ jobs:
             fi
             base=$(node scripts/version.js base $tags)
             next=$(node -e 'import("./scripts/version.js").then(m => console.log(m.nextVersion(process.argv[1], "patch")))' "$base")
-            # Notes: the merges since the last release. The first release ever takes Unreleased.
-            if [ -n "$last" ]; then
-              git log --first-parent --no-merges --format='- %s' "$last..HEAD" > "$RUNNER_TEMP/notes.md"
+            # Notes: the merges since the last published release (a tag whose build failed and
+            # was never published doesn't count). Before any published release: Unreleased.
+            published=""
+            for t in $(echo "$tags" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$'); do
+              if [ "$(gh release view "$t" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null)" = false ]; then
+                published=$t
+                break
+              fi
+            done
+            if [ -n "$published" ]; then
+              git log --first-parent --no-merges --format='- %s' "$published..HEAD" | grep -v '^- Release [0-9]' > "$RUNNER_TEMP/notes.md" || true
             else
               node scripts/version.js notes Unreleased > "$RUNNER_TEMP/notes.md" || true
             fi
