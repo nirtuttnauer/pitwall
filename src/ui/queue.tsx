@@ -61,7 +61,7 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
               >
                 {i + 1}
               </span>
-              {/* The title gets the whole width; the estimate and the wait sit on the lines under it. */}
+              {/* The title gets the whole width. Under it: where it comes from and how long it has waited, then what runs and when it starts. */}
               <div className="grid min-w-0 gap-[3px]">
                 <span
                   className="truncate text-[13.5px] font-semibold tracking-[-0.01em]"
@@ -69,24 +69,12 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                 >
                   {j.title}
                 </span>
-                <span className="flex min-w-0 items-baseline gap-3 font-mono text-[11px] text-muted-foreground">
+                <span className="flex min-w-0 items-center gap-3 font-mono text-[11px] text-muted-foreground">
                   <span className="flex min-w-0 items-center overflow-hidden">
-                    <span className="min-w-0 truncate">{j.repo}</span>
+                    <span className="max-w-[60%] shrink-0 truncate">{j.repo}</span>
                     <span className="px-1">·</span>
-                    <ChangeChip job={j} className="-mx-1 text-[11px]" />
+                    <ChangeChip job={j} className="-mx-1 min-w-0 text-[11px]" />
                   </span>
-                  <span
-                    className={cn(
-                      "ml-auto shrink-0 text-[12px] font-medium whitespace-nowrap",
-                      i === 0 ? "text-run-ink" : "text-dim",
-                    )}
-                  >
-                    {startsIn(first, now, allBusy)}
-                  </span>
-                </span>
-                <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-dim">
-                  <span className="truncate">{items.length === 1 ? items[0].job.name : `${items.length} jobs`}</span>
-                  <AuthorChip job={j} compact />
                   {/* Only the push at the head of the queue turns red; a column of red says nothing. */}
                   <span
                     className={cn(
@@ -98,7 +86,19 @@ function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now:
                   </span>
                   {/* Cancel takes the wait's place on hover, so it takes no room the rest of the time. */}
                   <span className="-my-1 ml-auto hidden shrink-0 group-focus-within/push:flex group-hover/push:flex group-has-[[data-armed]]/push:flex">
-                    <ActionButton action="cancelRun" job={j} />
+                    <ActionButton action="cancelRun" job={j} className="font-sans" />
+                  </span>
+                </span>
+                <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-dim">
+                  <span className="truncate">{items.length === 1 ? items[0].job.name : `${items.length} jobs`}</span>
+                  <AuthorChip job={j} compact />
+                  <span
+                    className={cn(
+                      "ml-auto shrink-0 font-mono text-[12px] font-medium whitespace-nowrap",
+                      i === 0 ? "text-run-ink" : "text-dim",
+                    )}
+                  >
+                    {startsIn(first, now, allBusy)}
                   </span>
                 </span>
               </div>
