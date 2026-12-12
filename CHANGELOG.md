@@ -14,6 +14,9 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Plugin events.** A server plugin can call `api.on("action" | "config" | "repos", fn)` to
+  hear, after the fact, when the page re-runs or cancels a job, saves the targets, or gives a
+  repo runners. For audit logs and alerts; see `docs/extending.md`.
 - **Who ran each job, in history.** Stored history records now keep the job's author (person,
   bot or AI agent, from `src/authors.js`), so per-author numbers like failure rate, compute and
   fix-push-fail loops can be counted over time, by Pitwall and by plugins. Older records have

@@ -38,10 +38,25 @@ export default {
 | `ui(file)` | Serve a `.js`, `.mjs` or `.css` file at `/x/<id>/<name>`; the page loads it. |
 | `state()`, `config()`, `history()`, `health()` | What `/api/state`, `/api/config`, `/api/history` and `/api/health` answer. |
 | `demo`, `version`, `dataDir`, `id` | Whether this is the demo, Pitwall's version, the data folder, and the plugin's id. |
+| `on(event, fn)` | Hear about something the page changed, after it happened (below). |
 
 Plugin routes sit behind the same checks as Pitwall's own API: only this machine's page may
 read them, and anything other than `GET` needs the page's `X-Pitwall: 1` header and its own
 origin. A plugin that fails to load is listed in Settings and skipped; the dashboard still runs.
+
+### Events
+
+`api.on(event, fn)` runs `fn(payload)` after the page changes something, for audit logs,
+alerts or syncing elsewhere. Listeners can't stop or alter the change, and one that throws is
+logged and skipped.
+
+| Event | When | Payload |
+| --- | --- | --- |
+| `action` | A job or run was re-run or cancelled | `{ action, repo, id }` |
+| `config` | The targets were saved | `{ targets }`: their ids, no hosts |
+| `repos` | A repo got runners or lost them (or that failed) | `{ op, owner, repo, label, ok, message }` or `{ …, ok: false, error }` |
+
+The demo changes nothing, so it sends no events.
 
 ### The page side
 

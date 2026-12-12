@@ -477,7 +477,9 @@ const server = createServer(async (req, res) => {
   if (path === "/api/action" && req.method === "POST") {
     if (!ownPage()) return json(res, 403, { error: "Forbidden" });
     try {
-      await runAction(poller, JSON.parse(await readBody(req)));
+      const body = JSON.parse(await readBody(req));
+      await runAction(poller, body);
+      plugins.emit("action", { action: body.action, repo: body.repo, id: body.id });
       return json(res, 200, { ok: true });
     } catch (e) {
       return json(res, 400, { error: String(e?.message ?? e) });
@@ -499,10 +501,15 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { ...SECURITY, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
     const send = (o) => res.write(`${JSON.stringify(o)}\n`);
     try {
-      const message = await changeRepo(change, (line) => send({ line }));
-      send({ done: true, ok: true, message });
-    } catch (e) {
-      send({ done: true, ok: false, error: String(e?.message ?? e) });
+      const what = { op: change.op, owner: change.owner, repo: change.repo, label: change.label };
+      try {
+        const message = await changeRepo(change, (line) => send({ line }));
+        send({ done: true, ok: true, message });
+        plugins.emit("repos", { ...what, ok: true, message });
+      } catch (e) {
+        send({ done: true, ok: false, error: String(e?.message ?? e) });
+        plugins.emit("repos", { ...what, ok: false, error: String(e?.message ?? e) });
+      }
     } finally {
       changing = null;
       poller.rescan();
@@ -519,6 +526,7 @@ const server = createServer(async (req, res) => {
       await rename(`${CONFIG}.tmp`, CONFIG);
       config = next;
       poller.reload();
+      plugins.emit("config", { targets: next.targets.map((t) => t.id) });
       return json(res, 200, config);
     } catch {
       return json(res, 400, { error: "Couldn't read that configuration." });
