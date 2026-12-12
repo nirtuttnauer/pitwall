@@ -2714,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "pitwall-core",
  "serde",
@@ -2728,7 +2728,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-core"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "serde",
  "serde_json",
