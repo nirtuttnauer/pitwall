@@ -1,7 +1,7 @@
 // The sidebar: the screens, then at the bottom the connections with each node's vitals,
 // an update when there is one, and Settings.
 
-import { Activity, ChartColumn, Download, GitPullRequest, History, Keyboard, Settings, X } from "lucide-react";
+import { Activity, ChartColumn, Download, GitPullRequest, History, Keyboard, Puzzle, Settings, X } from "lucide-react";
 import { useMemo } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -10,6 +10,7 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuAction,
@@ -25,6 +26,7 @@ import { slideOutAfter } from "../layout.js";
 import { Helmet } from "./bits";
 import { groupChanges } from "./changes";
 import { isStale } from "./clock";
+import { usePluginPages } from "./plugins";
 import { NodeVitals } from "./runners";
 import { MOD } from "./shortcuts";
 import { installUpdate, openMachine, openSettings, type State, setScreen, setShortcutsOpen, tauri } from "./store";
@@ -64,6 +66,14 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
         : 0,
     [activeRepos],
   );
+  const pages = usePluginPages();
+  const pageGroups: [string, typeof pages][] = [];
+  for (const p of pages) {
+    const name = p.group ?? p.plugin;
+    const at = pageGroups.find(([g]) => g === name);
+    if (at) at[1].push(p);
+    else pageGroups.push([name, [p]]);
+  }
   const links = [
     ...(m?.targets ?? []).map((T) => {
       const stale = isStale(T.checkedAt, now);
@@ -160,6 +170,49 @@ export function AppSidebar({ s, m, now }: { s: State; m: Model | null; now: numb
             </SidebarMenu>
           </SidebarGroupContent>
         </SidebarGroup>
+        {/* Pages plugins added, grouped under each plugin's heading. */}
+        {pageGroups.map(([group, list]) => (
+          <SidebarGroup key={group} className="pt-0">
+            <SidebarGroupLabel>{group}</SidebarGroupLabel>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {list.map((p) => {
+                  const key = pages.indexOf(p) + 5;
+                  return (
+                    <SidebarMenuItem key={p.screen}>
+                      <SidebarMenuButton
+                        isActive={s.screen === p.screen}
+                        title={key <= 9 ? `${p.title} (${key})` : p.title}
+                        onClick={go(() => setScreen(p.screen))}
+                      >
+                        {p.icon.length ? (
+                          // Drawn like the built-in icons: 24-unit paths stroked in the text colour.
+                          <svg
+                            aria-hidden="true"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={2}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            {p.icon.map((d) => (
+                              <path key={d} d={d} />
+                            ))}
+                          </svg>
+                        ) : (
+                          <Puzzle />
+                        )}
+                        <span className="truncate">{p.title}</span>
+                      </SidebarMenuButton>
+                      {p.badge && <SidebarMenuBadge>{p.badge}</SidebarMenuBadge>}
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
       </SidebarContent>
       <SidebarFooter>
         {/* Connection status sits at the bottom, out of the way until something is wrong. */}

@@ -57,7 +57,28 @@ window.pitwall.slot("now", (el, ctx) => {
 
 Slots: `header` (beside the Queue button), `now` (under the Now screen) and `settings` (under
 Settings). `ctx.state()` is the page's latest data, `ctx.subscribe(fn)` runs `fn` after each
-change, and `ctx.api(path, init)` calls the plugin's own routes with the right header.
+change, `ctx.api(path, init)` calls the plugin's own routes with the right header, and
+`ctx.go(to)` moves to another screen (see below).
+
+A plugin can also add **pages**: whole screens with their own place in the sidebar, under a
+heading for the plugin. Keys 5 to 9 open the first five.
+
+```js
+const page = window.pitwall.page(
+  { id: "report", title: "Report", group: "My plugin", icon: ["M3 3v18h18", "M7 16l4-4 4 4 5-6"] },
+  (el, ctx) => {
+    el.textContent = "A page of its own";
+    return () => {}; // runs when you leave the page
+  },
+);
+page.badge("3 new"); // a short note beside it in the sidebar; null hides it
+```
+
+`icon` is SVG path data on a 24-unit grid, drawn like the built-in icons. Scripts load in any
+order, so `order` (a number, 100 when unset, lower first) says where a page sits among them. A page's screen is
+`x:<plugin>/<id>`; it is remembered like the others, and the queue starts closed beside it.
+`ctx.go(to)` takes `"now"`, `"prs"`, `"insights"`, `"replay"`, `"settings"`, one of the
+plugin's own page ids, or another plugin's page as `"<plugin>/<id>"`.
 
 The desktop app has no server, so it loads no plugins.
 

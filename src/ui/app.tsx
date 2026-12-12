@@ -22,7 +22,7 @@ import { Insights } from "./insights";
 import { MachineLoading, NowLoading, PrsLoading, QueueLoading } from "./loading";
 import { buildModel } from "./logic";
 import { MachineScreen } from "./machine";
-import { PluginSlot } from "./plugins";
+import { PluginPageScreen, PluginSlot, usePluginPages } from "./plugins";
 import { PullRequestsScreen } from "./prs";
 import { Queue, queueSummary } from "./queue";
 import { ReplayScreen } from "./replay";
@@ -48,6 +48,7 @@ function useMedia(query: string) {
 
 function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
   const { state, isMobile } = useSidebar();
+  const pages = usePluginPages();
   // As fresh as the stalest source: one target that stopped answering makes the whole screen old.
   const sources = s.data
     ? [
@@ -68,16 +69,16 @@ function Header({ s, m, now }: { s: State; m: Model | null; now: number }) {
       <SidebarTrigger className="-ml-1" />
       <Separator orientation="vertical" className="mr-1 data-[orientation=vertical]:h-4" />
       <h1 className="text-sm font-medium">
-        {
-          {
-            now: "Now",
-            prs: "Pull requests",
-            insights: "Insights",
-            replay: "Replay",
-            machine: "Machine health",
-            settings: "Settings",
-          }[s.screen]
-        }
+        {s.screen.startsWith("x:")
+          ? (pages.find((p) => p.screen === s.screen)?.title ?? "")
+          : {
+              now: "Now",
+              prs: "Pull requests",
+              insights: "Insights",
+              replay: "Replay",
+              machine: "Machine health",
+              settings: "Settings",
+            }[s.screen as Exclude<typeof s.screen, `x:${string}`>]}
       </h1>
       <div className="ml-auto flex items-center gap-3">
         {/* Whose jobs the wall shows; the Now and Pull requests screens and the queue follow it. */}
@@ -275,7 +276,9 @@ export function App() {
                 {alerts.map((a, i) => (
                   <Notice key={i} tone={a.tone} title={a.text} />
                 ))}
-                {s.screen === "settings" ? (
+                {s.screen.startsWith("x:") ? (
+                  <PluginPageScreen screen={s.screen} />
+                ) : s.screen === "settings" ? (
                   <SettingsScreen m={m} />
                 ) : s.screen === "insights" ? (
                   <Insights
