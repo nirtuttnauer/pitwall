@@ -134,7 +134,11 @@ function headline(m: Model, now: number): [string, string] {
   const queued = q ? `${q} in the queue` : "";
   if (!busy.length)
     return [
-      bays.length === 1 ? "The bay is free." : `All ${bays.length} bays are free.`,
+      bays.length === 1
+        ? "The bay is free."
+        : bays.length === 2
+          ? "Both bays are free."
+          : `All ${bays.length} bays are free.`,
       q ? `${q} job${q === 1 ? " is" : "s are"} about to start.` : "Nothing is waiting.",
     ];
   const first = `${busy.length} job${busy.length === 1 ? "" : "s"} ${over ? `running, ${over} over time` : "on track"}${queued ? `, ${queued}` : ""}.`;
