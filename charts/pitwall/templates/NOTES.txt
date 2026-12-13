@@ -1,0 +1,26 @@
+Pitwall is starting in {{ .Release.Namespace }}.
+
+Open it:
+
+  kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "pitwall.fullname" . }} 4377:{{ .Values.service.port }}
+
+then http://localhost:4377 (keep the local port 4377: the dashboard only answers its own address).
+{{- if .Values.ingress.enabled }}
+
+Or at {{ range .Values.ingress.hosts }}https://{{ .host }} {{ end }}. Anyone who reaches that
+address can re-run and cancel jobs with Pitwall's token, so keep it behind your own sign-in.
+{{- end }}
+{{- if .Values.demo }}
+
+This is the demo: fictional data, nothing in your cluster is read.
+{{- else }}
+{{- if not .Values.target.label }}
+
+No target yet. Set target.label to your runners' runs-on label (helm upgrade … --set target.label=arc-runner-set),
+or add one in Settings with the SSH host "in-cluster".
+{{- end }}
+{{- if not (include "pitwall.tokenSecret" .) }}
+
+No GitHub token: runs, pull requests and logs stay empty until you set github.token or github.existingSecret.
+{{- end }}
+{{- end }}

@@ -17,4 +17,9 @@ if [ -d /ssh ]; then
     mv /root/.ssh/config.tmp /root/.ssh/config && chmod 600 /root/.ssh/config
   fi
 fi
+# The Helm chart mounts its first target at /seed/config.json. Used once: after that the
+# targets are whatever Settings saved to /data.
+if [ -f /seed/config.json ] && [ ! -f /data/config.json ]; then
+  cp /seed/config.json /data/config.json
+fi
 exec "$@"
