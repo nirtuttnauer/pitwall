@@ -43,6 +43,11 @@ const HEALTH = join(DATA, "health.jsonl"); // the hosts' vitals, one sample a mi
 // Lets a desk device on your network read /api/display (and nothing else) from another
 // address, with ?token=… or "Authorization: Bearer …". Unset, /api/display is local only.
 const DISPLAY_TOKEN = process.env.PITWALL_DISPLAY_TOKEN || "";
+// A second listener that serves /api/display and nothing else, so desk devices can read it
+// while the dashboard and its API stay on 127.0.0.1. Needs PITWALL_DISPLAY_TOKEN.
+const DISPLAY_PORT = process.env.PITWALL_DISPLAY_PORT;
+const DISPLAY_HOST = process.env.PITWALL_DISPLAY_HOST || "0.0.0.0";
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 
 const sshOpts = [
   "-o",
@@ -274,6 +279,10 @@ const SECURITY = {
   "X-Frame-Options": "DENY",
   "Referrer-Policy": "no-referrer",
 };
+// The page loads only its own files and talks only to this server (the desktop app's CSP,
+// without the Tauri and GitHub entries the browser version never uses).
+const PAGE_CSP =
+  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 // Files from dist/, read once and kept with their gzip and an ETag. Files in assets/ have a
 // content hash in their name, so the browser may keep them for good; the pages it rechecks.
@@ -348,11 +357,19 @@ const server = createServer(async (req, res) => {
 
   // The API answers this machine's own page only. Checking Host stops another site from
   // reaching it through a domain it points at 127.0.0.1; checking Origin stops cross-site reads.
+  // Sec-Fetch-Site stops another site's <img> or <script> tags from making this server call
+  // GitHub, gh or ssh for it: those send no Origin, but browsers mark them cross-site.
   if (path.startsWith("/api/")) {
     const port = server.address().port;
     const own = [`localhost:${port}`, `127.0.0.1:${port}`];
     const origin = req.headers.origin;
-    if (!own.includes(req.headers.host) || (origin && !own.some((h) => origin === `http://${h}`)))
+    const site = req.headers["sec-fetch-site"];
+    if (
+      !own.includes(req.headers.host) ||
+      (origin && !own.some((h) => origin === `http://${h}`)) ||
+      site === "cross-site" ||
+      site === "same-site"
+    )
       return json(res, 403, { error: "Forbidden" });
   }
 
@@ -546,6 +563,7 @@ const server = createServer(async (req, res) => {
     return res.writeHead(404, SECURITY).end();
   }
   const headers = { ...SECURITY, "Content-Type": type, "Cache-Control": file.cache, ETag: file.etag };
+  if (type.startsWith("text/html")) headers["Content-Security-Policy"] = PAGE_CSP;
   if (file.gzip) headers.Vary = "Accept-Encoding";
   if (req.headers["if-none-match"] === file.etag) return res.writeHead(304, headers).end();
   const gzip = file.gzip && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "");
@@ -554,9 +572,32 @@ const server = createServer(async (req, res) => {
   headers["Content-Length"] = body.length;
   res.writeHead(200, headers);
   res.end(req.method === "HEAD" ? undefined : body);
-}).listen(PORT, HOST, () =>
-  console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`),
-);
+}).listen(PORT, HOST, () => {
+  console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`);
+  // Pitwall has no login. The Host and Origin checks above stop other websites, not other
+  // machines: anything that can reach this port can set its own Host header.
+  if (!LOOPBACK.has(HOST) && process.env.PITWALL_CONTAINER !== "1")
+    console.warn(
+      `Warning: listening on ${HOST}. Pitwall has no login, so any machine that reaches this port can cancel runs and change targets. For desk devices, keep HOST=127.0.0.1 and set PITWALL_DISPLAY_PORT instead.`,
+    );
+});
+
+// Desk devices: /api/display with the token, on its own port, and nothing else.
+if (DISPLAY_PORT) {
+  if (!DISPLAY_TOKEN) {
+    console.error("PITWALL_DISPLAY_PORT needs PITWALL_DISPLAY_TOKEN.");
+    process.exit(1);
+  }
+  const display = createServer((req, res) => {
+    const path = new URL(req.url, "http://localhost").pathname;
+    if (path !== "/api/display") return res.writeHead(404, SECURITY).end();
+    if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
+    if (!displayTokenOk(req)) return json(res, 403, { error: "Forbidden" });
+    return sendDisplay(req, res);
+  }).listen(Number(DISPLAY_PORT), DISPLAY_HOST, () =>
+    console.log(`Desk display → port ${display.address().port}, /api/display only`),
+  );
+}
 
 if (!DEMO && !checksDisabled()) {
   checkUpdates();

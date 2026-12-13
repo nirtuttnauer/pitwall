@@ -8,28 +8,36 @@ them at `/api/display`. The desktop app has no server, so run the browser versio
 ## Reaching it from a device
 
 By default `/api/display` answers only this machine, like the rest of the API. To let a
-device on your network read it, set a token and listen on the network:
+device on your network read it, set a token and a display port. Pitwall then opens a second
+port that serves `/api/display` and nothing else, while the dashboard stays on 127.0.0.1:
 
 ```bash
-PITWALL_DISPLAY_TOKEN="$(openssl rand -hex 16)" HOST=0.0.0.0 npm start
+PITWALL_DISPLAY_TOKEN="$(openssl rand -hex 16)" PITWALL_DISPLAY_PORT=4378 npm start
 ```
 
-With Docker, publish the port on your network and pass the token:
+With Docker, keep the dashboard on this machine and publish only the display port:
 
 ```bash
-docker run -d --name pitwall -p 4377:4377 -e PITWALL_DISPLAY_TOKEN=… \
-  -v pitwall:/data -v ~/.ssh:/ssh:ro -e GH_TOKEN="$(gh auth token)" ghcr.io/nirtuttnauer/pitwall
+docker run -d --name pitwall -p 127.0.0.1:4377:4377 -p 4378:4378 \
+  -e PITWALL_DISPLAY_TOKEN=… -e PITWALL_DISPLAY_PORT=4378 \
+  -v pitwall:/data -v ~/.ssh:/ssh:ro --env-file pitwall.env ghcr.io/nirtuttnauer/pitwall
 ```
 
-The device then sends the token as `Authorization: Bearer <token>` or `?token=<token>`:
+(`pitwall.env` holds `GH_TOKEN=…`, so the token isn't on the command line. `PITWALL_DISPLAY_HOST`
+picks the display port's address; it defaults to every interface.)
+
+The device then sends the token as `Authorization: Bearer <token>`, or `?token=<token>` if it
+can't set headers (a query string can end up in proxy logs, so prefer the header):
 
 ```bash
-curl -H "Authorization: Bearer $TOKEN" http://192.168.1.20:4377/api/display
+curl -H "Authorization: Bearer $TOKEN" http://192.168.1.20:4378/api/display
 ```
 
-The token opens only this read-only route. Every other `/api/*` call still answers this
-machine's own page only, token or not, so a device can never change targets or cancel jobs.
-The connection is plain HTTP, so keep it on a network you trust.
+The display port answers this one read-only route. Don't set `HOST=0.0.0.0` or publish
+port 4377 on your network to reach it: Pitwall has no login, and the checks that keep other
+websites out of its API don't stop another machine, which can send any `Host` header it
+likes and then cancel runs or change targets. The connection is plain HTTP, so keep it on a
+network you trust.
 
 ## Options
 
