@@ -61,6 +61,10 @@ spec:
             - name: PITWALL_DISPLAY_TOKEN
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.metricsToken }}
+            - name: PITWALL_METRICS_TOKEN
+              value: {{ . | quote }}
+            {{- end }}
             {{- with (include "pitwall.tokenSecret" .) }}
             - name: GH_TOKEN
               valueFrom:

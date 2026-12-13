@@ -231,6 +231,121 @@ test("PITWALL_DISPLAY_PORT serves /api/display on its own port and nothing else"
   }
 });
 
+test("/metrics answers this machine in Prometheus' format, and nobody else without the token", async () => {
+  const res = await fetch(`${base}/metrics`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "text/plain; version=0.0.4; charset=utf-8");
+  const text = await res.text();
+  assert.match(text, /^# HELP pitwall_info /);
+  assert.match(text, /^pitwall_info\{version="\d+\.\d+\.\d+[^"]*"\} 1$/m);
+  assert.equal(await status("/metrics", { method: "POST" }), 405);
+  assert.equal(await status("/metrics", { headers: { "Sec-Fetch-Site": "cross-site" } }), 403, "another site's tag");
+  assert.equal(await status("/metrics", { headers: { Origin: "https://evil.example" } }), 403, "a cross-site read");
+
+  const { request } = await import("node:http");
+  const port = new URL(base).port;
+  const get = (headers) =>
+    new Promise((resolve, reject) => {
+      request({ hostname: "127.0.0.1", port, path: "/metrics", headers }, (r) => {
+        r.resume();
+        resolve(r.statusCode);
+      })
+        .on("error", reject)
+        .end();
+    });
+  // A scraper on another machine sends its own Host. No token is set on this server.
+  assert.equal(await get({ Host: `192.168.1.20:${port}` }), 403);
+  assert.equal(await get({ Host: `192.168.1.20:${port}`, Authorization: "Bearer " }), 403);
+});
+
+test("with PITWALL_METRICS_TOKEN, a scraper elsewhere reads /metrics and nothing more", async () => {
+  const { request } = await import("node:http");
+  const srv = spawn(process.execPath, ["server.js", "--demo"], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: "0", PITWALL_METRICS_TOKEN: "s3cret-scrape" },
+  });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      srv.stdout.on("data", (d) => {
+        const m = String(d).match(/http:\/\/localhost:(\d+)/);
+        if (m) resolve(m[1]);
+      });
+      srv.on("exit", (code) => reject(new Error(`server exited ${code}`)));
+    });
+    const lan = { Host: `192.168.1.20:${port}` };
+    const get = (path, headers = lan) =>
+      new Promise((resolve, reject) => {
+        request({ hostname: "127.0.0.1", port, path, headers }, (r) => {
+          let body = "";
+          r.on("data", (c) => {
+            body += c;
+          });
+          r.on("end", () => resolve({ status: r.statusCode, body }));
+        })
+          .on("error", reject)
+          .end();
+      });
+    assert.equal((await get("/metrics")).status, 403, "no token");
+    assert.equal((await get("/metrics", { ...lan, Authorization: "Bearer s3cret-scrap" })).status, 403);
+    // Header only: a token in the query string would end up in proxy logs.
+    assert.equal((await get("/metrics?token=s3cret-scrape")).status, 403);
+
+    const ok = await get("/metrics", { ...lan, Authorization: "Bearer s3cret-scrape" });
+    assert.equal(ok.status, 200);
+    assert.match(ok.body, /^pitwall_queue_jobs\{target="garage"\} 3$/m, "the demo's queue");
+
+    // The token opens /metrics, not the API.
+    for (const path of ["/api/state", "/api/config", "/api/display"])
+      assert.equal((await get(path, { ...lan, Authorization: "Bearer s3cret-scrape" })).status, 403, path);
+  } finally {
+    srv.kill();
+  }
+});
+
+test("PITWALL_METRICS_PORT serves /metrics on its own port and nothing else", async () => {
+  const srv = spawn(process.execPath, ["server.js", "--demo"], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      PORT: "0",
+      PITWALL_METRICS_TOKEN: "s3cret-scrape",
+      PITWALL_METRICS_PORT: "0",
+      PITWALL_METRICS_HOST: "127.0.0.1",
+    },
+  });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let out = "";
+      srv.stdout.on("data", (d) => {
+        out += d;
+        const m = out.match(/Metrics → port (\d+)/);
+        if (m) resolve(m[1]);
+      });
+      srv.on("exit", (code) => reject(new Error(`server exited ${code}`)));
+    });
+    const scrape = `http://127.0.0.1:${port}`;
+    const auth = { headers: { Authorization: "Bearer s3cret-scrape" } };
+    assert.equal((await fetch(`${scrape}/metrics`)).status, 403, "no token");
+    const ok = await fetch(`${scrape}/metrics`, auth);
+    assert.equal(ok.status, 200);
+    assert.match(await ok.text(), /^pitwall_bays\{target="garage"\} 9$/m);
+    for (const path of ["/api/state", "/api/display", "/", "/index.html"])
+      assert.equal((await fetch(scrape + path, auth)).status, 404, path);
+    assert.equal((await fetch(`${scrape}/metrics`, { ...auth, method: "POST" })).status, 405);
+  } finally {
+    srv.kill();
+  }
+});
+
+test("PITWALL_METRICS_PORT without a token refuses to start", async () => {
+  const srv = spawn(process.execPath, ["server.js", "--demo"], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: "0", PITWALL_METRICS_PORT: "0", PITWALL_METRICS_TOKEN: "" },
+  });
+  const code = await new Promise((resolve) => srv.on("exit", resolve));
+  assert.equal(code, 1);
+});
+
 test("serves nothing outside dist/", async () => {
   for (const path of [
     "/../server.js",

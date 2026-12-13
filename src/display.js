@@ -20,16 +20,19 @@ const secs = (ms) => (Number.isFinite(ms) ? Math.max(0, Math.round(ms / 1000)) :
 const pct = (x) => (Number.isFinite(x) ? Math.round(x * 100) : null);
 const pair = (x) => Array.isArray(x) && x.length === 2 && x.every(Number.isFinite) && x[0] > 0;
 
+/** Whether a repo's latest finished run on main (or master) has a failed job. metrics.js uses it too. */
+export function mainFailing(js) {
+  const onMain = js.filter((j) => MAIN.has(j.branch) && j.status === "completed");
+  if (!onMain.length) return false;
+  const latest = onMain.reduce((a, b) => (t(b.createdAt) > t(a.createdAt) ? b : a));
+  const run = onMain.filter((j) => j.runId === latest.runId);
+  return run.some((j) => j.conclusion === "failure" || j.conclusion === "timed_out");
+}
+
 /** Repos whose latest run on main (or master) has a failed job, by short name. */
 function brokenRepos(jobs) {
   const broken = [];
-  for (const [full, js] of Object.entries(jobs)) {
-    const onMain = js.filter((j) => MAIN.has(j.branch) && j.status === "completed");
-    if (!onMain.length) continue;
-    const latest = onMain.reduce((a, b) => (t(b.createdAt) > t(a.createdAt) ? b : a));
-    const run = onMain.filter((j) => j.runId === latest.runId);
-    if (run.some((j) => j.conclusion === "failure" || j.conclusion === "timed_out")) broken.push(full.split("/")[1]);
-  }
+  for (const [full, js] of Object.entries(jobs)) if (mainFailing(js)) broken.push(full.split("/")[1]);
   return broken.sort();
 }
 

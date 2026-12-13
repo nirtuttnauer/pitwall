@@ -51,6 +51,7 @@ adds re-run and cancel.
 | `ingress.enabled` | `false` | An Ingress; its hosts are allowed automatically |
 | `extraHosts` | `[]` | Other names Pitwall is reached at (`PITWALL_HOSTS`) |
 | `displayToken` | `""` | Lets a desk display read `/api/display` ([docs/display.md](../../docs/display.md)) |
+| `metricsToken` | `""` | Lets Prometheus read `/metrics` with this Bearer token ([docs/metrics.md](../../docs/metrics.md)) |
 | `disableUpdateCheck` | `false` | Stop asking GitHub for newer releases |
 | `image.tag` | chart's appVersion | The Pitwall image |
 
