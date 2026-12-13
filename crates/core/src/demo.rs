@@ -390,6 +390,14 @@ pub fn state(now: i64) -> State {
             checked_at: Some(now - 4000),
             host: Some("garage-pi.local".into()),
             runner_cpu_m: 1200.0,
+            runner_requests: repos
+                .iter()
+                .map(|r| crate::poller::RunnerRequest {
+                    repo: r.full(),
+                    cpu_m: Some(1200.0),
+                    mem: Some(2.0 * GIB),
+                })
+                .collect(),
             repos: repos.clone(),
             nodes: vec![
                 node(

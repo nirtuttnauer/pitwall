@@ -389,6 +389,7 @@ export function App() {
                     <Insights
                       bays={m?.targets.some((T) => T.ok) ? m.totalSlots : 0}
                       nodeMem={Math.max(0, ...(m?.targets.flatMap((T) => T.nodes.map((n) => n.mem)) ?? []))}
+                      targets={m?.targets ?? []}
                     />
                   </>
                 ) : s.screen === "replay" ? (

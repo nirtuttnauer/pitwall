@@ -53,6 +53,7 @@ test("reads the cluster: nodes, runner request, repos, pods", async () => {
   assert.equal(t.ok, true);
   assert.equal(t.host, "my-pi");
   assert.equal(t.runnerCpuM, 1200);
+  assert.deepEqual(t.runnerRequests, [{ repo: "acme/app", cpuM: 1200, mem: null }]);
   assert.deepEqual(
     t.nodes.map((n) => [n.name, n.cpuM, n.ready, n.control]),
     [["n1", 4000, true, true]],
@@ -591,4 +592,26 @@ test("a GitHub request that hangs is given up on", async () => {
   await poller.pollOnce();
   assert.equal(poller.state.github.ok, false);
   assert.match(poller.state.github.error, /GitHub didn't answer/);
+});
+
+test("each scale set's runner request: pod-level, else the sum of its containers", async () => {
+  const snap = JSON.parse(snapshot({ repos: ["acme/app", "acme/web"] }));
+  snap.ars.items[0].spec.template.spec.resources.requests.memory = "2Gi";
+  snap.ars.items[1].spec.template.spec = {
+    containers: [
+      { name: "runner", resources: { requests: { cpu: "500m", memory: "1Gi" } } },
+      { name: "dind", resources: { requests: { cpu: "250m" } } },
+    ],
+  };
+  const { poller } = setup({
+    routes: { [runsPath("acme/app")]: { workflow_runs: [] }, [runsPath("acme/web")]: { workflow_runs: [] } },
+    snap: JSON.stringify(snap),
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.deepEqual(t.runnerRequests, [
+    { repo: "acme/app", cpuM: 1200, mem: 2 ** 31 },
+    { repo: "acme/web", cpuM: 750, mem: 2 ** 30 },
+  ]);
+  assert.equal(t.runnerCpuM, 1200);
 });

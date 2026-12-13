@@ -76,6 +76,18 @@ impl Repo {
     }
 }
 
+/// What one repo's runner pod reserves (its scale set's template), for right-sizing on Insights.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerRequest {
+    /// owner/name
+    pub repo: String,
+    /// Millicores; None when the pod asks for none.
+    pub cpu_m: Option<f64>,
+    /// Bytes; None when the pod asks for none.
+    pub mem: Option<f64>,
+}
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TargetState {
@@ -94,6 +106,8 @@ pub struct TargetState {
     pub vitals: Option<Vitals>,
     /// What one runner pod asks for, in millicores (0 when unknown).
     pub runner_cpu_m: f64,
+    /// The same, per repo's scale set, memory too.
+    pub runner_requests: Vec<RunnerRequest>,
     pub repos: Vec<Repo>,
 }
 
@@ -323,6 +337,7 @@ fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>) -> Target
         pods: vec![],
         vitals: None,
         runner_cpu_m: f64::NAN,
+        runner_requests: vec![],
         repos: cached.cloned().unwrap_or_default(),
     }
 }
@@ -376,6 +391,32 @@ pub fn apply_snapshot(
             })
         })
         .fold(0.0, f64::max);
+    // The same, per repo's scale set, memory too: pod-level, else the sum of its containers.
+    let request = |spec: &Value, key: &str, parse: fn(&Value) -> Option<f64>| -> Option<f64> {
+        parse(&spec["resources"]["requests"][key]).or_else(|| {
+            let each: Vec<f64> = spec["containers"]
+                .as_array()
+                .map(|cs| {
+                    cs.iter()
+                        .filter_map(|c| parse(&c["resources"]["requests"][key]))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (!each.is_empty()).then(|| each.iter().sum())
+        })
+    };
+    let runner_requests: Vec<RunnerRequest> = ars
+        .iter()
+        .filter_map(|s| {
+            let r = repo_of(s)?;
+            let spec = &s["spec"]["template"]["spec"];
+            Some(RunnerRequest {
+                repo: r.full(),
+                cpu_m: request(spec, "cpu", cpu_m),
+                mem: request(spec, "memory", bytes),
+            })
+        })
+        .collect();
     let node_use: HashMap<String, Usage> = items(&data["nodeMetrics"])
         .iter()
         .map(|m| {
@@ -459,6 +500,7 @@ pub fn apply_snapshot(
         pods,
         vitals,
         runner_cpu_m,
+        runner_requests,
         repos,
         ..t.clone()
     };
@@ -1161,6 +1203,14 @@ mod tests {
         assert!(t.ok);
         assert_eq!(t.repos[0].full(), "acme/web");
         assert_eq!(t.runner_cpu_m, 1200.0);
+        assert_eq!(
+            t.runner_requests,
+            vec![RunnerRequest {
+                repo: "acme/web".into(),
+                cpu_m: Some(1200.0),
+                mem: None
+            }]
+        );
         assert_eq!(t.nodes[0].cpu_m, 4000.0);
         assert!(t.nodes[0].control && t.nodes[0].ready);
         assert_eq!(t.pods.len(), 1);

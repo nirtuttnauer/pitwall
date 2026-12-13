@@ -1,8 +1,18 @@
 // Insights: is CI getting slower or flakier? Charts are single-series small multiples
 // (never two scales on one plot); every charted value is also in the "Daily numbers" table.
 
-import { CircleCheck, Hourglass, ListChecks, ScrollText, Timer, TrendingDown, TrendingUp } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import {
+  Check,
+  CircleCheck,
+  Copy,
+  Hourglass,
+  ListChecks,
+  ScrollText,
+  Timer,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,9 +25,18 @@ import { ago, dur, pct } from "../format.js";
 import { Section } from "./bits";
 import { StatCard } from "./headline";
 import { InsightsLoading } from "./loading";
-import { buildInsights, type Fix, failureReasons, fixFirst, REASON_LABEL, replay } from "./logic";
+import { buildInsights, type Fix, failureReasons, fixFirst, REASON_LABEL, replay, rightSize } from "./logic";
 import { latestJob, openLog, readHealth, readHistory, now as storeNow } from "./store";
-import type { Insights as Data, HealthSample, HistoryRecord, Summary } from "./types";
+import type {
+  Insights as Data,
+  HealthSample,
+  HistoryRecord,
+  RightSize,
+  RightSizeRepo,
+  RightSizeVerdict,
+  Summary,
+  Target,
+} from "./types";
 
 const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
 const repoName = (full: string) => full.split("/")[1] ?? full;
@@ -622,6 +641,129 @@ function MoreBays({
   );
 }
 
+const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`;
+const VALUES = "selectable min-w-0 flex-1 overflow-x-auto rounded-md bg-muted/50 px-3 py-2 font-mono leading-[1.55]";
+const VERDICT: Record<RightSizeVerdict, { text: string; tone: string }> = {
+  over: { text: "asks for too much", tone: "text-pass-ink" },
+  under: { text: "asks for too little", tone: "text-fail-ink" },
+  "no-request": { text: "asks for nothing", tone: "text-fail-ink" },
+  fits: { text: "fits", tone: "text-muted-foreground" },
+  "few-runs": { text: "too few runs yet", tone: "text-muted-foreground" },
+};
+
+/** A quiet button that copies the scale set's values. */
+function CopyValues({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
+      onClick={() =>
+        navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          })
+          .catch(() => {})
+      }
+    >
+      {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+      {copied ? "Copied" : "Copy values"}
+    </Button>
+  );
+}
+
+const asked = (r: RightSizeRepo) =>
+  Number.isFinite(r.request.cpuM)
+    ? `${cores(r.request.cpuM)} cores${Number.isFinite(r.request.mem) ? ` · ${gb(r.request.mem)}` : ""}`
+    : "nothing";
+
+/** What the suggestions would do to the target's bays. */
+function bayLine(t: RightSize["targets"][number], changing: boolean) {
+  if (t.manualBays) return "Bays on this target are set by hand, so requests don't change how many it has.";
+  if (!changing) return "Every repo fits its request, so the bays stay as they are.";
+  if (!Number.isFinite(t.baysAfter)) return "";
+  if (!Number.isFinite(t.baysNow)) return `With the suggested requests it would have ${t.baysAfter} bays.`;
+  if (t.baysAfter === t.baysNow) return `With the suggested requests it keeps ${t.baysNow} bays.`;
+  return `With the suggested requests it would have ${t.baysAfter} bays instead of ${t.baysNow}.`;
+}
+
+/** Each repo's runner request against what its jobs really used, with a suggestion. It changes nothing. */
+function RightSizing({ targets, history, now }: { targets: Target[]; history: HistoryRecord[]; now: number }) {
+  const rs = rightSize(targets, history, now);
+  const shown = rs.targets.filter((t) => t.repos.length);
+  if (!shown.some((t) => t.repos.some((r) => r.suggest)))
+    return (
+      <Empty>
+        Suggestions appear once Pitwall has watched {rs.minRuns} jobs of a repo run in the last {rs.days} days.
+      </Empty>
+    );
+  return (
+    <div className="grid gap-4">
+      {shown.map((t) => {
+        const fixes = t.repos.filter((r) => r.yaml && r.verdict !== "fits");
+        return (
+          <Card key={t.id} className="gap-0 overflow-hidden py-0">
+            <Table>
+              <TableHeader className="bg-muted/50">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="pl-4">{shown.length > 1 ? t.name : "Repo"}</TableHead>
+                  <TableHead className="hidden text-right @lg/main:table-cell">Asks for</TableHead>
+                  <TableHead className="text-right" title="The 95th percentile of each job's peak">
+                    Jobs used
+                  </TableHead>
+                  <TableHead className="text-right">Suggested</TableHead>
+                  <TableHead className="pr-4 text-right">Request</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {t.repos.map((r) => (
+                  <TableRow key={r.repo} className="h-11 tabular-nums">
+                    <TableCell className="pl-4">
+                      <b>{repoName(r.repo)}</b>
+                      <span className="text-muted-foreground"> · {r.runs} runs</span>
+                    </TableCell>
+                    <TableCell className="hidden text-right @lg/main:table-cell">
+                      {asked(r)}
+                      {r.request.assumed && <span className="text-muted-foreground"> (largest)</span>}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {r.runs ? `${cores(r.used.cpuP95)} cores · ${gb(r.used.memMax)}` : "–"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {r.suggest ? `${cores(r.suggest.cpuM)} cores · ${gb(r.suggest.mem)}` : "–"}
+                    </TableCell>
+                    <TableCell className={`pr-4 text-right ${VERDICT[r.verdict].tone}`}>
+                      {VERDICT[r.verdict].text}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+            <div className="grid gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
+              <p>
+                {bayLine(t, fixes.length > 0)} Suggestions add 20% over the busiest typical peak for CPU and 25% for
+                memory.
+              </p>
+              {fixes.map((r) => (
+                <details key={r.repo}>
+                  <summary className="w-max cursor-pointer">Values for {repoName(r.repo)}</summary>
+                  <div className="mt-2 flex items-start gap-2">
+                    <pre className={VALUES}>{r.yaml}</pre>
+                    <CopyValues text={r.yaml ?? ""} />
+                  </div>
+                </details>
+              ))}
+            </div>
+          </Card>
+        );
+      })}
+    </div>
+  );
+}
+
 // Charts don't need the clock, so this redraws only when history is re-read.
 const View = memo(function View({
   ins,
@@ -630,6 +772,7 @@ const View = memo(function View({
   samples,
   bays,
   nodeMem,
+  targets,
 }: {
   ins: Data;
   now: number;
@@ -637,6 +780,7 @@ const View = memo(function View({
   samples: Sample[];
   bays: number;
   nodeMem: number;
+  targets: Target[];
 }) {
   if (!ins.total.jobs) {
     return (
@@ -737,11 +881,31 @@ const View = memo(function View({
       <Section title="What jobs use" note="sampled from the runner pod while it ran">
         <Usage ins={ins} />
       </Section>
+      <Section title="Right-size runners" note="each repo's runner request against what its jobs used, last 14 days">
+        <RightSizing targets={targets} history={history} now={now} />
+      </Section>
     </>
   );
 });
 
-export function Insights({ bays, nodeMem }: { bays: number; nodeMem: number }) {
+/** What right-sizing reads of the targets, so the charts don't redraw on every poll. */
+const sizingShape = (targets: Target[]) =>
+  JSON.stringify(
+    targets.map((t) => [
+      t.id,
+      t.name,
+      t.runnerCpuM,
+      t.slotsPerNode,
+      t.runnerRequests,
+      t.repos?.map((r) => `${r.owner}/${r.name}`),
+      t.nodes.map((n) => [n.cpuM, n.mem, n.ready, n.schedulable]),
+    ]),
+  );
+
+export function Insights({ bays, nodeMem, targets }: { bays: number; nodeMem: number; targets: Target[] }) {
+  const shape = sizingShape(targets);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shape` is what right-sizing reads of `targets`
+  const steady = useMemo(() => targets, [shape]);
   const [view, setView] = useState<
     { ins: Data; now: number; history: HistoryRecord[]; samples: Sample[] } | { failed: string } | null
   >(null);
@@ -791,6 +955,14 @@ export function Insights({ bays, nodeMem }: { bays: number; nodeMem: number }) {
     );
   }
   return (
-    <View ins={view.ins} now={view.now} history={view.history} samples={view.samples} bays={bays} nodeMem={nodeMem} />
+    <View
+      ins={view.ins}
+      now={view.now}
+      history={view.history}
+      samples={view.samples}
+      bays={bays}
+      nodeMem={nodeMem}
+      targets={steady}
+    />
   );
 }

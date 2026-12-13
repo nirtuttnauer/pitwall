@@ -220,6 +220,7 @@ export function demoState(now) {
         checkedAt: now - 4000,
         host: "garage-pi.local",
         runnerCpuM: 1200,
+        runnerRequests: REPOS.map((repo) => ({ repo, cpuM: 1200, mem: 2 * 2 ** 30 })),
         repos,
         nodes: [
           {

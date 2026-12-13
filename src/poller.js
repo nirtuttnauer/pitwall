@@ -172,6 +172,7 @@ export function createPoller({
       pods: [],
       vitals: null,
       runnerCpuM: NaN,
+      runnerRequests: [],
       repos: cache[t.id] ?? [],
     };
   }
@@ -209,6 +210,18 @@ export function createPoller({
           : (spec.containers ?? []).reduce((sum, c) => sum + (cpuM(c.resources?.requests?.cpu) || 0), 0);
       }),
     );
+    // The same, per repo's scale set, memory too: what Insights' right-sizing compares use against.
+    const request = (spec, key, parse) => {
+      const pod = parse(spec.resources?.requests?.[key]);
+      if (Number.isFinite(pod)) return pod;
+      const each = (spec.containers ?? []).map((c) => parse(c.resources?.requests?.[key])).filter(Number.isFinite);
+      return each.length ? each.reduce((a, b) => a + b, 0) : null;
+    };
+    const runnerRequests = data.ars.items.map((s) => {
+      const r = repoOf(s);
+      const spec = s.spec.template?.spec ?? {};
+      return { repo: `${r.owner}/${r.name}`, cpuM: request(spec, "cpu", cpuM), mem: request(spec, "memory", bytes) };
+    });
     const usage = Object.fromEntries(
       (data.nodeMetrics?.items ?? []).map((m) => [
         m.metadata.name,
@@ -274,6 +287,7 @@ export function createPoller({
       pods,
       vitals: data.vitals ?? null,
       runnerCpuM,
+      runnerRequests,
       repos,
     });
     if (JSON.stringify(cache[t.id]) !== JSON.stringify(repos)) {
