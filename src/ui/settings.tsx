@@ -83,7 +83,7 @@ function Field({
 
 /** Add or edit one target. Saving writes the whole list back with this target in place. */
 function TargetDialog() {
-  const { targetDialog, config } = useStore();
+  const { targetDialog, config, newTargetSource } = useStore();
   const [draft, setDraft] = useState<Draft>(() => toDraft(newTarget() as TargetConfig));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
@@ -93,7 +93,11 @@ function TargetDialog() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: the form is filled once when the dialog opens; a poll must not overwrite what is being typed
   useEffect(() => {
     if (targetDialog === null) return;
-    setDraft(toDraft(isNew ? (newTarget() as TargetConfig) : config.targets[targetDialog as number]));
+    setDraft(
+      toDraft(
+        isNew ? ({ ...newTarget(), source: newTargetSource } as TargetConfig) : config.targets[targetDialog as number],
+      ),
+    );
     setErrors({});
   }, [targetDialog]);
 

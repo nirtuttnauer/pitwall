@@ -48,9 +48,9 @@ export function setQueueOpen(queueOpen: boolean, remember = queueBeside()) {
 }
 export const setShortcutsOpen = (shortcutsOpen: boolean) => set({ shortcutsOpen });
 export const setTargetDialog = (targetDialog: State["targetDialog"]) => set({ targetDialog });
-/** Go to Settings, optionally straight into adding a target. */
-export const openSettings = (addTarget = false) =>
-  set({ ...onScreen("settings"), ...(addTarget ? { targetDialog: "new" as const } : {}) });
+/** Go to Settings, optionally straight into adding a target of one kind (a Kubernetes cluster unless said). */
+export const openSettings = (addTarget = false, newTargetSource: State["newTargetSource"] = "ssh") =>
+  set({ ...onScreen("settings"), ...(addTarget ? { targetDialog: "new" as const, newTargetSource } : {}) });
 export function setTheme(theme: Theme) {
   saveTheme(theme);
   set({ theme });

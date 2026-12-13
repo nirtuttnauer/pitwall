@@ -60,6 +60,8 @@ export interface State {
   queueOpen: boolean;
   /** The target being edited on the Settings screen: its index, or "new". */
   targetDialog: number | "new" | null;
+  /** The kind of runners a new target starts as: a Kubernetes cluster over SSH, or plain runners read from GitHub. */
+  newTargetSource: "ssh" | "github";
   theme: Theme;
   notify: Notify;
   log: LogView | null;
@@ -87,6 +89,8 @@ export interface State {
   /** The last manual "check for updates". */
   updateCheck: "idle" | "checking" | "current" | "failed";
   demo: boolean;
+  /** Looking around with sample data in the browser, from the first run's third choice. */
+  preview: boolean;
   /** Whether notifications can be shown (see notify.ts). */
   notifyPermission: NotificationPermission | "unsupported";
 }
@@ -118,6 +122,7 @@ export let state: State = {
     typeof matchMedia === "function" && matchMedia(`(min-width: ${QUEUE_BESIDE}px)`).matches,
   ),
   targetDialog: null,
+  newTargetSource: "ssh",
   theme: savedTheme(),
   notify: ((n) => (n === "failures" || n === "off" ? n : "all"))(saved.get("pitwall:notify", "all")),
   log: null,
@@ -134,6 +139,7 @@ export let state: State = {
   autoUpdate: saved.get("pitwall:auto-update", "1") === "1",
   updateCheck: "idle",
   demo: false,
+  preview: false,
   notifyPermission: typeof Notification !== "undefined" ? Notification.permission : "unsupported",
 };
 

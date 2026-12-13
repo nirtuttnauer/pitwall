@@ -14,6 +14,9 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **A first run with three ways in.** With nothing to watch yet, Now offers runners on a Mac, PC
+  or Pi, a Kubernetes cluster with ARC (with the checks to run first), or, in the browser
+  version, a look around with sample data that an Exit button ends.
 - **Any machine targets say which repos they can't read, and the fix.** Settings lists each repo
   whose runners GitHub wouldn't list (no admin rights or repo scope, not found, no runner with the
   label, token turned down) with a plain fix and a command to copy, instead of showing nothing.

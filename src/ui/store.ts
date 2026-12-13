@@ -7,7 +7,7 @@ import { emptyConfig } from "../config.js";
 import { failureReasons, parseReplayHash } from "./logic";
 import { sendPanel } from "./store/chrome";
 import { notifyFinished, notifyTargets, setupNotifications } from "./store/notify";
-import { chooseSource, demo, source } from "./store/source";
+import { chooseSource, demo, preview, source } from "./store/source";
 import { set } from "./store/state";
 import { checkForUpdate } from "./store/updates";
 import { openReplay } from "./store/view";
@@ -17,7 +17,7 @@ import type { Config, Screen } from "./types";
 export { act, closeLog, latestJob, openExternal, openLog, sweep } from "./store/actions";
 export { type PanelPayload, updateChrome } from "./store/chrome";
 export { setupNotifications } from "./store/notify";
-export { type Action, readHealth, readHistory, saveConfig } from "./store/source";
+export { type Action, endPreview, readHealth, readHistory, saveConfig, startPreview } from "./store/source";
 export { now, type State, saved, useStore } from "./store/state";
 export { checkNow, installUpdate, setAutoUpdate } from "./store/updates";
 export {
@@ -48,9 +48,9 @@ export async function start() {
     set({ configError: errorText(e) });
     return emptyConfig() as Config;
   });
-  // With nothing to watch yet, start on Settings with a blank target open.
-  const first = !config.targets.length ? { screen: "settings" as Screen, targetDialog: "new" as const } : {};
-  set({ config, demo: !!demo, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
+  // With nothing to watch yet, start on Now, where the first run offers its three ways in.
+  const first = !config.targets.length ? { screen: "now" as Screen } : {};
+  set({ config, demo: !!demo, preview, ...first, ...(demo === "insights" ? { screen: "insights" as Screen } : {}) });
   // A shared replay link ("#replay=2026-12-10T14:32") opens that moment.
   const at = parseReplayHash(location.hash);
   if (at) openReplay(at.day, at.t);
@@ -89,8 +89,11 @@ async function poll() {
     failures = 0;
     set({ data, skew: data.now - Date.now(), serverDown: false });
     sendPanel();
-    notifyFinished(data);
-    notifyTargets(data);
+    // Sample data's made-up jobs mustn't pop up as real notifications.
+    if (!preview) {
+      notifyFinished(data);
+      notifyTargets(data);
+    }
   } catch {
     // One missed answer is a blip (a restart, a busy machine); two in a row is news.
     if (++failures >= 2) set({ serverDown: true });
