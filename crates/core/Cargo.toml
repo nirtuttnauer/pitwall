@@ -9,10 +9,11 @@ license.workspace = true
 default = []
 # The data layer the terminal UI runs on: polling targets and GitHub, and the dashboard model.
 # The desktop app leaves it off (its page does this in JavaScript), so it adds no HTTP client there.
-poll = ["dep:ureq", "dep:sha2"]
+poll = ["dep:ureq"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", optional = true, default-features = false, features = ["rustls", "platform-verifier", "gzip", "json"] }
-sha2 = { version = "0.10", optional = true }
+# Checks the GitHub Actions runner's download (hostrunner) and Pitwall's own releases (release).
+sha2 = "0.10"

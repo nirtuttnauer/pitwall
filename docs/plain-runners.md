@@ -5,6 +5,8 @@ a Mac mini, a Linux box, a Raspberry Pi or a Windows PC. Pitwall watches those t
 whose **Runners** are set to **Any machine** reads everything from GitHub, so there is nothing to
 install or open on the machines: no SSH, no kubectl, no Actions Runner Controller.
 
+To make the machine Pitwall runs on a runner too, see [this-machine.md](this-machine.md).
+
 ## Set it up
 
 In **Settings**, add a target and pick **Any machine**:

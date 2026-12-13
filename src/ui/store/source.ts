@@ -9,7 +9,17 @@ import * as registry from "../../registry.js";
 import type { CreatePoller, HistoryFile } from "../logic";
 import { healthLines, healthSince, parseHealth, pruneHealth } from "../logic";
 import { tauri } from "../tauri";
-import type { AddableRepo, Config, HealthSample, HistoryRecord, RawState, RepoChange } from "../types";
+import type {
+  AddableRepo,
+  Config,
+  HealthSample,
+  HistoryRecord,
+  HostRunnerCheck,
+  HostRunnerInput,
+  HostRunnerStatus,
+  RawState,
+  RepoChange,
+} from "../types";
 import { set, state } from "./state";
 
 export type Action = "rerunJob" | "rerunFailed" | "cancelRun";
@@ -29,6 +39,14 @@ export interface Source {
   addableRepos: (targetId: string) => Promise<AddableRepo[]>;
   /** Give a repo runners on a target, or take them away. Resolves with the last progress line. */
   changeRepo: (change: RepoChange, onLine: (line: string) => void) => Promise<string>;
+  /** This machine as a runner: whether it can be, and the runners Pitwall registered here. */
+  hostRunnerStatus: () => Promise<HostRunnerStatus>;
+  /** What a request would register and expose; registers nothing. */
+  checkHostRunner: (input: HostRunnerInput) => Promise<HostRunnerCheck>;
+  /** Register this machine as a runner. Resolves with the last progress line. */
+  addHostRunner: (input: HostRunnerInput, onLine: (line: string) => void) => Promise<string>;
+  /** Stop, unregister and delete one of them. */
+  removeHostRunner: (name: string, onLine: (line: string) => void) => Promise<string>;
   /** Called once the targets are loaded. */
   begin?: () => void;
 }
@@ -54,6 +72,23 @@ async function demoSource(): Promise<Source> {
       throw new Error("This is the demo: there are no GitHub repos to add.");
     },
     changeRepo: async () => {
+      throw new Error("This is the demo, so nothing was changed.");
+    },
+    hostRunnerStatus: async () => ({
+      available: false,
+      reason: "This is the demo, so nothing runs on this machine.",
+      hostname: "demo",
+      defaultName: "demo",
+      busy: null,
+      runners: [],
+    }),
+    checkHostRunner: async () => {
+      throw new Error("This is the demo, so nothing runs on this machine.");
+    },
+    addHostRunner: async () => {
+      throw new Error("This is the demo, so nothing runs on this machine.");
+    },
+    removeHostRunner: async () => {
       throw new Error("This is the demo, so nothing was changed.");
     },
   };
@@ -84,6 +119,8 @@ async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
   const poller = createPoller({
     piSnapshot: (hosts: string[], { full = true } = {}) => invoke("pi_snapshot", { hosts, full }),
     ghToken: () => invoke("gh_token"),
+    // This machine's runners and its CPU and memory, for the "This machine" target.
+    hostRunners: () => invoke("host_runner_live"),
     getConfig: () => state.config,
     getHistory: () => history,
     recorded: history.map((r) => r.id),
@@ -130,6 +167,26 @@ async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
         poller.rescan();
       }
     },
+    hostRunnerStatus: () => invoke("host_runner_status"),
+    checkHostRunner: (input) => invoke("host_runner_check", { input }),
+    addHostRunner: async (input, onLine) => {
+      const channel = new bridge.core.Channel<string>();
+      channel.onmessage = onLine;
+      try {
+        return await invoke<string>("host_runner_add", { input, onLine: channel });
+      } finally {
+        poller.rescan();
+      }
+    },
+    removeHostRunner: async (name, onLine) => {
+      const channel = new bridge.core.Channel<string>();
+      channel.onmessage = onLine;
+      try {
+        return await invoke<string>("host_runner_remove", { name, onLine: channel });
+      } finally {
+        poller.rescan();
+      }
+    },
   };
 }
 
@@ -155,6 +212,25 @@ function serverSource(): Source {
     const res = await get(path);
     if (!res.ok) throw await fail(res);
     return res.text();
+  };
+  // Work that reports as it goes: one JSON object per line, progress then the outcome.
+  // No time limit here: the server gives up after a few minutes and says so.
+  const stream = async (path: string, body: unknown, onLine: (line: string) => void) => {
+    const res = await fetch(path, { method: "POST", headers: json, body: JSON.stringify(body) });
+    if (!res.ok || !res.body) throw await fail(res);
+    let outcome: { ok: boolean; message?: string; error?: string } | null = null;
+    const lines = registry.lineSplitter((l: string) => {
+      const o = JSON.parse(l);
+      if (o.done) outcome = o;
+      else onLine(o.line);
+    });
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (let r = await reader.read(); !r.done; r = await reader.read()) lines.push(r.value);
+    lines.end();
+    const done = outcome as { ok: boolean; message?: string; error?: string } | null;
+    if (!done) throw new Error("The server stopped answering before the work finished.");
+    if (!done.ok) throw new Error(done.error ?? "failed");
+    return done.message ?? "";
   };
   return {
     readState: async () => {
@@ -182,25 +258,19 @@ function serverSource(): Source {
     fetchLog: (repo, jobId) => text(`/api/log?repo=${encodeURIComponent(repo)}&job=${jobId}`),
     fetchLiveLog: (jobId) => text(`/api/live-log?job=${jobId}`),
     addableRepos: (targetId) => list(`/api/repos/addable?target=${encodeURIComponent(targetId)}`),
-    changeRepo: async (change, onLine) => {
-      // No time limit here: the server gives up after a few minutes and says so.
-      const res = await fetch("/api/repos/change", { method: "POST", headers: json, body: JSON.stringify(change) });
-      if (!res.ok || !res.body) throw await fail(res);
-      // One JSON object per line: progress, then the outcome.
-      let outcome: { ok: boolean; message?: string; error?: string } | null = null;
-      const lines = registry.lineSplitter((l: string) => {
-        const o = JSON.parse(l);
-        if (o.done) outcome = o;
-        else onLine(o.line);
-      });
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-      for (let r = await reader.read(); !r.done; r = await reader.read()) lines.push(r.value);
-      lines.end();
-      const done = outcome as { ok: boolean; message?: string; error?: string } | null;
-      if (!done) throw new Error("The server stopped answering before the change finished.");
-      if (!done.ok) throw new Error(done.error ?? "failed");
-      return done.message ?? "";
+    changeRepo: (change, onLine) => stream("/api/repos/change", change, onLine),
+    hostRunnerStatus: async () => {
+      const res = await get("/api/host-runner");
+      if (!res.ok) throw await fail(res);
+      return res.json();
     },
+    checkHostRunner: async (input) => {
+      const res = await send("/api/host-runner/check", "POST", input);
+      if (!res.ok) throw await fail(res);
+      return res.json();
+    },
+    addHostRunner: (input, onLine) => stream("/api/host-runner/add", input, onLine),
+    removeHostRunner: (name, onLine) => stream("/api/host-runner/remove", { name }, onLine),
   };
 }
 
@@ -238,3 +308,9 @@ export const saveConfig = (next: Config) => ready.then(() => source.saveConfig(n
 export const addableRepos = (targetId: string) => ready.then(() => source.addableRepos(targetId));
 export const changeRepo = (change: RepoChange, onLine: (line: string) => void) =>
   ready.then(() => source.changeRepo(change, onLine));
+export const hostRunnerStatus = () => ready.then(() => source.hostRunnerStatus());
+export const checkHostRunner = (input: HostRunnerInput) => ready.then(() => source.checkHostRunner(input));
+export const addHostRunner = (input: HostRunnerInput, onLine: (line: string) => void) =>
+  ready.then(() => source.addHostRunner(input, onLine));
+export const removeHostRunner = (name: string, onLine: (line: string) => void) =>
+  ready.then(() => source.removeHostRunner(name, onLine));

@@ -6,6 +6,8 @@
 //   job_log       — the end of one job's log, via `gh api`
 //   live_log      — the log a runner pod is writing for its running job, over SSH
 //   change_repo   — give a repo runners or take them away (pi-repo.sh), streaming its progress
+//   host_runner_* — this machine as a GitHub Actions runner: status, check, add, remove (streaming)
+//                    and live (its CPU and memory for the dashboard)
 //   update_tray   — the menu bar item's title and right-click menu lines
 //   open_main     — bring the main window forward from the menu bar panel
 //   log_load / log_append / log_save — the two line-per-record files: finished jobs ("history")
@@ -19,6 +21,7 @@
 
 mod config;
 mod github;
+mod hostrunner;
 mod records;
 mod repos;
 mod ssh;
@@ -60,13 +63,24 @@ fn main() {
             records::log_append,
             records::log_save,
             repos::change_repo,
+            hostrunner::host_runner_status,
+            hostrunner::host_runner_check,
+            hostrunner::host_runner_add,
+            hostrunner::host_runner_remove,
+            hostrunner::host_runner_live,
             tray::update_tray,
             tray::open_main,
             updates::check_update,
             updates::install_update,
             demo_mode
         ])
-        .setup(|app| Ok(tray::build(app)?))
+        .setup(|app| {
+            // Runners the app keeps running itself (no launchd or systemd) start again with it.
+            if demo_mode().is_none() {
+                hostrunner::resume();
+            }
+            Ok(tray::build(app)?)
+        })
         // Closing the window keeps Pitwall in the menu bar; Quit is in the tray menu and ⌘Q.
         .on_window_event(|window, event| match event {
             WindowEvent::CloseRequested { api, .. } => {

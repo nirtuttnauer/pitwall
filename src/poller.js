@@ -6,9 +6,12 @@
 //                        (targets with source "github" have no cluster: their runners come from GitHub)
 //   ghToken()         -> string            a GitHub token (from `gh auth token`)
 //   getConfig()       -> { targets }       the targets to watch (see config.js)
+//   hostRunners()     -> { runners, usage } | null   optional: the runners registered on this machine
+//                        ("This machine as a runner", hostrunner.js) and its CPU and memory now
 
 import { authorOf } from "./authors.js";
 import { EVERY_MS as HEALTH_EVERY_MS, healthSample } from "./health.js";
+import { withLocal } from "./hostrunner.js";
 import { buildModel } from "./model.js";
 
 /** "Run actions/checkout@3d3c…" -> "actions/checkout" */
@@ -128,6 +131,7 @@ export function createPoller({
   onHistory,
   getHistory,
   onHealth,
+  hostRunners,
   ...opts
 }) {
   const cfg = { ...DEFAULTS, ...opts };
@@ -312,9 +316,12 @@ export function createPoller({
 
   async function pollTargets() {
     syncTargets();
+    // This machine's own runners and readings, once a pass, for the GitHub targets that show them.
+    const local =
+      hostRunners && state.targets.some((t) => t.source === "github") ? await hostRunners().catch(() => null) : null;
     await Promise.all(
       state.targets.map(async (t) => {
-        if (t.source === "github") return pollRunners(t);
+        if (t.source === "github") return pollRunners(t, local);
         const seq = (asked.get(t.id) ?? 0) + 1;
         asked.set(t.id, seq);
         t.askedAt = now();
@@ -369,9 +376,10 @@ export function createPoller({
    * one a node with one bay (a runner runs one job at a time). Listing runners needs admin
    * rights on the repo, and org-level runners aren't in a repo's list; with none found, the
    * target is one node of "Bays per node" bays (one when unset), filled from the jobs GitHub
-   * reports running there. No SSH, so no host vitals, live usage or live logs.
+   * reports running there. No SSH, so no host vitals, live usage or live logs, except for
+   * runners on this very machine (`local`, see hostrunner.js), whose CPU and memory are read here.
    */
-  async function pollRunners(t) {
+  async function pollRunners(t, local = null) {
     if (state.github.pausedUntil && now() < state.github.pausedUntil) return; // rate limited: keep the last list
     t.askedAt = now();
     try {
@@ -398,9 +406,14 @@ export function createPoller({
         usage: null,
         ...extra,
       });
-      const nodes = runners.length
-        ? runners.map((r) => node(r.name, { ready: r.status === "online", arch: r.os, slotsFixed: 1, runner: true }))
-        : [node(t.name)];
+      const nodes = withLocal(
+        runners.length
+          ? runners.map((r) => node(r.name, { ready: r.status === "online", arch: r.os, slotsFixed: 1, runner: true }))
+          : [node(t.name)],
+        t,
+        local,
+        node,
+      );
       Object.assign(t, { ok: true, error: null, checkedAt: now(), lastOkAt: now(), host: null, nodes, pods: [] });
     } catch (e) {
       // Rate limited: keep what was shown; the GitHub status explains the pause.

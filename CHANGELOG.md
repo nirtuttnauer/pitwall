@@ -14,6 +14,15 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **This machine as a runner, in one step.** **Settings › This machine as a runner** registers
+  the computer Pitwall runs on as a self-hosted GitHub Actions runner: it downloads GitHub's
+  runner for this OS and CPU, checks it against GitHub's published SHA-256, registers it with
+  your repos (or an organization and runner group) using your `gh` login, and keeps it running
+  (launchd on macOS, a systemd user service on Linux, a process Pitwall restarts elsewhere). It
+  shows on **Now** as **This machine**, with live CPU and memory. Off until you press
+  **Register**; public repos, or a group that allows them, need an explicit "I understand".
+  **Remove** stops, unregisters and deletes it. The CLI has `pitwall host-runner add|remove`.
+  See `docs/this-machine.md`.
 - **Plain self-hosted runners, no Kubernetes.** A target can now be **Any machine**: runners
   installed straight on a Mac, Linux, Windows or Pi host, read from GitHub for the repos you
   list, with no SSH, kubectl or Actions Runner Controller. Each runner is a node with one bay,

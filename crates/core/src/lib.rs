@@ -6,6 +6,7 @@
 //!   repos  — give a repo runners or take them away (pi-repo.sh), streaming its progress
 //!   config — the targets to watch, their checks, and the JSON file they live in
 //!   authors — who is behind a run: a person, a bot or an AI agent (src/authors.js)
+//!   hostrunner — this machine as a GitHub Actions runner: register, run, read and remove it
 //!   source — the Source trait: any jobs-on-machines system as plain data, gathered onto one wall
 //!
 //! With the `poll` feature (the terminal UI):
@@ -20,6 +21,7 @@
 pub mod authors;
 pub mod config;
 pub mod gh;
+pub mod hostrunner;
 pub mod repos;
 pub mod source;
 pub mod ssh;

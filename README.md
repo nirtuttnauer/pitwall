@@ -165,6 +165,12 @@ repos and the runners' `runs-on` label. Pitwall reads the runners and their jobs
 Host graphs and live logs need a cluster. [docs/plain-runners.md](docs/plain-runners.md) has
 the details.
 
+**This computer as a runner?** **Settings › This machine as a runner** registers the machine
+Pitwall runs on as a self-hosted runner in one step: it downloads GitHub's runner, checks its
+checksum, registers it with your repos and keeps it running, and shows its CPU and memory on
+**Now**. It warns before public repos could run code on it. See
+[docs/this-machine.md](docs/this-machine.md).
+
 With a cluster, it is three steps:
 
 1. Check the [prerequisites](#before-you-start) below (runner controller, SSH, kubeconfig, `gh`).
