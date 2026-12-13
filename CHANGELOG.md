@@ -124,6 +124,10 @@ Everything since 0.2.0. The first release published on GitHub.
   can't freeze the dashboard, even after a Mac wakes from sleep. ([#5])
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.8] - 2026-12-13
+
+- Add /metrics in Prometheus' text format (#42)
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
