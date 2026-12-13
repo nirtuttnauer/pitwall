@@ -188,6 +188,10 @@ export interface Target {
   nodes: NodeInfo[];
   /** The CPU one runner pod reserves, in millicores (NaN when unknown). */
   runnerCpuM: number;
+  /** What each repo's runner pod reserves; missing from older pollers. */
+  runnerRequests?: RunnerRequest[];
+  repos?: { owner: string; name: string }[];
+  slotsPerNode?: number | null;
   waiting: unknown[];
   queue: QueueItem[];
   lanes: Span[][];
@@ -342,6 +346,37 @@ export interface Insights {
   steps: { repo: string; job: string; step: string; p50: number; before: number; runs: number }[];
   hours: { hour: number; jobs: number; waitP50: number }[];
   usage: { repo: string; name: string; cpuAvg: number; cpuPeak: number; memPeak: number; runs: number }[];
+}
+
+/** What one repo's runner pod reserves: millicores and bytes, null when it asks for none. */
+export interface RunnerRequest {
+  repo: string;
+  cpuM: number | null;
+  mem: number | null;
+}
+
+/** rightsize.js: per target and repo, the request against measured use, and a suggestion. */
+export type RightSizeVerdict = "few-runs" | "no-request" | "under" | "over" | "fits";
+export interface RightSizeRepo {
+  repo: string;
+  runs: number;
+  request: { cpuM: number; mem: number; assumed: boolean };
+  used: { cpuP95: number; memP95: number; memMax: number };
+  suggest: { cpuM: number; mem: number } | null;
+  verdict: RightSizeVerdict;
+  yaml?: string;
+}
+export interface RightSize {
+  days: number;
+  minRuns: number;
+  targets: {
+    id: string;
+    name: string;
+    manualBays: boolean;
+    baysNow: number;
+    baysAfter: number;
+    repos: RightSizeRepo[];
+  }[];
 }
 
 /** A finished job as kept in history (see historyRecord in poller.js). Times are ms. */

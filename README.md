@@ -126,6 +126,9 @@ Ninety days of history, kept on your machine:
   restarted while it ran).
 - Pass rate, wait and run time **day by day**.
 - The slowest steps, the hours when jobs wait, and the CPU and memory each job uses.
+- **Right-size runners**: each repo's runner request against the CPU and memory its jobs
+  really used, a suggested request, how many bays that frees or how many the board
+  overcounts, and the scale set's values to copy. [docs/rightsizing.md](docs/rightsizing.md)
 
 ### Replay: yesterday's CI, like race footage
 

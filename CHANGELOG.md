@@ -14,6 +14,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Right-size runners.** Insights compares each repo's runner pod request (CPU and memory,
+  read from its scale set) with what its jobs really used over the last 14 days, flags requests
+  that are too big (wasted bays) or too small (contention, eviction), suggests a request with
+  headroom, shows the bays the target would have, and gives the `gha-runner-scale-set` values to
+  copy. The poller's state adds `runnerRequests` per target. See `docs/rightsizing.md`.
 - **Prometheus metrics.** The browser version serves `/metrics` in Prometheus' text format, for
   Prometheus, VictoriaMetrics, Grafana and the OpenTelemetry Collector: bays, the queue, stuck
   runners, main failing per repo, the hosts' vitals, and counters and histograms of finished
