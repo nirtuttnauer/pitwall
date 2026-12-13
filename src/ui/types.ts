@@ -121,6 +121,8 @@ export interface NodeInfo {
   control?: boolean;
   /** A plain self-hosted runner (a GitHub target): one bay, ready means online. */
   runner?: boolean;
+  /** A runner Pitwall registered on the machine it runs on: its CPU and memory are read here. */
+  local?: boolean;
   ready: boolean;
   schedulable: boolean;
   usage?: Usage;
@@ -282,6 +284,60 @@ export interface AddableRepo {
   private: boolean;
   description: string;
   pushedAt: string | null;
+}
+
+/** What "This machine as a runner" asks for: a runner for each repo, or one for an organization. */
+export interface HostRunnerInput {
+  scope: "repos" | "org";
+  repos: string;
+  org: string;
+  /** The organization's runner group; empty for its default group. */
+  group: string;
+  /** For an organization: the repos whose jobs to show. */
+  watch: string;
+  labels: string;
+  name: string;
+  /** Go ahead though public repos (or a group that allows them) can run code here. */
+  acceptPublic?: boolean;
+}
+
+/** What a request would register and expose, without registering anything. */
+export interface HostRunnerCheck {
+  request: { scope: "repos" | "org"; repos: string[]; org: string; labels: string[]; name: string; watch: string[] };
+  /** Field name to what's wrong with it. */
+  errors: Record<string, string>;
+  /** Why this machine could run code from people you don't know; empty when it can't. */
+  reasons: string[];
+}
+
+/** A runner Pitwall registered on this machine (runners.json). */
+export interface HostRunner {
+  name: string;
+  url: string;
+  repo?: string;
+  org?: string;
+  group?: string | null;
+  labels: string[];
+  label: string;
+  watch: string[];
+  dir: string;
+  version: string;
+  at: number;
+  /** How it keeps running: launchd or systemd service, or a process Pitwall starts. */
+  service: "launchd" | "systemd" | "process";
+  /** For a process: whether it is running now. */
+  running: boolean | null;
+}
+
+export interface HostRunnerStatus {
+  available: boolean;
+  /** Why it can't be used here, when it can't. */
+  reason: string | null;
+  hostname: string;
+  defaultName: string;
+  /** What it is registering or removing now. */
+  busy: string | null;
+  runners: HostRunner[];
 }
 
 /** Give a repo runners on a target, or take them away. */

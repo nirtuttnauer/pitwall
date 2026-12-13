@@ -162,6 +162,8 @@ export const pruneHealth = health.pruneHealth as unknown as (samples: HealthSamp
 export interface PollerOptions {
   piSnapshot: (hosts: string[], opts?: { full?: boolean }) => Promise<unknown>;
   ghToken: () => Promise<string>;
+  /** The runners Pitwall registered on this machine, and its CPU and memory; null when none. */
+  hostRunners?: () => Promise<unknown>;
   getConfig: () => Config;
   getHistory: () => HistoryRecord[];
   /** Ids of the jobs already in history, so none is recorded twice. */

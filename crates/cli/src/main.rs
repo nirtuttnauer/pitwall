@@ -6,6 +6,7 @@
 //!   pitwall eta                    how long a push from this repo would wait and run
 //!   pitwall mcp                    an MCP server on stdio, for Claude and other agents
 
+mod host;
 mod mcp;
 mod ops;
 mod text;
@@ -53,6 +54,20 @@ CHANGE (asks first; --yes to skip, needed when not at a terminal)
   repo add <owner/name>     Give a repo runners on a target
   repo remove <owner/name>  Take a repo's runners away
       --target <id>         which target, when there is more than one
+
+THIS MACHINE AS A RUNNER (asks first; --yes to skip)
+  host-runner               Whether this machine can be a runner, and the runners Pitwall registered here
+  host-runner add <owner/name>...
+                            Register this machine as a self-hosted runner: one per repo (up to 5).
+                            Downloads GitHub's runner, checks its SHA-256, and keeps it running
+                            (launchd on macOS, a systemd user service on Linux). Jobs run as you
+      --org <org>           instead, one runner for an organization
+      --group <name>        its runner group (default: the organization's default group)
+      --watch <a/b,c/d>     the organization's repos whose jobs to show
+      --labels <a,b>        its labels (default pitwall-local; runs-on: [self-hosted, pitwall-local])
+      --name <name>         its name (default: this machine's host name)
+      --accept-public       go on although a public repo (or the group) lets anyone run code here
+  host-runner remove <name> Stop it, unregister it on GitHub and delete its files
 
 UPDATES
   update                    Install the latest release, if newer (asks first; --yes to skip).
@@ -102,6 +117,12 @@ struct Args {
     target: Option<String>,
     limit: Option<usize>,
     lines: Option<usize>,
+    org: Option<String>,
+    group: Option<String>,
+    watch: Option<String>,
+    labels: Option<String>,
+    name: Option<String>,
+    accept_public: bool,
 }
 
 fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
@@ -133,6 +154,12 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--target" => a.target = Some(value("--target")?),
             "--limit" => a.limit = Some(number("--limit", value("--limit")?)?),
             "--lines" => a.lines = Some(number("--lines", value("--lines")?)?),
+            "--org" => a.org = Some(value("--org")?),
+            "--group" => a.group = Some(value("--group")?),
+            "--watch" => a.watch = Some(value("--watch")?),
+            "--labels" => a.labels = Some(value("--labels")?),
+            "--name" => a.name = Some(value("--name")?),
+            "--accept-public" => a.accept_public = true,
             "-h" | "--help" | "help" => {
                 print!("{HELP}");
                 std::process::exit(0);
@@ -214,7 +241,7 @@ fn run(args: Args) -> Result<(), String> {
         print!("{HELP}");
         return Ok(());
     };
-    // These two need no config or targets.
+    // These need no config or targets.
     match first {
         "version" => {
             let v = env!("CARGO_PKG_VERSION");
@@ -227,6 +254,25 @@ fn run(args: Args) -> Result<(), String> {
         }
         "update" => return update::run(args.check, args.yes, args.json),
         "eta" if args.install_hook => return install_hook(),
+        "host-runner" if args.demo => {
+            return Err("This is the demo: nothing runs on this machine.".into())
+        }
+        "host-runner" => {
+            return host::run(
+                &cmd,
+                &host::Options {
+                    org: args.org.clone(),
+                    group: args.group.clone(),
+                    watch: args.watch.clone(),
+                    labels: args.labels.clone(),
+                    name: args.name.clone(),
+                    accept_public: args.accept_public,
+                    yes: args.yes,
+                    json: args.json,
+                    config: args.config.clone(),
+                },
+            )
+        }
         _ => {}
     }
     let mut p = open(&args)?;

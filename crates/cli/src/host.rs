@@ -1,0 +1,280 @@
+//! `pitwall host-runner`: this machine as a GitHub Actions runner, like Settings › This machine
+//! as a runner in the app. The work is in the shared core (pitwall_core::hostrunner); this file
+//! asks first, prints progress, and adds or removes the "This machine" target in config.json so
+//! the runners show up in `pitwall runners` and in the app.
+
+use pitwall_core::{config, hostrunner};
+use serde_json::{json, Value};
+use std::path::PathBuf;
+
+pub struct Options {
+    pub org: Option<String>,
+    pub group: Option<String>,
+    pub watch: Option<String>,
+    pub labels: Option<String>,
+    pub name: Option<String>,
+    pub accept_public: bool,
+    pub yes: bool,
+    pub json: bool,
+    pub config: Option<PathBuf>,
+}
+
+/// The request the core checks, from the command line.
+pub fn input(repos: &[String], o: &Options) -> Value {
+    let mut v = json!({
+        "scope": if o.org.is_some() { "org" } else { "repos" },
+        "repos": repos.join(","),
+        "org": o.org.clone().unwrap_or_default(),
+        "group": o.group.clone().unwrap_or_default(),
+        "watch": o.watch.clone().unwrap_or_default(),
+        "labels": o.labels.clone().unwrap_or_default(),
+        "name": o.name.clone().unwrap_or_default(),
+    });
+    if o.accept_public {
+        v["acceptPublic"] = true.into();
+    }
+    v
+}
+
+pub fn run(cmd: &[&str], o: &Options) -> Result<(), String> {
+    match cmd.get(1).copied() {
+        None | Some("status") => {
+            let v = hostrunner::status();
+            if o.json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&v).expect("JSON serializes")
+                );
+            } else {
+                print!("{}", status_text(&v));
+            }
+            Ok(())
+        }
+        Some("add") => add(
+            &cmd[2..].iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            o,
+        ),
+        Some("remove") => remove(
+            cmd.get(2)
+                .ok_or("give the runner's name (see pitwall host-runner)")?,
+            o,
+        ),
+        Some(other) => Err(format!(
+            "unknown host-runner command {other:?}: status, add or remove"
+        )),
+    }
+}
+
+pub fn status_text(v: &Value) -> String {
+    let mut out = String::new();
+    if v["available"] != true {
+        out.push_str(&format!(
+            "This machine can't be a runner from here: {}\n",
+            v["reason"].as_str().unwrap_or("unknown reason")
+        ));
+    }
+    let runners = v["runners"].as_array().cloned().unwrap_or_default();
+    if runners.is_empty() {
+        if v["available"] == true {
+            out.push_str("No runners registered on this machine. Add one with: pitwall host-runner add <owner/name>\n");
+        }
+        return out;
+    }
+    for r in runners {
+        let where_ = r["repo"].as_str().or(r["org"].as_str()).unwrap_or("");
+        out.push_str(&format!(
+            "{}  {}  runs-on: [self-hosted, {}]  {}  runner {}{}\n",
+            r["name"].as_str().unwrap_or(""),
+            where_,
+            r["label"].as_str().unwrap_or(""),
+            r["service"].as_str().unwrap_or(""),
+            r["version"].as_str().unwrap_or(""),
+            if r["running"] == false {
+                "  (stopped)"
+            } else {
+                ""
+            }
+        ));
+    }
+    out
+}
+
+fn add(repos: &[String], o: &Options) -> Result<(), String> {
+    let input = input(repos, o);
+    let checked = hostrunner::check(&input)?;
+    if let Some(errors) = checked["errors"].as_object().filter(|e| !e.is_empty()) {
+        let list: Vec<String> = errors
+            .iter()
+            .map(|(k, v)| format!("{k}: {}", v.as_str().unwrap_or("")))
+            .collect();
+        return Err(list.join("\n"));
+    }
+    let reasons: Vec<&str> = checked["reasons"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if !reasons.is_empty() && !o.accept_public {
+        return Err(format!(
+            "{}\nNothing registered. If you accept that, run it again with --accept-public.",
+            reasons.join("\n")
+        ));
+    }
+    let r = &checked["request"];
+    let names: Vec<String> = r["repos"]
+        .as_array()
+        .filter(|a| !a.is_empty())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_else(|| vec![r["org"].as_str().unwrap_or("").to_string()]);
+    crate::ask(
+        &format!(
+            "Register this machine as a runner for {} (downloads GitHub's runner; its jobs run here as you)",
+            names.join(", ")
+        ),
+        o.yes,
+    )?;
+    let quiet = o.json;
+    let (message, made) = hostrunner::add(&input, move |line| {
+        if !quiet {
+            eprintln!("  {line}");
+        }
+    })?;
+    let target = match made.first() {
+        Some(first) => update_targets(o, |t| {
+            hostrunner::add_host_target(t, &first.label, &first.watch, &hostrunner::new_target_id())
+        }),
+        None => Ok(false),
+    };
+    report(
+        o,
+        "registered",
+        &message,
+        &made.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
+        target,
+    )
+}
+
+fn remove(name: &str, o: &Options) -> Result<(), String> {
+    if !hostrunner::records().iter().any(|r| r.name == name) {
+        return Err(format!(
+            "Pitwall didn't register a runner called {name} here."
+        ));
+    }
+    crate::ask(
+        &format!("Unregister the runner {name} and delete its files from this machine"),
+        o.yes,
+    )?;
+    let quiet = o.json;
+    let (message, gone) = hostrunner::remove(name, move |line| {
+        if !quiet {
+            eprintln!("  {line}");
+        }
+    })?;
+    let left = hostrunner::records();
+    let target = update_targets(o, |t| hostrunner::drop_host_target(t, &gone.label, &left));
+    report(o, "removed", &message, &[gone.name], target)
+}
+
+/// Changes config.json's targets; Ok(true) when they changed.
+fn update_targets(
+    o: &Options,
+    change: impl FnOnce(&[config::Target]) -> Option<Vec<config::Target>>,
+) -> Result<bool, String> {
+    let path = config::resolve(o.config.clone());
+    let mut cfg = config::load(&path)?;
+    match change(&cfg.targets) {
+        Some(targets) => {
+            cfg.targets = targets;
+            config::save(&path, &cfg).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn report(
+    o: &Options,
+    what: &str,
+    message: &str,
+    names: &[String],
+    target: Result<bool, String>,
+) -> Result<(), String> {
+    if o.json {
+        let v = json!({
+            what: names,
+            "message": message,
+            "targetsChanged": target.as_ref().ok(),
+            "targetsError": target.as_ref().err(),
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&v).expect("JSON serializes")
+        );
+    } else {
+        println!("{message}");
+        match target {
+            Ok(true) if what == "registered" => println!(
+                "Added it to your targets as \"{}\".",
+                hostrunner::TARGET_NAME
+            ),
+            Ok(true) => println!("Removed the \"{}\" target.", hostrunner::TARGET_NAME),
+            Ok(false) => {}
+            Err(e) => eprintln!("Couldn't update your targets: {e}"),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opts() -> Options {
+        Options {
+            org: None,
+            group: None,
+            watch: None,
+            labels: None,
+            name: None,
+            accept_public: false,
+            yes: false,
+            json: false,
+            config: None,
+        }
+    }
+
+    #[test]
+    fn the_command_line_makes_the_same_request_as_the_page() {
+        let v = input(&["acme/app".into(), "acme/api".into()], &opts());
+        let (r, e) = hostrunner::check_request(&v, "mini.local");
+        assert!(e.is_empty());
+        assert_eq!(r.repos, vec!["acme/app", "acme/api"]);
+        assert!(!r.accept_public);
+        let o = Options {
+            org: Some("acme".into()),
+            watch: Some("acme/app".into()),
+            accept_public: true,
+            ..opts()
+        };
+        let (r, e) = hostrunner::check_request(&input(&[], &o), "h");
+        assert!(e.is_empty());
+        assert_eq!(r.scope, "org");
+        assert!(r.accept_public);
+    }
+
+    #[test]
+    fn status_says_why_not() {
+        let t = status_text(
+            &json!({ "available": false, "reason": "Turned off here.", "runners": [] }),
+        );
+        assert!(t.contains("Turned off here."));
+        let t = status_text(&json!({ "available": true, "runners": [
+            { "name": "box", "repo": "acme/app", "label": "pitwall-local", "service": "systemd", "version": "2.330.0", "running": null }
+        ]}));
+        assert!(t.starts_with("box  acme/app  runs-on: [self-hosted, pitwall-local]  systemd"));
+    }
+}

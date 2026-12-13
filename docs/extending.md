@@ -55,6 +55,7 @@ logged and skipped.
 | `action` | A job or run was re-run or cancelled | `{ action, repo, id }` |
 | `config` | The targets were saved | `{ targets }`: their ids, no hosts |
 | `repos` | A repo got runners or lost them (or that failed) | `{ op, owner, repo, label, ok, message }` or `{ …, ok: false, error }` |
+| `host-runner` | This machine was registered as a runner, or one was removed (or that failed) | `{ op, ok, message }` or `{ op, ok: false, error }` |
 
 The demo changes nothing, so it sends no events.
 

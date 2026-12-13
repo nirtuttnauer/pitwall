@@ -20,6 +20,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
 import { ExtLink, Section } from "./bits";
+import { HostRunnerSection } from "./host-runner";
 import { PluginSlot, useLoadedPlugins } from "./plugins";
 import {
   checkNow,
@@ -544,6 +545,8 @@ export function SettingsScreen({ m }: { m: Model | null }) {
             <p className="text-xs text-muted-foreground">This is the demo: changes to targets aren't saved.</p>
           )}
         </Section>
+
+        <HostRunnerSection />
 
         <Section title="General">
           <Card className="gap-0 py-0">

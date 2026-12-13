@@ -11,6 +11,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { appendFile, copyFile, readFile, rename, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import * as os from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -21,6 +22,7 @@ import { demoConfig, demoHealth, demoHistory, demoLog, demoState } from "./src/d
 import { displaySummary, displayText } from "./src/display.js";
 import { healthLines, healthSince, parseHealth, pruneHealth } from "./src/health.js";
 import { parseLines, prune, toLines } from "./src/history.js";
+import { createHostRunners, STEP_MS } from "./src/hostrunner-local.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
 import { CONTENT_TYPE as METRICS_TYPE, prometheusText } from "./src/metrics.js";
 import { isOwnHost, isOwnOrigin } from "./src/origin.js";
@@ -204,13 +206,52 @@ try {
     await writeFile(HEALTH, healthLines(health).join("\n") + (health.length ? "\n" : ""));
 } catch {}
 
+const ghToken = async () => (await run("gh", ["auth", "token"])).stdout;
+
+// "This machine as a runner" (src/hostrunner-local.js): off until someone registers one in Settings.
+const hostRunners = createHostRunners({
+  os: {
+    platform: process.platform,
+    arch: process.arch,
+    hostname: os.hostname,
+    homedir: os.homedir,
+    cpus: os.cpus,
+    totalmem: os.totalmem,
+    freemem: os.freemem,
+    uid: typeof process.getuid === "function" ? process.getuid() : null,
+  },
+  env: process.env,
+  demo: DEMO,
+  inPod: IN_POD,
+  ghToken,
+  exec: (file, args, opts) => run(file, args, { ...opts, timeout: STEP_MS, maxBuffer: 16 << 20 }),
+  spawnDetached: (file, args, opts) => {
+    const child = spawn(file, args, { ...opts, detached: true, stdio: "ignore", windowsHide: true });
+    child.on("error", () => {});
+    child.unref();
+    return child.pid;
+  },
+  alive: (pid) => {
+    try {
+      return Number.isInteger(pid) && process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  },
+  kill: (pid) => {
+    if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore" });
+    else process.kill(-pid, "SIGTERM"); // its process group: run.sh and the listener it starts
+  },
+});
+
 const poller = createPoller({
   piSnapshot,
   onHealth: (samples) => {
     health.push(...samples);
     appendFile(HEALTH, `${healthLines(samples).join("\n")}\n`).catch(() => {});
   },
-  ghToken: async () => (await run("gh", ["auth", "token"])).stdout,
+  ghToken,
+  hostRunners: () => hostRunners.live(),
   getConfig: () => config,
   getHistory: () => history,
   headers: { "User-Agent": "pitwall" },
@@ -223,6 +264,7 @@ const poller = createPoller({
   },
 });
 if (!DEMO) {
+  hostRunners.resume().catch(() => {});
   poller.start();
   // A jump in the wall clock means the machine slept: ask the targets again instead of
   // waiting on requests that died with the old connection.
@@ -464,6 +506,7 @@ const server = createServer(async (req, res) => {
     }
     if (path === "/api/repos/addable")
       return json(res, 400, { error: "This is the demo: there are no GitHub repos to add." });
+    if (path === "/api/host-runner" && req.method === "GET") return json(res, 200, await hostRunners.status());
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
   }
 
@@ -569,6 +612,44 @@ const server = createServer(async (req, res) => {
       }
     } finally {
       changing = null;
+      poller.rescan();
+    }
+    return res.end();
+  }
+
+  // This machine as a runner: what's registered here, a check of a request (what it would
+  // expose), and registering or removing, streamed like a repo change.
+  if (path === "/api/host-runner" && req.method === "GET") return json(res, 200, await hostRunners.status());
+  if (path === "/api/host-runner/check" && req.method === "POST") {
+    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
+    try {
+      return json(res, 200, await hostRunners.check(JSON.parse(await readBody(req))));
+    } catch (e) {
+      return json(res, 400, { error: String(e?.message ?? e) });
+    }
+  }
+  if ((path === "/api/host-runner/add" || path === "/api/host-runner/remove") && req.method === "POST") {
+    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
+    let body;
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch {
+      return json(res, 400, { error: "Couldn't read that request." });
+    }
+    res.writeHead(200, { ...SECURITY, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+    const send = (o) => res.write(`${JSON.stringify(o)}\n`);
+    const op = path.endsWith("/add") ? "add" : "remove";
+    try {
+      const message =
+        op === "add"
+          ? await hostRunners.add(body, (line) => send({ line }))
+          : await hostRunners.remove(String(body?.name ?? ""), (line) => send({ line }));
+      send({ done: true, ok: true, message });
+      plugins.emit("host-runner", { op, ok: true, message });
+    } catch (e) {
+      send({ done: true, ok: false, error: String(e?.message ?? e) });
+      plugins.emit("host-runner", { op, ok: false, error: String(e?.message ?? e) });
+    } finally {
       poller.rescan();
     }
     return res.end();

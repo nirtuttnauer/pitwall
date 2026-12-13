@@ -13,7 +13,10 @@ let proc, base, data;
 
 before(async () => {
   data = await mkdtemp(join(tmpdir(), "pitwall-test-"));
-  proc = spawn(process.execPath, ["server.js"], { cwd: ROOT, env: { ...process.env, PORT: "0", PITWALL_DATA: data } });
+  proc = spawn(process.execPath, ["server.js"], {
+    cwd: ROOT,
+    env: { ...process.env, PORT: "0", PITWALL_DATA: data, PITWALL_RUNNERS: join(data, "runners") },
+  });
   base = await new Promise((resolve, reject) => {
     proc.stdout.on("data", (d) => {
       const m = String(d).match(/http:\/\/localhost:(\d+)/);
@@ -417,6 +420,35 @@ test("actions and logs are refused for other sites and unknown repos", async () 
   assert.match((await own.json()).error, /isn't served/);
   assert.equal(await status("/api/log?repo=acme/app&job=1"), 400);
   assert.equal(await status("/api/log?repo=acme/app&job=1;id"), 400);
+});
+
+test("this machine as a runner: only this page may ask, and bad requests are refused before anything runs", async () => {
+  const st = await (await fetch(`${base}/api/host-runner`)).json();
+  assert.equal(typeof st.available, "boolean");
+  assert.deepEqual(st.runners, []);
+  const post = (path, body, headers = { "X-Pitwall": "1" }) =>
+    fetch(`${base}/api/host-runner/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...headers },
+      body: JSON.stringify(body),
+    });
+  for (const path of ["check", "add", "remove"]) {
+    assert.equal((await post(path, {}, {})).status, 403, `${path}: missing X-Pitwall`);
+    assert.equal(
+      (await post(path, {}, { "X-Pitwall": "1", Origin: "https://evil.example" })).status,
+      403,
+      `${path}: foreign origin`,
+    );
+  }
+  if (!st.available) return;
+  const check = await (await post("check", { repos: "acme/app;id" })).json();
+  assert.ok(check.errors.repos);
+  const lines = (await (await post("remove", { name: "../x" })).text())
+    .trim()
+    .split("\n")
+    .map((l) => JSON.parse(l));
+  assert.deepEqual(lines.at(-1).ok, false);
+  assert.match(lines.at(-1).error, /isn't a runner name/);
 });
 
 test("the demo answers every list the page reads with a list", async () => {

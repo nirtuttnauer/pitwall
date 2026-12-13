@@ -112,6 +112,7 @@ function NodeHeader({ n, target }: { n: NodeInfo; target: string }) {
   return (
     <div className="flex min-h-7 flex-wrap items-center gap-x-3.5 gap-y-1 px-0.5">
       <h3 className="truncate font-mono text-[13.5px] font-semibold">{n.name}</h3>
+      {n.local && <span className="text-[11.5px] text-muted-foreground">this machine</span>}
       <span className="flex min-w-0 flex-wrap gap-x-1.5 font-mono text-[11.5px] text-muted-foreground">
         {!n.ready ? (
           <span className="font-medium text-fail-ink">{n.runner ? "offline" : "not ready"}</span>

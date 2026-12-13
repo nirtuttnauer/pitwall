@@ -1,0 +1,369 @@
+// "This machine as a runner" for the browser version: registering, running and removing the
+// official GitHub Actions runner on the machine server.js runs on. Node only (the page never
+// imports it); the desktop app and the CLI do the same in Rust (crates/core/src/hostrunner.rs).
+//
+// Everything it touches lives in one folder per runner under ~/.pitwall/runners (or
+// $PITWALL_RUNNERS), with runners.json listing them, so the desktop app, the CLI and this server
+// see the same runners. The steps for one runner:
+//   1. ask GitHub for a registration token (the same login Pitwall uses: `gh auth token`)
+//   2. download the runner for this OS and CPU from actions/runner's releases, and check its SHA-256
+//   3. unpack it and run config.sh with the name and labels
+//   4. run it as a service: launchd on macOS (svc.sh), a systemd user unit on Linux, or a process
+//      Pitwall starts again when it starts, where neither is there (Windows, containers)
+// Removing stops the service, unregisters it with a removal token, and deletes the folder.
+
+import { createHash } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import {
+  checkRequest,
+  configArgs,
+  cpuBusy,
+  cpuTimes,
+  defaultName,
+  exposure,
+  instances,
+  isRunnerName,
+  parseRecords,
+  pickAsset,
+  pickGroup,
+  RUNNER_REPO,
+  runnerPlatform,
+  systemdUnit,
+  unitName,
+} from "./hostrunner.js";
+
+/** How long one step (a download, config.sh, the service) may take before it is given up on. */
+export const STEP_MS = 10 * 60_000;
+
+/**
+ * deps: { os: { platform, arch, hostname, homedir, cpus, totalmem, freemem, uid },
+ *         env, ghToken, fetch, exec(file, args, { cwd, env }) -> { stdout }, spawnDetached(file, args, { cwd }) -> pid,
+ *         alive(pid), kill(pid), demo, inPod }
+ */
+export function createHostRunners(deps) {
+  const { os, env = {}, fetch = globalThis.fetch, exec, spawnDetached, alive, kill } = deps;
+  const base = env.PITWALL_RUNNERS || join(os.homedir(), ".pitwall", "runners");
+  const file = join(base, "runners.json");
+  const platform = runnerPlatform(os.platform, os.arch);
+  const win = os.platform === "win32";
+  let busy = null; // what's being done now: one change at a time
+  let lastCpu = null;
+
+  /** Why this machine can't take a runner from here, or null when it can. */
+  function unavailable() {
+    if (deps.demo) return "This is the demo: nothing is registered.";
+    if (env.PITWALL_HOST_RUNNER === "0") return "Turned off here (PITWALL_HOST_RUNNER=0).";
+    if (deps.inPod) return "Pitwall runs as a pod in a cluster here: give repos runners with Add repo instead.";
+    if (!platform) return `GitHub publishes no runner for ${os.platform} on ${os.arch}.`;
+    if (!win && os.uid === 0) return "Pitwall runs as root here, and the runner refuses to run as root.";
+    return null;
+  }
+
+  async function records() {
+    try {
+      return parseRecords(await readFile(file, "utf8"));
+    } catch {
+      return [];
+    }
+  }
+  async function saveRecords(list) {
+    await mkdir(base, { recursive: true });
+    await writeFile(`${file}.tmp`, JSON.stringify({ runners: list }, null, 2));
+    await rename(`${file}.tmp`, file);
+  }
+
+  let token = null;
+  async function api(method, path) {
+    if (!token) token = String(await deps.ghToken()).trim();
+    const res = await fetch(`https://api.github.com/${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "pitwall",
+      },
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok) {
+      const why = body?.message ?? `HTTP ${res.status}`;
+      const err = new Error(
+        res.status === 403 || res.status === 404
+          ? `GitHub said "${why}" for ${path}: this needs admin rights there.`
+          : `GitHub said "${why}" for ${path}.`,
+      );
+      err.status = res.status;
+      throw err;
+    }
+    return body;
+  }
+
+  /** What the settings page shows: whether it can be used here, and the runners registered. */
+  async function status() {
+    return {
+      available: !unavailable(),
+      reason: unavailable(),
+      platform,
+      hostname: os.hostname(),
+      defaultName: defaultName(os.hostname()),
+      busy,
+      runners: (await records()).map((r) => ({ ...r, running: r.service === "process" ? alive(r.pid) : null })),
+    };
+  }
+
+  /** Checks a request and what it would expose, without registering anything. */
+  async function check(input) {
+    const why = unavailable();
+    if (why) throw new Error(why);
+    const { request, errors } = checkRequest(input, os.hostname());
+    if (Object.keys(errors).length) return { request, errors, reasons: [] };
+    const taken = new Set((await records()).map((r) => r.name.toLowerCase()));
+    const clash = instances(request).find((i) => taken.has(i.name.toLowerCase()));
+    if (clash)
+      return { request, errors: { name: `This machine already has a runner called ${clash.name}.` }, reasons: [] };
+    let repos = [],
+      group = null;
+    if (request.scope === "repos")
+      repos = await Promise.all(
+        request.repos.map(async (full) => {
+          try {
+            return { full, private: !!(await api("GET", `repos/${full}`)).private };
+          } catch (e) {
+            return { full, error: e.message };
+          }
+        }),
+      );
+    else {
+      try {
+        group = pickGroup(await api("GET", `orgs/${request.org}/actions/runner-groups?per_page=100`), request.group);
+      } catch (e) {
+        group = { error: e.message };
+      }
+      if (request.group && group.error && !/admin rights/.test(group.error))
+        return { request, errors: { group: group.error }, reasons: [] };
+    }
+    return { request, errors: {}, reasons: exposure({ repos, group }) };
+  }
+
+  async function download(asset, into, say) {
+    say(`Downloading the runner ${asset.version} for ${platform}…`);
+    const res = await fetch(asset.url, { redirect: "follow", headers: { "User-Agent": "pitwall" } });
+    if (!res.ok || !res.body) throw new Error(`The runner's download failed (HTTP ${res.status}).`);
+    const path = join(into, asset.name);
+    const hash = createHash("sha256");
+    const source = Readable.fromWeb(res.body);
+    source.on("data", (chunk) => hash.update(chunk));
+    await pipeline(source, createWriteStream(path));
+    const got = hash.digest("hex");
+    if (got !== asset.sha256) {
+      await rm(path, { force: true });
+      throw new Error(
+        `The runner's download doesn't match its published checksum (got ${got.slice(0, 12)}…). Nothing was installed.`,
+      );
+    }
+    say("Checksum matches the one GitHub publishes.");
+    return path;
+  }
+
+  const sh = (dir, script, args) =>
+    win
+      ? exec("cmd.exe", ["/d", "/s", "/c", `${script}.cmd`, ...args], { cwd: dir, env: runnerEnv() })
+      : exec(join(dir, `${script}.sh`), args, { cwd: dir, env: runnerEnv() });
+  // The runner refuses to run as root unless told; never tell it.
+  const runnerEnv = () => Object.fromEntries(Object.entries(env).filter(([k]) => k !== "RUNNER_ALLOW_RUNASROOT"));
+
+  /** Runs the runner in the background, and returns { service, pid? }. */
+  async function startService(name, dir, say) {
+    if (os.platform === "darwin") {
+      await exec(join(dir, "svc.sh"), ["install"], { cwd: dir, env: runnerEnv() });
+      await exec(join(dir, "svc.sh"), ["start"], { cwd: dir, env: runnerEnv() });
+      say("Running as a launchd service: it starts again when you log in.");
+      return { service: "launchd" };
+    }
+    if (os.platform === "linux") {
+      const units = join(env.XDG_CONFIG_HOME || join(os.homedir(), ".config"), "systemd", "user");
+      try {
+        await mkdir(units, { recursive: true });
+        await writeFile(join(units, unitName(name)), systemdUnit(dir, name));
+        await exec("systemctl", ["--user", "daemon-reload"], {});
+        await exec("systemctl", ["--user", "enable", "--now", unitName(name)], {});
+        say(`Running as the systemd user service ${unitName(name)}.`);
+        return { service: "systemd" };
+      } catch {
+        await rm(join(units, unitName(name)), { force: true });
+        say("No systemd user session here, so Pitwall runs it and starts it again whenever Pitwall starts.");
+      }
+    }
+    const pid = win
+      ? spawnDetached("cmd.exe", ["/d", "/s", "/c", "run.cmd"], { cwd: dir })
+      : spawnDetached(join(dir, "run.sh"), [], { cwd: dir });
+    if (win) say("Running in the background: Pitwall starts it again whenever Pitwall starts.");
+    return { service: "process", pid };
+  }
+
+  async function stopService(r, say) {
+    try {
+      if (r.service === "launchd") {
+        await exec(join(r.dir, "svc.sh"), ["stop"], { cwd: r.dir, env: runnerEnv() }).catch(() => {});
+        await exec(join(r.dir, "svc.sh"), ["uninstall"], { cwd: r.dir, env: runnerEnv() });
+      } else if (r.service === "systemd") {
+        const units = join(env.XDG_CONFIG_HOME || join(os.homedir(), ".config"), "systemd", "user");
+        await exec("systemctl", ["--user", "disable", "--now", unitName(r.name)], {}).catch(() => {});
+        await rm(join(units, unitName(r.name)), { force: true });
+        await exec("systemctl", ["--user", "daemon-reload"], {}).catch(() => {});
+      } else if (r.pid && alive(r.pid)) kill(r.pid);
+      say(`Stopped ${r.name}.`);
+    } catch (e) {
+      say(`Couldn't stop ${r.name}'s service cleanly (${e.message}).`);
+    }
+  }
+
+  /**
+   * Registers the runner(s) a request asks for. onLine gets each step; resolves with the last.
+   * A request that check() found risky only goes ahead with acceptPublic.
+   */
+  async function add(input, onLine) {
+    if (busy) throw new Error(`Still working on ${busy}.`);
+    const { request, errors, reasons } = await check(input);
+    if (Object.keys(errors).length) throw new Error(Object.values(errors)[0]);
+    if (reasons.length && !request.acceptPublic)
+      throw new Error(`${reasons[0]} Confirm that you accept this to go on.`);
+    const made = instances(request);
+    busy = made.map((i) => i.name).join(", ");
+    let last = "";
+    const say = (l) => {
+      last = l;
+      onLine(l);
+    };
+    try {
+      say("Finding the current runner release…");
+      const asset = pickAsset(await api("GET", `repos/${RUNNER_REPO}/releases/latest`), platform);
+      const downloads = join(base, ".downloads");
+      await rm(downloads, { recursive: true, force: true });
+      await mkdir(downloads, { recursive: true });
+      const archive = await download(asset, downloads, say);
+      const done = [];
+      try {
+        for (const inst of made) {
+          const dir = join(base, inst.name);
+          await rm(dir, { recursive: true, force: true });
+          await mkdir(dir, { recursive: true });
+          say(`Unpacking into ${dir}…`);
+          await exec("tar", [win ? "-xf" : "-xzf", archive, "-C", dir], {});
+          say(`Registering ${inst.name} with ${inst.repo ?? inst.org}…`);
+          const reg = await api("POST", `${inst.api}/actions/runners/registration-token`);
+          try {
+            await sh(dir, "config", configArgs(inst, request, reg.token));
+          } catch (e) {
+            await rm(dir, { recursive: true, force: true });
+            throw new Error(
+              `config ${inst.name}: ${String(e.stderr || e.message)
+                .trim()
+                .split("\n")
+                .pop()}`,
+            );
+          }
+          const svc = await startService(inst.name, dir, say);
+          const record = {
+            name: inst.name,
+            url: inst.url,
+            ...(inst.repo ? { repo: inst.repo } : { org: inst.org, group: request.group || null }),
+            labels: request.labels,
+            label: request.labels[0],
+            watch: request.watch,
+            dir,
+            platform,
+            version: asset.version,
+            at: Date.now(),
+            ...svc,
+          };
+          done.push(record);
+          await saveRecords([...(await records()), record]);
+        }
+      } finally {
+        await rm(downloads, { recursive: true, force: true });
+      }
+      say(
+        `${done.map((r) => r.name).join(", ")} ${done.length > 1 ? "are" : "is"} registered. Workflows reach it with runs-on: [self-hosted, ${request.labels[0]}].`,
+      );
+      return last;
+    } finally {
+      busy = null;
+    }
+  }
+
+  /** Stops, unregisters and deletes one runner Pitwall registered here. */
+  async function remove(name, onLine) {
+    if (busy) throw new Error(`Still working on ${busy}.`);
+    if (!isRunnerName(name)) throw new Error("That isn't a runner name.");
+    const all = await records();
+    const r = all.find((x) => x.name === name);
+    if (!r) throw new Error(`Pitwall didn't register a runner called ${name} here.`);
+    busy = name;
+    let last = "";
+    const say = (l) => {
+      last = l;
+      onLine(l);
+    };
+    try {
+      await stopService(r, say);
+      try {
+        const api_ = r.repo ? `repos/${r.repo}` : `orgs/${r.org}`;
+        const { token: t } = await api("POST", `${api_}/actions/runners/remove-token`);
+        await sh(r.dir, "config", ["remove", "--token", t]);
+        say(`Unregistered ${name} from ${r.repo ?? r.org}.`);
+      } catch (e) {
+        say(
+          `Couldn't unregister it on GitHub (${String(e.stderr || e.message)
+            .trim()
+            .split("\n")
+            .pop()}). It shows there as offline until you remove it in the repo's Settings › Actions › Runners.`,
+        );
+      }
+      // Only ever a folder under base, named by a checked runner name.
+      await rm(join(base, name), { recursive: true, force: true });
+      await saveRecords(all.filter((x) => x.name !== name));
+      say(`Removed ${name} and its files from this machine.`);
+      return last;
+    } finally {
+      busy = null;
+    }
+  }
+
+  /** The runners registered here and this machine's CPU and memory now, for the poller. */
+  async function live() {
+    const list = await records();
+    if (!list.length) return null;
+    const now = cpuTimes(os.cpus());
+    const busyFrac = cpuBusy(lastCpu, now);
+    lastCpu = now;
+    const mem = os.totalmem();
+    return {
+      runners: list.map((r) => ({ name: r.name, label: r.label })),
+      usage: { cores: os.cpus().length, busy: busyFrac, mem, memUsed: mem - os.freemem() },
+    };
+  }
+
+  /** Starts again the runners Pitwall itself runs (no launchd or systemd here), after a restart. */
+  async function resume() {
+    if (unavailable()) return;
+    const all = await records();
+    let changed = false;
+    for (const r of all) {
+      if (r.service !== "process" || (r.pid && alive(r.pid))) continue;
+      try {
+        r.pid = win
+          ? spawnDetached("cmd.exe", ["/d", "/s", "/c", "run.cmd"], { cwd: r.dir })
+          : spawnDetached(join(r.dir, "run.sh"), [], { cwd: r.dir });
+        changed = true;
+      } catch {}
+    }
+    if (changed) await saveRecords(all);
+  }
+
+  return { status, check, add, remove, live, resume };
+}
