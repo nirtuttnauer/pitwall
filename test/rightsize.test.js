@@ -138,6 +138,9 @@ test("the demo: every repo gets a verdict from its own history", () => {
   const out = rightSize(demoState(now).targets, demoHistory(now), now);
   const [t] = out.targets;
   assert.equal(t.baysNow, 9);
-  assert.deepEqual(t.repos.map((r) => r.repo), ["acme/api", "acme/docs", "acme/webshop"]);
+  assert.deepEqual(
+    t.repos.map((r) => r.repo),
+    ["acme/api", "acme/docs", "acme/webshop"],
+  );
   for (const r of t.repos) assert.ok(r.verdict === "few-runs" || r.suggest.cpuM > 0, r.repo);
 });

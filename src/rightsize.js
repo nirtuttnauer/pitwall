@@ -87,8 +87,14 @@ export function rightSize(targets, history, now, { days = 14, minRuns = 5 } = {}
             : { cpuM: known(t.runnerCpuM) ? t.runnerCpuM : NaN, mem: NaN, assumed: true };
           const rs = recent.filter((r) => r.repo === repo && (r.target == null || r.target === t.id));
           const used = {
-            cpuP95: quantile(rs.map((r) => r.cpuPeak), 0.95),
-            memP95: quantile(rs.map((r) => r.memPeak), 0.95),
+            cpuP95: quantile(
+              rs.map((r) => r.cpuPeak),
+              0.95,
+            ),
+            memP95: quantile(
+              rs.map((r) => r.memPeak),
+              0.95,
+            ),
             memMax: rs.length ? Math.max(...rs.map((r) => r.memPeak)) : NaN,
           };
           if (rs.length < minRuns) return { repo, runs: rs.length, request, used, suggest: null, verdict: "few-runs" };
