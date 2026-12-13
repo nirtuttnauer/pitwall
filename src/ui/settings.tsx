@@ -36,18 +36,28 @@ import {
 } from "./store";
 import type { Config, Model, Notify, TargetConfig, Theme } from "./types";
 
-type Draft = Omit<TargetConfig, "hosts" | "slotsPerNode"> & { hosts: string; slotsPerNode: string };
+type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source"> & {
+  source: "ssh" | "github";
+  hosts: string;
+  repos: string;
+  slotsPerNode: string;
+};
 const toDraft = (t: TargetConfig): Draft => ({
   ...t,
+  source: t.source === "github" ? "github" : "ssh",
   hosts: t.hosts.join(", "),
+  repos: (t.repos ?? []).join(", "),
   slotsPerNode: t.slotsPerNode == null ? "" : String(t.slotsPerNode),
 });
-const fromDraft = (d: Draft): TargetConfig => ({
-  ...d,
-  hosts: d.hosts
+const split = (text: string) =>
+  text
     .split(",")
     .map((h) => h.trim())
-    .filter(Boolean),
+    .filter(Boolean);
+const fromDraft = (d: Draft): TargetConfig => ({
+  ...d,
+  hosts: d.source === "ssh" ? split(d.hosts) : [],
+  repos: d.source === "github" ? split(d.repos) : [],
   label: d.label.trim(),
   slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
 });
@@ -85,6 +95,7 @@ function TargetDialog() {
   }, [targetDialog]);
 
   const edit = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
+  const github = draft.source === "github";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -122,11 +133,30 @@ function TargetDialog() {
           <DialogHeader>
             <DialogTitle>{isNew ? "Add a runner target" : `Edit ${draft.name || "target"}`}</DialogTitle>
             <DialogDescription>
-              A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner
-              pods and repos.
+              {github
+                ? "Self-hosted runners on any machine, without Kubernetes. Pitwall reads them and their jobs from GitHub, so there is nothing to set up on the machines."
+                : "A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
+            <div className="grid gap-1.5">
+              <Label id="t-source">Runners</Label>
+              <ToggleGroup
+                type="single"
+                variant="outline"
+                aria-labelledby="t-source"
+                value={draft.source}
+                onValueChange={(v) => v && edit({ source: v as Draft["source"] })}
+                className="w-full"
+              >
+                <ToggleGroupItem value="ssh" className="flex-1">
+                  Kubernetes (ARC)
+                </ToggleGroupItem>
+                <ToggleGroupItem value="github" className="flex-1">
+                  Any machine
+                </ToggleGroupItem>
+              </ToggleGroup>
+            </div>
             <Field
               id="t-name"
               name="Name"
@@ -137,16 +167,29 @@ function TargetDialog() {
               hint="What to call it in Pitwall."
               spellCheck
             />
-            <Field
-              id="t-hosts"
-              name="SSH hosts"
-              className="font-mono text-[13px]"
-              value={draft.hosts}
-              onChange={(e) => edit({ hosts: e.target.value })}
-              placeholder="my-pi.local, my-pi"
-              error={errors.hosts}
-              hint="Aliases from ~/.ssh/config or host names, tried in order. Use the cluster's control-plane host."
-            />
+            {github ? (
+              <Field
+                id="t-repos"
+                name="Repos"
+                className="font-mono text-[13px]"
+                value={draft.repos}
+                onChange={(e) => edit({ repos: e.target.value })}
+                placeholder="octo-org/app, octo-org/api"
+                error={errors.repos}
+                hint="owner/name of each repo whose jobs run on these runners, separated by commas."
+              />
+            ) : (
+              <Field
+                id="t-hosts"
+                name="SSH hosts"
+                className="font-mono text-[13px]"
+                value={draft.hosts}
+                onChange={(e) => edit({ hosts: e.target.value })}
+                placeholder="my-pi.local, my-pi"
+                error={errors.hosts}
+                hint="Aliases from ~/.ssh/config or host names, tried in order. Use the cluster's control-plane host."
+              />
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <Field
                 id="t-label"
@@ -154,7 +197,7 @@ function TargetDialog() {
                 className="font-mono text-[13px]"
                 value={draft.label}
                 onChange={(e) => edit({ label: e.target.value })}
-                placeholder="pi-k3s"
+                placeholder={github ? "self-hosted" : "pi-k3s"}
                 error={errors.label}
                 hint={
                   <>
@@ -164,7 +207,7 @@ function TargetDialog() {
               />
               <Field
                 id="t-slots"
-                name="Bays per node"
+                name={github ? "Bays" : "Bays per node"}
                 type="number"
                 min={1}
                 max={32}
@@ -172,7 +215,11 @@ function TargetDialog() {
                 onChange={(e) => edit({ slotsPerNode: e.target.value })}
                 placeholder="Auto"
                 error={errors.slotsPerNode}
-                hint="Leave empty to size from each node's CPU."
+                hint={
+                  github
+                    ? "Leave empty: one per runner GitHub lists. Set it for org runners it doesn't list to you."
+                    : "Leave empty to size from each node's CPU."
+                }
               />
             </div>
             {errors._ && <p className="text-sm text-fail-ink">{errors._}</p>}
@@ -215,9 +262,15 @@ function TargetRow({
       : live.ok
         ? { text: "Connected", pill: "border-pass/30 bg-pass/10 text-pass-ink", dot: "bg-pass" }
         : { text: "Can't reach it", pill: "border-fail/30 bg-fail/10 text-fail-ink", dot: "bg-fail" };
+  const runners = live?.nodes.filter((n) => n.runner).length ?? 0;
+  const bays = `${live?.slots} bay${live?.slots === 1 ? "" : "s"}`;
   const size =
     t.enabled && live?.ok
-      ? `${nodes} node${nodes === 1 ? "" : "s"} · ${live.slots} bay${live.slots === 1 ? "" : "s"}`
+      ? t.source === "github"
+        ? runners
+          ? `${runners} runner${runners === 1 ? "" : "s"} · ${bays}`
+          : bays
+        : `${nodes} node${nodes === 1 ? "" : "s"} · ${bays}`
       : null;
   return (
     <li className="grid gap-2 border-t px-5 py-4 first:border-t-0">
@@ -247,7 +300,7 @@ function TargetRow({
             {size && <span className="text-xs text-muted-foreground tabular-nums">{size}</span>}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {t.hosts.map((h) => (
+            {(t.source === "github" ? (t.repos ?? []) : t.hosts).map((h) => (
               <Badge key={h} variant="outline" className="font-mono font-normal text-muted-foreground">
                 {h}
               </Badge>
@@ -255,7 +308,11 @@ function TargetRow({
           </div>
           <div className="mt-1.5 text-xs text-muted-foreground">
             runs-on <span className="font-mono text-foreground/80">{t.label}</span> ·{" "}
-            {t.slotsPerNode ? `${t.slotsPerNode} bays per node` : "bays sized automatically"}
+            {t.source === "github"
+              ? "runners from GitHub"
+              : t.slotsPerNode
+                ? `${t.slotsPerNode} bays per node`
+                : "bays sized automatically"}
           </div>
         </div>
         <Switch

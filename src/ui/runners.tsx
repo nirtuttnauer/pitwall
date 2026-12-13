@@ -30,8 +30,8 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
   const temp = Number.isFinite(v?.tempMilliC) ? (v?.tempMilliC ?? NaN) / 1000 : NaN;
   const facts = [
     n.arch,
-    `${Math.round(n.cpuM / 1000)} cores`,
-    `${(n.mem / 2 ** 30).toFixed(0)} GB`,
+    Number.isFinite(n.cpuM) && `${Math.round(n.cpuM / 1000)} cores`,
+    Number.isFinite(n.mem) && `${(n.mem / 2 ** 30).toFixed(0)} GB`,
     n.control && "control plane",
     v && `load ${v.load.toFixed(1)}`,
     Number.isFinite(temp) && `${Math.round(temp)}°C`,
@@ -58,10 +58,16 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
       {named && (
         <div className="truncate font-mono">
           {n.name}
-          {!n.ready ? <span className="text-fail-ink"> · not ready</span> : !n.schedulable ? " · cordoned" : ""}
+          {!n.ready ? (
+            <span className="text-fail-ink"> · {n.runner ? "offline" : "not ready"}</span>
+          ) : !n.schedulable ? (
+            " · cordoned"
+          ) : (
+            ""
+          )}
         </div>
       )}
-      {!named && !n.ready && <div className="text-fail-ink">not ready</div>}
+      {!named && !n.ready && <div className="text-fail-ink">{n.runner ? "offline" : "not ready"}</div>}
       {u && (
         <div className="grid gap-0.5">
           {cell(
@@ -108,7 +114,7 @@ function NodeHeader({ n, target }: { n: NodeInfo; target: string }) {
       <h3 className="truncate font-mono text-[13.5px] font-semibold">{n.name}</h3>
       <span className="flex min-w-0 flex-wrap gap-x-1.5 font-mono text-[11.5px] text-muted-foreground">
         {!n.ready ? (
-          <span className="font-medium text-fail-ink">not ready</span>
+          <span className="font-medium text-fail-ink">{n.runner ? "offline" : "not ready"}</span>
         ) : !n.schedulable ? (
           <span className="font-medium text-fail-ink">cordoned</span>
         ) : (
@@ -671,8 +677,8 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
         <CardHeader>
           <CardTitle>Add a runner target to get started</CardTitle>
           <CardDescription className="max-w-prose">
-            A target is a Kubernetes cluster running Actions Runner Controller, reached over SSH. Pitwall reads its
-            nodes, runner pods and repos from there.
+            A target is a Kubernetes cluster running Actions Runner Controller, reached over SSH, or plain self-hosted
+            runners on any machine, read from GitHub. Pitwall finds their runners and jobs from there.
           </CardDescription>
         </CardHeader>
         <CardFooter>
@@ -689,7 +695,7 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
             <div className="flex flex-wrap items-baseline gap-2.5 text-xs text-muted-foreground">
               <h3 className="text-[15px] font-semibold text-foreground">{T.name}</h3>
               <Badge variant="outline" className="font-mono font-normal">
-                {T.host ?? T.hosts[0]}
+                {T.source === "github" ? "GitHub runners" : (T.host ?? T.hosts[0])}
               </Badge>
               <span>
                 runs-on: <span className="font-mono">{T.label}</span>

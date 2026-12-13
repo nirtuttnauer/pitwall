@@ -14,6 +14,13 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Plain self-hosted runners, no Kubernetes.** A target can now be **Any machine**: runners
+  installed straight on a Mac, Linux, Windows or Pi host, read from GitHub for the repos you
+  list, with no SSH, kubectl or Actions Runner Controller. Each runner is a node with one bay,
+  running jobs sit in the runner GitHub names, and offline runners show as such. Runners GitHub
+  doesn't list to you (org runners, no admin rights) fall back to one node of **Bays** bays.
+  Targets gain `source` (`"ssh"` or `"github"`) and `repos`; older configs read as `"ssh"`. The
+  terminal UI and CLI load these targets' jobs. See `docs/plain-runners.md`.
 - **Right-size runners.** Insights compares each repo's runner pod request (CPU and memory,
   read from its scale set) with what its jobs really used over the last 14 days, flags requests
   that are too big (wasted bays) or too small (contention, eviction), suggests a request with

@@ -2,11 +2,16 @@
 // the Tauri side re-checks hosts and labels in Rust before running anything.
 //
 // A target is one Kubernetes cluster reached over SSH:
-//   { id, name, hosts: ["ssh-alias", "fallback"], label: "runs-on label", slotsPerNode: null | n, enabled }
+//   { id, name, source: "ssh", hosts: ["ssh-alias", "fallback"], label: "runs-on label", slotsPerNode: null | n, enabled }
+// or plain self-hosted runners (no Kubernetes), read from GitHub's runner list for the repos named:
+//   { id, name, source: "github", repos: ["owner/name"], label, slotsPerNode, enabled }
 
 // SSH destinations: alias, host name or user@host. Never starts with "-", so it can't be read as an ssh option.
 const HOST = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+// owner/name, each part a plain GitHub name (safe in an API path).
+const REPO = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+export const MAX_REPOS = 50;
 
 export const emptyConfig = () => ({ targets: [] });
 
@@ -14,7 +19,9 @@ export function newTarget() {
   return {
     id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
     name: "",
+    source: "ssh",
     hosts: [],
+    repos: [],
     label: "",
     slotsPerNode: null,
     enabled: true,
@@ -27,15 +34,21 @@ export function validateConfig(input) {
   const targets = Array.isArray(input?.targets) ? input.targets : [];
   const seen = new Set();
   const clean = targets.map((t, i) => {
-    const hosts = (Array.isArray(t.hosts) ? t.hosts : String(t.hosts ?? "").split(","))
-      .map((h) => String(h).trim())
-      .filter(Boolean);
+    const source = t.source === "github" ? "github" : "ssh";
+    const list = (v) =>
+      (Array.isArray(v) ? v : String(v ?? "").split(",")).map((h) => String(h).trim()).filter(Boolean);
+    // A GitHub target has no SSH hosts, and an SSH target finds its repos on the cluster.
+    const hosts = source === "ssh" ? list(t.hosts) : [];
+    const repos =
+      source === "github" ? [...new Set(list(t.repos).map((r) => r.replace(/^https:\/\/github\.com\//, "")))] : [];
     const out = {
       id: /^[A-Za-z0-9_-]{1,40}$/.test(t.id ?? "") && !seen.has(t.id) ? t.id : newTarget().id,
       name: String(t.name ?? "")
         .trim()
         .slice(0, 40),
+      source,
       hosts,
+      repos,
       label: String(t.label ?? "").trim(),
       slotsPerNode:
         t.slotsPerNode === null || t.slotsPerNode === "" || t.slotsPerNode === undefined
@@ -45,7 +58,12 @@ export function validateConfig(input) {
     };
     seen.add(out.id);
     if (!out.name) errors[`${i}.name`] = "Give it a name.";
-    if (!hosts.length) errors[`${i}.hosts`] = "Add at least one SSH host.";
+    if (source === "github") {
+      if (!repos.length) errors[`${i}.repos`] = "Add at least one repo, like octo-org/app.";
+      else if (repos.length > MAX_REPOS) errors[`${i}.repos`] = `Up to ${MAX_REPOS} repos.`;
+      else if (!repos.every((r) => REPO.test(r) && !r.endsWith(".git")))
+        errors[`${i}.repos`] = "Use owner/name, like octo-org/app, separated by commas.";
+    } else if (!hosts.length) errors[`${i}.hosts`] = "Add at least one SSH host.";
     else if (hosts.length > 4) errors[`${i}.hosts`] = "Up to 4 hosts.";
     else if (!hosts.every((h) => HOST.test(h)))
       errors[`${i}.hosts`] = "Use SSH aliases or host names, like my-pi or me@my-pi.local.";
@@ -62,3 +80,4 @@ export function validateConfig(input) {
 }
 
 export const isValidHost = (h) => HOST.test(h);
+export const isValidRepo = (r) => REPO.test(r) && !r.endsWith(".git");

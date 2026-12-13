@@ -11,6 +11,8 @@ export function runnerPodFor(state, jobId) {
     .find((j) => j.id === jobId);
   if (!job) throw new Error("Unknown job.");
   if (job.status !== "in_progress" || !job.runner) throw new Error("That job isn't running on a runner right now.");
+  if (state.targets.find((t) => t.id === job.targetId)?.source === "github")
+    throw new Error("Live logs come from Kubernetes runner pods. This job's log shows once it finishes.");
   for (const t of state.targets) {
     const pod = t.pods.find((p) => p.name === job.runner);
     if (!pod) continue;
