@@ -324,6 +324,14 @@ plain lines for a 20x4 LCD. It answers this machine only, unless you set
 `PITWALL_DISPLAY_TOKEN`; then a device on your network can read that one route (and no other)
 with the token. [docs/display.md](docs/display.md) has the format and a MicroPython example.
 
+**In Prometheus and Grafana.** The browser version also serves `/metrics` in Prometheus' text
+format: bays, the queue and how long it has waited, stuck runners, whether main is failing per
+repo, the hosts' temperature and load, and counters and histograms of finished jobs, their run
+times and waits. Scrape it with Prometheus, VictoriaMetrics or the OpenTelemetry Collector and
+alert on it with Alertmanager. It answers this machine only, unless you set
+`PITWALL_METRICS_TOKEN`. [docs/metrics.md](docs/metrics.md) lists the metrics, with example
+alert rules.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.

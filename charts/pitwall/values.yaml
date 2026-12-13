@@ -35,6 +35,10 @@ extraHosts: []
 # Lets a desk display on your network read /api/display with this token (PITWALL_DISPLAY_TOKEN).
 displayToken: ""
 
+# Lets Prometheus (or another scraper) read /metrics with this token as a Bearer header
+# (PITWALL_METRICS_TOKEN). Without it, /metrics answers only the pod itself.
+metricsToken: ""
+
 # Turn off the check for newer Pitwall releases (PITWALL_NO_UPDATE_CHECK).
 disableUpdateCheck: false
 

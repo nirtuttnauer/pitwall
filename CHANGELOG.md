@@ -14,6 +14,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Prometheus metrics.** The browser version serves `/metrics` in Prometheus' text format, for
+  Prometheus, VictoriaMetrics, Grafana and the OpenTelemetry Collector: bays, the queue, stuck
+  runners, main failing per repo, the hosts' vitals, and counters and histograms of finished
+  jobs. Local only unless `PITWALL_METRICS_TOKEN` is set; `PITWALL_METRICS_PORT` serves it alone
+  on a second port. The Helm chart takes `metricsToken`. See `docs/metrics.md`.
 - **A Helm chart.** `helm install pitwall oci://ghcr.io/nirtuttnauer/charts/pitwall` runs the
   browser version inside the cluster it watches, next to Actions Runner Controller. It reads the
   cluster with a read-only service account (live logs add exec in the runner namespace only),

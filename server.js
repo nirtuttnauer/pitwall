@@ -22,6 +22,7 @@ import { displaySummary, displayText } from "./src/display.js";
 import { healthLines, healthSince, parseHealth, pruneHealth } from "./src/health.js";
 import { parseLines, prune, toLines } from "./src/history.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
+import { CONTENT_TYPE as METRICS_TYPE, prometheusText } from "./src/metrics.js";
 import { isOwnHost, isOwnOrigin } from "./src/origin.js";
 import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
@@ -48,6 +49,12 @@ const DISPLAY_TOKEN = process.env.PITWALL_DISPLAY_TOKEN || "";
 // while the dashboard and its API stay on 127.0.0.1. Needs PITWALL_DISPLAY_TOKEN.
 const DISPLAY_PORT = process.env.PITWALL_DISPLAY_PORT;
 const DISPLAY_HOST = process.env.PITWALL_DISPLAY_HOST || "0.0.0.0";
+// /metrics in Prometheus' text format (src/metrics.js). Local only by default, like the API.
+// With PITWALL_METRICS_TOKEN a scraper elsewhere may read it ("Authorization: Bearer …");
+// PITWALL_METRICS_PORT opens a second listener that serves /metrics and nothing else.
+const METRICS_TOKEN = process.env.PITWALL_METRICS_TOKEN || "";
+const METRICS_PORT = process.env.PITWALL_METRICS_PORT;
+const METRICS_HOST = process.env.PITWALL_METRICS_HOST || "0.0.0.0";
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 
 const sshOpts = [
@@ -341,6 +348,23 @@ function displayTokenOk(req) {
   return timingSafeEqual(sha(given), sha(DISPLAY_TOKEN));
 }
 
+/** A request that carries the metrics token, when one is set. Header only: Prometheus sends it. */
+function metricsTokenOk(req) {
+  if (!METRICS_TOKEN) return false;
+  const given = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
+  return timingSafeEqual(sha(given), sha(METRICS_TOKEN));
+}
+
+/** /metrics: what the dashboard shows, for Prometheus, VictoriaMetrics or the OpenTelemetry Collector. */
+function sendMetrics(req, res) {
+  const now = Date.now();
+  const body = DEMO
+    ? prometheusText(demoState(now), now, demoHistory(now), { version: VERSION })
+    : prometheusText({ ...poller.state, now }, now, history, { version: VERSION });
+  res.writeHead(200, { ...SECURITY, "Content-Type": METRICS_TYPE, "Cache-Control": "no-store" });
+  return res.end(req.method === "HEAD" ? undefined : body);
+}
+
 /** /api/display: JSON by default, ?format=text for plain lines (?width=, ?max= to fit the panel). */
 function sendDisplay(req, res) {
   const q = new URL(req.url, "http://localhost").searchParams;
@@ -374,6 +398,21 @@ const server = createServer(async (req, res) => {
   // <script> tags from making this server call GitHub, gh or ssh for it: those send no Origin,
   // but browsers mark them cross-site.
   const port = server.address().port;
+  // /metrics: read-only. A scraper with the token may read it from anywhere this port reaches;
+  // without one it is held to the API's rule below (this machine, and no other website).
+  if (path === "/metrics") {
+    if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
+    if (metricsTokenOk(req)) return sendMetrics(req, res);
+    const site = req.headers["sec-fetch-site"];
+    if (
+      !isOwnHost(req.headers.host, port) ||
+      !isOwnOrigin(req.headers.origin, port) ||
+      site === "cross-site" ||
+      site === "same-site"
+    )
+      return json(res, 403, { error: "Forbidden" });
+    return sendMetrics(req, res);
+  }
   if (path.startsWith("/api/")) {
     const site = req.headers["sec-fetch-site"];
     if (
@@ -597,6 +636,23 @@ if (DISPLAY_PORT) {
     return sendDisplay(req, res);
   }).listen(Number(DISPLAY_PORT), DISPLAY_HOST, () =>
     console.log(`Desk display → port ${display.address().port}, /api/display only`),
+  );
+}
+
+// Scrapers: /metrics with the token, on its own port, and nothing else.
+if (METRICS_PORT) {
+  if (!METRICS_TOKEN) {
+    console.error("PITWALL_METRICS_PORT needs PITWALL_METRICS_TOKEN.");
+    process.exit(1);
+  }
+  const scrape = createServer((req, res) => {
+    const path = new URL(req.url, "http://localhost").pathname;
+    if (path !== "/metrics") return res.writeHead(404, SECURITY).end();
+    if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
+    if (!metricsTokenOk(req)) return json(res, 403, { error: "Forbidden" });
+    return sendMetrics(req, res);
+  }).listen(Number(METRICS_PORT), METRICS_HOST, () =>
+    console.log(`Metrics → port ${scrape.address().port}, /metrics only`),
   );
 }
 
