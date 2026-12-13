@@ -292,7 +292,7 @@ function Delta({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepInfo>
 }
 
 /** A quiet button that copies a shell command; the command itself is in its tooltip. */
-function CopyCommand({ text, label }: { text: string; label: string }) {
+export function CopyCommand({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <Tooltip>

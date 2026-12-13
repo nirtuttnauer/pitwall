@@ -679,3 +679,87 @@ test("plain runners GitHub won't list (no admin rights, or org runners): one nod
     [["Pi", true, undefined]],
   );
 });
+test("plain runners: says what listing each repo found, instead of dropping refusals", async () => {
+  const runnersPath = (full) => `/repos/${full}/actions/runners?per_page=100`;
+  const runner = (id, name, labels) => ({
+    id,
+    name,
+    os: "Linux",
+    status: "online",
+    labels: labels.map((l) => ({ name: l })),
+  });
+  const refuse = (status) => (res) => res(status, { message: "nope" }, { "x-ratelimit-remaining": "4000" });
+  const { poller } = setup({
+    config: {
+      targets: [
+        target({
+          source: "github",
+          hosts: [],
+          repos: ["acme/app", "acme/locked", "acme/gone", "acme/other"],
+          label: "mini",
+        }),
+      ],
+    },
+    routes: {
+      [runnersPath("acme/app")]: { runners: [runner(1, "mini-1", ["self-hosted", "mini"])] },
+      [runnersPath("acme/locked")]: refuse(403),
+      // acme/gone has no route: GitHub answers 404
+      [runnersPath("acme/other")]: { runners: [runner(2, "box", ["self-hosted", "linux"])] },
+      [runsPath("acme/app")]: { workflow_runs: [] },
+      [runsPath("acme/locked")]: { workflow_runs: [] },
+      [runsPath("acme/other")]: { workflow_runs: [] },
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.deepEqual(
+    t.access.map((a) => [a.repo, a.status, a.runners]),
+    [
+      ["acme/app", "ok", 1],
+      ["acme/locked", "no-admin", 0],
+      ["acme/gone", "not-found", 0],
+      ["acme/other", "no-matching-runners", 0],
+    ],
+  );
+  assert.deepEqual(t.access[3].labels, ["linux", "self-hosted"]);
+  // The runners that were found still show.
+  assert.deepEqual(
+    t.nodes.map((n) => n.name),
+    ["mini-1"],
+  );
+});
+
+test("plain runners: a rate limit keeps the last runners and what each repo found", async () => {
+  const runnersPath = (full) => `/repos/${full}/actions/runners?per_page=100`;
+  const clock = { t: T0 };
+  let limited = false;
+  const { poller } = setup({
+    clock,
+    config: { targets: [target({ source: "github", hosts: [], repos: ["acme/app"], label: "mini" })] },
+    routes: {
+      [runnersPath("acme/app")]: (res) =>
+        limited
+          ? res(
+              403,
+              { message: "rate limit" },
+              { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String((T0 + 3600_000) / 1000) },
+            )
+          : res(200, { runners: [{ id: 1, name: "mini-1", status: "online", labels: [{ name: "mini" }] }] }, {}),
+      [runsPath("acme/app")]: { workflow_runs: [] },
+    },
+  });
+  await poller.pollOnce();
+  limited = true;
+  clock.t += 60_000;
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.deepEqual(
+    t.nodes.map((n) => n.name),
+    ["mini-1"],
+  );
+  assert.deepEqual(
+    t.access.map((a) => [a.repo, a.status]),
+    [["acme/app", "ok"]],
+  );
+});

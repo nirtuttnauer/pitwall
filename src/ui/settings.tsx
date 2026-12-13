@@ -21,7 +21,9 @@ import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
 import { ExtLink, Section } from "./bits";
 import { HostRunnerSection } from "./host-runner";
+import { accessFix } from "./logic";
 import { PluginSlot, useLoadedPlugins } from "./plugins";
+import { CopyCommand } from "./runners";
 import {
   checkNow,
   installUpdate,
@@ -273,6 +275,14 @@ function TargetRow({
           : bays
         : `${nodes} node${nodes === 1 ? "" : "s"} · ${bays}`
       : null;
+  // The repos GitHub wouldn't list runners for, each with what to do about it.
+  const problems =
+    t.enabled && t.source === "github"
+      ? (live?.access ?? []).flatMap((a) => {
+          const fix = accessFix(a, t.label);
+          return fix ? [{ repo: a.repo, ...fix }] : [];
+        })
+      : [];
   return (
     <li className="grid gap-2 border-t px-5 py-4 first:border-t-0">
       <div className="flex items-center gap-3.5">
@@ -315,6 +325,21 @@ function TargetRow({
                 ? `${t.slotsPerNode} bays per node`
                 : "bays sized automatically"}
           </div>
+          {problems.length > 0 && (
+            <ul className="mt-2.5 grid gap-2">
+              {problems.map((p) => (
+                <li key={p.repo} className="flex items-start gap-2 text-xs leading-snug">
+                  <i aria-hidden="true" className="mt-1 size-1.5 shrink-0 rounded-full bg-run" />
+                  <div className="min-w-0 flex-1">
+                    <span className="font-mono text-foreground/80">{p.repo}</span>
+                    <span className="font-medium text-run-ink"> · {p.title}.</span>{" "}
+                    <span className="text-muted-foreground">{p.fix}</span>
+                  </div>
+                  {p.command && <CopyCommand text={p.command} label="Copy command" />}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
         <Switch
           checked={t.enabled}
