@@ -119,6 +119,8 @@ export interface NodeInfo {
   cpuM: number;
   mem: number;
   control?: boolean;
+  /** A plain self-hosted runner (a GitHub target): one bay, ready means online. */
+  runner?: boolean;
   ready: boolean;
   schedulable: boolean;
   usage?: Usage;
@@ -177,6 +179,8 @@ export interface Target {
   name: string;
   host?: string;
   hosts: string[];
+  /** "github": plain self-hosted runners read from GitHub, with no cluster or SSH. */
+  source?: "ssh" | "github";
   label: string;
   ok: boolean;
   error?: string;
@@ -291,7 +295,11 @@ export interface RepoChange {
 export interface TargetConfig {
   id: string;
   name: string;
+  /** Missing in configs written before plain runners: "ssh". */
+  source?: "ssh" | "github";
   hosts: string[];
+  /** owner/name, for a "github" target. */
+  repos?: string[];
   label: string;
   slotsPerNode: number | null;
   enabled: boolean;

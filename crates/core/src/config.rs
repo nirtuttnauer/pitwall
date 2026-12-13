@@ -9,10 +9,47 @@ use std::path::{Path, PathBuf};
 pub struct Target {
     pub id: String,
     pub name: String,
+    /// "ssh": a Kubernetes cluster reached over SSH. "github": plain self-hosted runners, read
+    /// from GitHub for the repos listed (no SSH). Configs from before it are "ssh".
+    #[serde(default = "ssh")]
+    pub source: String,
+    #[serde(default)]
     pub hosts: Vec<String>,
+    /// owner/name of each repo a "github" target watches.
+    #[serde(default)]
+    pub repos: Vec<String>,
     pub label: String,
     pub slots_per_node: Option<u32>,
     pub enabled: bool,
+}
+
+fn ssh() -> String {
+    "ssh".into()
+}
+
+impl Target {
+    /// Plain runners read from GitHub, with no cluster to reach.
+    pub fn is_github(&self) -> bool {
+        self.source == "github"
+    }
+}
+
+/// A GitHub owner or repo name: letters, digits, '.', '_' and '-', not starting with '.' or '-'.
+fn valid_slug(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && !s.ends_with(".git")
+        && s.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
+/// owner/name.
+pub fn valid_repo(r: &str) -> bool {
+    r.split_once('/')
+        .is_some_and(|(o, n)| valid_slug(o) && valid_slug(n))
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -35,7 +72,16 @@ pub fn validate(config: &Config) -> Result<(), String> {
         if t.name.trim().is_empty() || t.name.len() > 40 {
             return Err("Each target needs a name of up to 40 characters.".into());
         }
-        if !valid_hosts(&t.hosts) {
+        if t.is_github() {
+            if !t.hosts.is_empty() {
+                return Err(format!("{}: a GitHub target has no SSH hosts.", t.name));
+            }
+            if t.repos.is_empty() || t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r)) {
+                return Err(format!("{}: repos must be 1–50 owner/name pairs.", t.name));
+            }
+        } else if t.source != "ssh" {
+            return Err(format!("{}: unknown source {:?}.", t.name, t.source));
+        } else if !valid_hosts(&t.hosts) {
             return Err(format!(
                 "{}: hosts must be 1–4 SSH aliases or host names.",
                 t.name
@@ -118,6 +164,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repos() {
+        assert!(valid_repo("octo-org/app.js") && valid_repo("me/_x"));
+        assert!(
+            !valid_repo("octo")
+                && !valid_repo("a/b/c")
+                && !valid_repo("-a/b")
+                && !valid_repo("a/b.git")
+        );
+    }
+
+    #[test]
     fn labels() {
         assert!(valid_label("pi-k3s"));
         assert!(!valid_label("-x") && !valid_label("a b") && !valid_label(""));
@@ -135,7 +192,18 @@ mod tests {
         .unwrap();
         save(&path, &c).unwrap();
         assert_eq!(load(&path).unwrap().targets[0].name, "garage");
+        assert_eq!(c.targets[0].source, "ssh"); // written before plain runners
         c.targets[0].hosts = vec!["-oProxyCommand=x".into()];
+        assert!(save(&path, &c).is_err());
+        // Plain runners from GitHub: repos instead of hosts, and the fields survive a save.
+        c.targets[0].source = "github".into();
+        c.targets[0].hosts = vec![];
+        c.targets[0].repos = vec!["octo-org/app".into()];
+        save(&path, &c).unwrap();
+        assert_eq!(load(&path).unwrap().targets[0].repos, ["octo-org/app"]);
+        c.targets[0].repos = vec!["octo-org/app; rm".into()];
+        assert!(save(&path, &c).is_err());
+        c.targets[0].repos = vec![];
         assert!(save(&path, &c).is_err());
         std::fs::write(&path, "{nope").unwrap();
         assert!(load(&path).is_err());

@@ -615,3 +615,67 @@ test("each scale set's runner request: pod-level, else the sum of its containers
   ]);
   assert.equal(t.runnerCpuM, 1200);
 });
+
+test("plain runners: read from GitHub's runner list, one bay each, no SSH", async () => {
+  const runnersPath = (full) => `/repos/${full}/actions/runners?per_page=100`;
+  const runner = (id, name, status, labels = ["self-hosted", "mini"]) => ({
+    id,
+    name,
+    os: "macOS",
+    status,
+    busy: false,
+    labels: labels.map((l) => ({ name: l })),
+  });
+  const { poller, gh } = setup({
+    config: {
+      targets: [target({ source: "github", hosts: [], repos: ["acme/app", "acme/api"], label: "mini" })],
+    },
+    snap: () => {
+      throw new Error("no SSH for a GitHub target");
+    },
+    routes: {
+      [runnersPath("acme/app")]: {
+        runners: [runner(2, "mini-2", "offline"), runner(1, "mini-1", "online"), runner(3, "other", "online", ["x"])],
+      },
+      // The same runner can serve two repos only at org level, but a repo it is listed under twice counts once.
+      [runnersPath("acme/api")]: { runners: [runner(1, "mini-1", "online")] },
+      [runsPath("acme/app")]: { workflow_runs: [apiRun(10, "in_progress")] },
+      [jobsPath("acme/app", 10)]: {
+        jobs: [apiJob(100, { labels: ["mini"], status: "in_progress", runner: "mini-1" })],
+      },
+      [runsPath("acme/api")]: { workflow_runs: [] },
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.equal(t.source, "github");
+  assert.deepEqual(
+    t.repos.map((r) => `${r.owner}/${r.name}`),
+    ["acme/app", "acme/api"],
+  );
+  assert.deepEqual(
+    t.nodes.map((n) => [n.name, n.ready, n.slotsFixed, n.arch]),
+    [
+      ["mini-1", true, 1, "macOS"],
+      ["mini-2", false, 1, "macOS"],
+    ],
+  );
+  assert.deepEqual(t.pods, []);
+  assert.equal(poller.state.jobs["acme/app"][0].targetId, "t1");
+  assert.ok(!gh.calls.some((c) => c.path.includes("/orgs/")));
+});
+
+test("plain runners GitHub won't list (no admin rights, or org runners): one node of the set bays", async () => {
+  const { poller } = setup({
+    config: { targets: [target({ source: "github", hosts: [], repos: ["acme/app"], label: "mini", slotsPerNode: 3 })] },
+    routes: { [runsPath("acme/app")]: { workflow_runs: [] } }, // the runners list answers 404
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.deepEqual(
+    t.nodes.map((n) => [n.name, n.ready, n.slotsFixed]),
+    [["Pi", true, undefined]],
+  );
+});

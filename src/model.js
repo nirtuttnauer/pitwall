@@ -52,6 +52,7 @@ export const runMs = (j) => t(j.completedAt) - t(j.startedAt);
 /** Bays a node offers: the target's override, else how many runner requests fit in ~95% of its CPU. */
 function nodeSlots(target, node) {
   if (!node.ready || !node.schedulable) return 0;
+  if (node.slotsFixed) return node.slotsFixed; // a plain runner: one job at a time
   if (target.slotsPerNode) return target.slotsPerNode;
   return target.runnerCpuM > 0 ? Math.max(1, Math.floor((node.cpuM * 0.95) / target.runnerCpuM)) : 1;
 }
@@ -163,7 +164,11 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
     // Running jobs GitHub knows about but whose pod we didn't see: put them where there's room.
     for (const j of running) {
       if (nodes.some((n) => n.occupants.some((o) => o.job?.id === j.id))) continue;
-      const n = nodes.find((x) => x.occupants.length < x.slots) ?? nodes[0];
+      // A plain runner is its own node: the job goes in the runner GitHub says it's on.
+      const n =
+        nodes.find((x) => x.runner && x.name === j.runner) ??
+        nodes.find((x) => x.occupants.length < x.slots) ??
+        nodes[0];
       n?.occupants.push({ job: j });
     }
     for (const n of nodes) {

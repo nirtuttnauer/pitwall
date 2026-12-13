@@ -10,7 +10,9 @@ test("accepts a normal target and tidies it", () => {
   assert.deepEqual(config.targets[0], {
     id: "pi",
     name: "Pi",
+    source: "ssh",
     hosts: ["my-pi.local", "my-pi"],
+    repos: [],
     label: "pi-k3s",
     slotsPerNode: null,
     enabled: true,
@@ -67,4 +69,31 @@ test("garbage input becomes an empty config", () => {
   assert.deepEqual(validateConfig(null).config, { targets: [] });
   assert.deepEqual(validateConfig({ targets: "nope" }).config, { targets: [] });
   assert.match(newTarget().id, /^[A-Za-z0-9_-]{1,40}$/);
+});
+
+test("plain runners from GitHub: repos instead of SSH hosts", () => {
+  const ok = validateConfig({
+    targets: [
+      {
+        name: "Mac mini",
+        source: "github",
+        hosts: ["ignored"],
+        repos: "octo-org/app, https://github.com/octo-org/api, octo-org/app",
+        label: "self-hosted",
+      },
+    ],
+  });
+  assert.deepEqual(ok.errors, {});
+  assert.equal(ok.config.targets[0].source, "github");
+  assert.deepEqual(ok.config.targets[0].hosts, []);
+  assert.deepEqual(ok.config.targets[0].repos, ["octo-org/app", "octo-org/api"]);
+  const errs = (repos) =>
+    validateConfig({ targets: [{ name: "x", label: "l", source: "github", repos }] }).errors["0.repos"];
+  assert.ok(errs([]));
+  assert.ok(errs(["octo-org"]));
+  assert.ok(errs(["octo-org/app; rm -rf /"]));
+  assert.ok(errs(["../x/y"]));
+  assert.ok(errs(Array.from({ length: 51 }, (_, i) => `o/r${i}`)));
+  // An unknown source is an SSH target, which still needs its hosts.
+  assert.ok(validateConfig({ targets: [{ name: "x", label: "l", source: "ftp" }] }).errors["0.hosts"]);
 });

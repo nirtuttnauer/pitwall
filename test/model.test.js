@@ -127,6 +127,30 @@ test("a running job with no visible pod still takes a bay", () => {
   assert.equal(m.targets[0].nodes[0].busy, 1);
 });
 
+test("plain runners: one bay each, a job in the runner GitHub names, offline runners offer none", () => {
+  const runner = (name, over = {}) =>
+    node(name, { cpuM: NaN, mem: NaN, arch: "Linux", runner: true, slotsFixed: 1, ...over });
+  const t = target({
+    source: "github",
+    hosts: [],
+    host: null,
+    slotsPerNode: 4, // only for a target whose runners GitHub doesn't list
+    runnerCpuM: NaN,
+    nodes: [runner("box-1"), runner("box-2"), runner("box-3", { ready: false })],
+  });
+  const m = buildModel(state([t], [running({ runner: "box-2" })]), NOW, HOUR6);
+  const nodes = m.targets[0].nodes;
+  assert.deepEqual(
+    nodes.map((n) => [n.name, n.slots, n.busy]),
+    [
+      ["box-1", 1, 0],
+      ["box-2", 1, 1],
+      ["box-3", 0, 0],
+    ],
+  );
+  assert.equal(m.targets[0].slots, 2);
+});
+
 test("queue is oldest first and each job takes the next bay to free up", () => {
   // Typical build takes 10 minutes (from history). One bay; a build started 4 minutes ago.
   const history = [job(), job()];

@@ -3,6 +3,7 @@
 // The caller supplies what differs between them:
 //   piSnapshot(hosts, { full }) -> { host, stdout }  a target's cluster snapshot (throws with a readable
 //                        message); full: false may leave out the scale sets and node list
+//                        (targets with source "github" have no cluster: their runners come from GitHub)
 //   ghToken()         -> string            a GitHub token (from `gh auth token`)
 //   getConfig()       -> { targets }       the targets to watch (see config.js)
 
@@ -155,12 +156,21 @@ export function createPoller({
 
   // ---------- Targets ----------
 
+  /** A GitHub target's repos, from its config: they serve no scale sets to read them from. */
+  const configRepos = (t) =>
+    (t.repos ?? []).map((full) => {
+      const [owner, name] = full.split("/");
+      return { owner, name, url: `https://github.com/${owner}/${name}` };
+    });
+
   function blankTarget(t) {
+    const github = t.source === "github";
     return {
       id: t.id,
       name: t.name,
+      source: github ? "github" : "ssh",
       label: t.label,
-      hosts: t.hosts,
+      hosts: github ? [] : t.hosts,
       slotsPerNode: t.slotsPerNode,
       ok: false,
       error: null,
@@ -173,7 +183,7 @@ export function createPoller({
       vitals: null,
       runnerCpuM: NaN,
       runnerRequests: [],
-      repos: cache[t.id] ?? [],
+      repos: github ? configRepos(t) : (cache[t.id] ?? []),
     };
   }
 
@@ -181,7 +191,11 @@ export function createPoller({
     const enabled = (getConfig()?.targets ?? []).filter((t) => t.enabled !== false);
     state.targets = enabled.map((t) => {
       const prev = state.targets.find((p) => p.id === t.id);
-      const same = prev && prev.hosts.join() === t.hosts.join();
+      const github = t.source === "github";
+      const same =
+        prev &&
+        prev.source === (github ? "github" : "ssh") &&
+        (github ? JSON.stringify(prev.repos) === JSON.stringify(configRepos(t)) : prev.hosts.join() === t.hosts.join());
       if (!same) shapes.delete(t.id);
       return same ? { ...prev, name: t.name, label: t.label, slotsPerNode: t.slotsPerNode } : blankTarget(t);
     });
@@ -300,6 +314,7 @@ export function createPoller({
     syncTargets();
     await Promise.all(
       state.targets.map(async (t) => {
+        if (t.source === "github") return pollRunners(t);
         const seq = (asked.get(t.id) ?? 0) + 1;
         asked.set(t.id, seq);
         t.askedAt = now();
@@ -345,6 +360,55 @@ export function createPoller({
       }
     }
     state.repos = [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  }
+
+  // ---------- Plain self-hosted runners (no Kubernetes) ----------
+
+  /**
+   * A GitHub target: its runners are whatever GitHub lists for its repos with its label, each
+   * one a node with one bay (a runner runs one job at a time). Listing runners needs admin
+   * rights on the repo, and org-level runners aren't in a repo's list; with none found, the
+   * target is one node of "Bays per node" bays (one when unset), filled from the jobs GitHub
+   * reports running there. No SSH, so no host vitals, live usage or live logs.
+   */
+  async function pollRunners(t) {
+    if (state.github.pausedUntil && now() < state.github.pausedUntil) return; // rate limited: keep the last list
+    t.askedAt = now();
+    try {
+      const lists = await limit(t.repos, 3, async (r) => {
+        try {
+          return (await gh(`/repos/${r.owner}/${r.name}/actions/runners?per_page=100`)).runners ?? [];
+        } catch (e) {
+          if (e instanceof RateLimited) throw e;
+          return []; // no admin rights there, or no such repo (its jobs say which)
+        }
+      });
+      const byId = new Map();
+      for (const r of lists.flat())
+        if ((r.labels ?? []).some((l) => l.name === t.label) && !byId.has(r.id)) byId.set(r.id, r);
+      const runners = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      const node = (name, extra) => ({
+        name,
+        cpuM: NaN,
+        mem: NaN,
+        ready: true,
+        control: false,
+        arch: undefined,
+        schedulable: true,
+        usage: null,
+        ...extra,
+      });
+      const nodes = runners.length
+        ? runners.map((r) => node(r.name, { ready: r.status === "online", arch: r.os, slotsFixed: 1, runner: true }))
+        : [node(t.name)];
+      Object.assign(t, { ok: true, error: null, checkedAt: now(), lastOkAt: now(), host: null, nodes, pods: [] });
+    } catch (e) {
+      // Rate limited: keep what was shown; the GitHub status explains the pause.
+      t.checkedAt = now();
+      if (!(e instanceof RateLimited)) Object.assign(t, { ok: false, error: String(e?.message ?? e) });
+    } finally {
+      t.askedAt = null;
+    }
   }
 
   // ---------- GitHub ----------

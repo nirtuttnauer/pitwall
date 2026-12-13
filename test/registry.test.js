@@ -27,6 +27,17 @@ test("repo names: plain GitHub names only, nothing a shell would read", () => {
     assert.ok(!isSlug(bad), String(bad));
 });
 
+test("plain runners from GitHub get no runners from here", () => {
+  const conf = {
+    targets: [{ id: "gh", name: "Mini", source: "github", repos: ["acme/app"], label: "mini", hosts: [] }],
+  };
+  const live = { targets: [{ id: "gh", source: "github", repos: [] }] };
+  assert.throws(
+    () => checkRepoChange(live, conf, { op: "add", targetId: "gh", owner: "acme", repo: "web" }),
+    /register runners on GitHub/,
+  );
+});
+
 test("a change must name a configured target, plain names, and fit what's there", () => {
   const ok = checkRepoChange(state, config, { op: "add", targetId: "pi", owner: "acme", repo: "web" });
   assert.deepEqual(ok, { op: "add", owner: "acme", repo: "web", hosts: ["tuttnpi"], label: "pi-k3s" });

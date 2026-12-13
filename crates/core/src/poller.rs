@@ -323,6 +323,19 @@ struct Shape {
 }
 
 fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>) -> TargetState {
+    // Plain runners: the repos come from the config, as there are no scale sets to read.
+    let configured = || {
+        t.repos
+            .iter()
+            .filter_map(|r| r.split_once('/'))
+            .map(|(owner, name)| Repo {
+                owner: owner.into(),
+                name: name.into(),
+                url: format!("https://github.com/{owner}/{name}"),
+                target_ids: vec![],
+            })
+            .collect()
+    };
     TargetState {
         id: t.id.clone(),
         name: t.name.clone(),
@@ -338,7 +351,11 @@ fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>) -> Target
         vitals: None,
         runner_cpu_m: f64::NAN,
         runner_requests: vec![],
-        repos: cached.cloned().unwrap_or_default(),
+        repos: if t.is_github() {
+            configured()
+        } else {
+            cached.cloned().unwrap_or_default()
+        },
     }
 }
 
@@ -718,7 +735,7 @@ impl Poller {
                 match state
                     .targets
                     .iter()
-                    .find(|p| p.id == t.id && p.hosts == t.hosts)
+                    .find(|p| p.id == t.id && p.hosts == t.hosts && !t.is_github())
                 {
                     Some(prev) => TargetState {
                         name: t.name.clone(),
@@ -741,9 +758,27 @@ impl Poller {
         };
         let now = now_ms();
         let full_every = self.settings.full_every.as_millis() as i64;
+        // Plain runners read from GitHub have no cluster to reach. Their jobs still load (their
+        // repos come from the config); the bays are drawn by the desktop app and browser version.
+        let github: HashSet<String> = self
+            .config
+            .targets
+            .iter()
+            .filter(|t| t.is_github())
+            .map(|t| t.id.clone())
+            .collect();
+        for t in targets.iter_mut().filter(|t| github.contains(&t.id)) {
+            t.ok = false;
+            t.error = Some(
+                "Runners read from GitHub show their jobs here; their bays are in the desktop app and browser version."
+                    .into(),
+            );
+            t.checked_at = Some(now_ms());
+        }
         let results: Vec<(String, SnapshotResult)> = std::thread::scope(|s| {
             let handles: Vec<_> = targets
                 .iter()
+                .filter(|t| !github.contains(&t.id))
                 .map(|t| {
                     let full = self
                         .shapes
@@ -1193,7 +1228,9 @@ mod tests {
         let cfg = crate::config::Target {
             id: "t".into(),
             name: "garage".into(),
+            source: "ssh".into(),
             hosts: vec!["pi".into()],
+            repos: vec![],
             label: "pi-k3s".into(),
             slots_per_node: None,
             enabled: true,

@@ -30,9 +30,10 @@
 </p>
 
 <p align="center">
-  See every job on your own Kubernetes runners as it runs: which bay it is in, which step<br>
+  See every job on your own runners as it runs: which bay it is in, which step<br>
   it is on, when it will finish, and what is waiting behind it.<br>
-  Built for a Raspberry Pi, works with any cluster running Actions Runner Controller.
+  Built for a Raspberry Pi, works with any cluster running Actions Runner Controller,<br>
+  and with plain self-hosted runners on any machine, no Kubernetes needed.
 </p>
 
 <p align="center">
@@ -157,6 +158,12 @@ step a minute. In the browser version, **Copy link** shares the exact moment.
 | `⌘ ,` (`Ctrl ,` off a Mac) | Settings |
 
 ## Set up
+
+**Runners without Kubernetes?** Runners installed straight on a Mac, Linux, Windows or Pi host
+need no setup on the machines: add a target in **Settings**, pick **Any machine**, and list the
+repos and the runners' `runs-on` label. Pitwall reads the runners and their jobs from GitHub.
+Host graphs and live logs need a cluster. [docs/plain-runners.md](docs/plain-runners.md) has
+the details.
 
 With a cluster, it is three steps:
 
