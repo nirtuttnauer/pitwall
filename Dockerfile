@@ -30,7 +30,8 @@ WORKDIR /app
 COPY --from=build /app/dist ./dist
 COPY package.json server.js pi-snapshot.sh pi-livelog.sh pi-repo.sh docker-entrypoint.sh ./
 COPY src ./src
-ENV HOST=0.0.0.0 PORT=4377 PITWALL_DATA=/data
+# HOST=0.0.0.0 is inside the container only; publish the port as 127.0.0.1:4377:4377.
+ENV HOST=0.0.0.0 PORT=4377 PITWALL_DATA=/data PITWALL_CONTAINER=1
 VOLUME /data
 EXPOSE 4377
 LABEL org.opencontainers.image.source="https://github.com/nirtuttnauer/pitwall" \

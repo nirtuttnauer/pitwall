@@ -57,6 +57,7 @@ test("hashed files are kept for good, compressed, and the page is rechecked", as
   assert.equal(html.headers.get("cache-control"), "no-cache");
   assert.equal(html.headers.get("x-frame-options"), "DENY");
   assert.equal(html.headers.get("x-content-type-options"), "nosniff");
+  assert.match(html.headers.get("content-security-policy"), /script-src 'self'/);
   const etag = html.headers.get("etag");
   assert.ok(etag);
   assert.equal(await status("/", { headers: { "If-None-Match": etag } }), 304);
@@ -183,6 +184,48 @@ test("with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and
     assert.equal((await get("/api/display?token=s3cret-desk", lan, "POST")).status, 403, "GET only");
     // And this machine's own page needs no token.
     assert.equal((await get("/api/display", { Host: `localhost:${port}` })).status, 200);
+  } finally {
+    srv.kill();
+  }
+});
+
+test("another site's tags can't make the API do work", async () => {
+  // <img src=http://localhost:4377/api/…> sends no Origin, but the browser marks it cross-site.
+  assert.equal(await status("/api/state", { headers: { "Sec-Fetch-Site": "cross-site" } }), 403);
+  assert.equal(await status("/api/repos/addable", { headers: { "Sec-Fetch-Site": "same-site" } }), 403);
+  assert.equal(await status("/api/state", { headers: { "Sec-Fetch-Site": "same-origin" } }), 200);
+});
+
+test("PITWALL_DISPLAY_PORT serves /api/display on its own port and nothing else", async () => {
+  const srv = spawn(process.execPath, ["server.js", "--demo"], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      PORT: "0",
+      PITWALL_DISPLAY_TOKEN: "s3cret-desk",
+      PITWALL_DISPLAY_PORT: "0",
+      PITWALL_DISPLAY_HOST: "127.0.0.1",
+    },
+  });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let out = "";
+      srv.stdout.on("data", (d) => {
+        out += d;
+        const m = out.match(/Desk display → port (\d+)/);
+        if (m) resolve(m[1]);
+      });
+      srv.on("exit", (code) => reject(new Error(`server exited ${code}`)));
+    });
+    const display = `http://127.0.0.1:${port}`;
+    const auth = { headers: { Authorization: "Bearer s3cret-desk" } };
+    assert.equal((await fetch(`${display}/api/display`)).status, 403, "no token");
+    const ok = await fetch(`${display}/api/display`, auth);
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).queue.count, 3, "the demo's queue");
+    for (const path of ["/api/state", "/api/config", "/", "/index.html"])
+      assert.equal((await fetch(display + path, auth)).status, 404, path);
+    assert.equal((await fetch(`${display}/api/display`, { ...auth, method: "POST" })).status, 405);
   } finally {
     srv.kill();
   }
