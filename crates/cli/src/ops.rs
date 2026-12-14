@@ -3,7 +3,7 @@
 //! its tables from the same values, so the two never disagree.
 
 use pitwall_core::authors::AuthorKind;
-use pitwall_core::config::Config;
+use pitwall_core::config::{valid_repo, Config};
 use pitwall_core::eta::{self, Range};
 use pitwall_core::model::Basis;
 use pitwall_core::model::{self, JobView, Kind, Model};
@@ -863,7 +863,7 @@ impl Pitwall {
         self.refuse_demo()?;
         let (owner, name) = repo
             .split_once('/')
-            .filter(|(o, n)| gh::valid_slug(o) && gh::valid_slug(n) && !n.ends_with(".git"))
+            .filter(|_| valid_repo(repo))
             .ok_or("Give the repo as owner/name, like acme/webshop.")?;
         let enabled: Vec<_> = self
             .config

@@ -25,7 +25,7 @@ import { tauri } from "./tauri";
 import type { Screen } from "./types";
 
 export type SlotName = "header" | "now" | "settings";
-export const SLOTS: readonly SlotName[] = ["header", "now", "settings"];
+const SLOTS: readonly SlotName[] = ["header", "now", "settings"];
 
 export interface SlotContext {
   /** The dashboard's latest data, as /api/state answers it (null before the first poll). */

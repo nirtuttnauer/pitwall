@@ -35,7 +35,7 @@ const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
  *   repos        a repo got runners or lost them: { op, owner, repo, label, ok, message | error }
  *   host-runner  this machine registered or removed a runner: { op, ok, message | error }
  */
-export const EVENTS = ["action", "config", "repos", "host-runner"];
+const EVENTS = ["action", "config", "repos", "host-runner"];
 
 /** The module paths named in PITWALL_PLUGINS, resolved against `cwd`. */
 export function pluginSpecs(env = process.env.PITWALL_PLUGINS, cwd = process.cwd()) {
@@ -115,7 +115,7 @@ function pluginApi(plugin, host) {
 }
 
 /** What the server asks of the loaded plugins. Exported for tests. */
-export function createRegistry(plugins, errors = []) {
+function createRegistry(plugins, errors = []) {
   const byId = new Map(plugins.map((p) => [p.id, p]));
   return {
     /** For /api/plugins: what is loaded, and what the page should load. */

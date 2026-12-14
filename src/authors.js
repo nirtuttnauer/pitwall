@@ -4,7 +4,7 @@
 // Mirrored in crates/core/src/authors.rs; keep the two lists in step.
 
 /** GitHub App accounts of coding agents, by login without "[bot]", and the name to show. */
-export const AGENT_ACCOUNTS = {
+const AGENT_ACCOUNTS = {
   claude: "Claude",
   "anthropic-claude": "Claude",
   "copilot-swe-agent": "Copilot",
@@ -24,7 +24,7 @@ export const AGENT_ACCOUNTS = {
 };
 
 /** Branch prefixes agents push from, even under a person's account. */
-export const AGENT_BRANCHES = {
+const AGENT_BRANCHES = {
   "claude/": "Claude",
   "copilot/": "Copilot",
   "codex/": "Codex",

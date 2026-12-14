@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isValidHost, newTarget, validateConfig } from "../src/config.js";
+import { isSlug, isValidHost, isValidRepo, newTarget, validateConfig } from "../src/config.js";
 
 test("accepts a normal target and tidies it", () => {
   const { config, errors } = validateConfig({
@@ -69,6 +69,14 @@ test("garbage input becomes an empty config", () => {
   assert.deepEqual(validateConfig(null).config, { targets: [] });
   assert.deepEqual(validateConfig({ targets: "nope" }).config, { targets: [] });
   assert.match(newTarget().id, /^[A-Za-z0-9_-]{1,40}$/);
+});
+
+test("GitHub names: one rule for settings, repo changes and runner registration", () => {
+  for (const ok of ["acme", "my-repo", "Repo_1.2", "_x"]) assert.ok(isSlug(ok), ok);
+  for (const bad of ["", "-x", ".x", "a/b", "a b", "a;b", "$(id)", "a\nb", "x.git", "a".repeat(101), null])
+    assert.ok(!isSlug(bad), String(bad));
+  assert.ok(isValidRepo("octo-org/app.js"));
+  for (const bad of ["octo-org", "a/b/c", "-a/b", "a/b.git", "a b/c", null]) assert.ok(!isValidRepo(bad), String(bad));
 });
 
 test("plain runners from GitHub: repos instead of SSH hosts", () => {

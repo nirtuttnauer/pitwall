@@ -1131,7 +1131,7 @@ mod tests {
             render_text(&mut app, w, h);
             app.tab = 0;
             render_text(&mut app, w, h);
-            app.popup = Popup::Details(Box::new(app.rows()[0].clone()));
+            app.popup = Popup::Details(Box::new(app.selected_job().expect("a demo job")));
             render_text(&mut app, w, h);
         }
     }

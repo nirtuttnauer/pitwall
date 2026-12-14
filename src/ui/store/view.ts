@@ -21,8 +21,7 @@ export function setAuthorFilter(authorFilter: AuthorFilter) {
   set({ authorFilter });
 }
 /** Whether the queue sits beside the page (wide windows) rather than in a drawer over it. */
-export const queueBeside = () =>
-  typeof matchMedia === "function" && matchMedia(`(min-width: ${QUEUE_BESIDE}px)`).matches;
+const queueBeside = () => typeof matchMedia === "function" && matchMedia(`(min-width: ${QUEUE_BESIDE}px)`).matches;
 /** Moving to a screen brings back the queue as it was last left on that screen. */
 const onScreen = (screen: Screen) => ({ screen, queueOpen: queueOnScreen(saved.get, screen, queueBeside()) });
 

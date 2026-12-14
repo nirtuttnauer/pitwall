@@ -1,14 +1,13 @@
 // Plugins: loading, their routes behind the API's checks, and their scripts for the page.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadPlugins, pluginSpecs } from "../src/plugins.js";
+import { httpRequest, startServer } from "./helpers.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HELLO = join(ROOT, "examples/plugins/hello/index.js");
@@ -69,24 +68,17 @@ test("routes and files are found only by their exact id, method and path", async
 });
 
 // The real server, in the demo, with the example plugin.
-let proc, base, data;
+let server, base, data;
 before(async () => {
   data = await mkdtemp(join(tmpdir(), "pitwall-test-"));
-  proc = spawn(process.execPath, ["server.js", "--demo"], {
-    cwd: ROOT,
-    env: { ...process.env, PORT: "0", PITWALL_DATA: data, PITWALL_PLUGINS: HELLO, PITWALL_NO_UPDATE_CHECK: "1" },
+  server = await startServer({
+    args: ["--demo"],
+    env: { PITWALL_DATA: data, PITWALL_PLUGINS: HELLO, PITWALL_NO_UPDATE_CHECK: "1" },
   });
-  base = await new Promise((resolve, reject) => {
-    proc.stdout.on("data", (d) => {
-      const m = String(d).match(/http:\/\/localhost:(\d+)/);
-      if (m) resolve(`http://127.0.0.1:${m[1]}`);
-    });
-    proc.stderr.on("data", (d) => reject(new Error(String(d))));
-    proc.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-  });
+  base = server.url;
 });
 after(async () => {
-  proc.kill();
+  server.stop();
   await rm(data, { recursive: true, force: true });
 });
 
@@ -114,19 +106,10 @@ test("a plugin route that changes something needs the page's header, like Pitwal
 });
 
 test("plugin routes refuse other hosts, and plugin scripts are served as JavaScript", async () => {
-  // fetch can't set Host, so use http.request for that case.
-  const u = new URL(base);
-  const status = await new Promise((resolve, reject) =>
-    request(
-      { hostname: u.hostname, port: u.port, path: "/api/x/hello/summary", headers: { Host: `evil.example:${u.port}` } },
-      (res) => {
-        res.resume();
-        resolve(res.statusCode);
-      },
-    )
-      .on("error", reject)
-      .end(),
-  );
+  // fetch can't set Host, so use httpRequest for that case.
+  const port = new URL(base).port;
+  const status = (await httpRequest(port, "/api/x/hello/summary", { headers: { Host: `evil.example:${port}` } }))
+    .status;
   assert.equal(status, 403);
   const cross = await fetch(`${base}/api/x/hello/summary`, { headers: { Origin: "https://evil.example" } });
   assert.equal(cross.status, 403);
@@ -180,33 +163,19 @@ test("the real server tells listeners when the targets are saved", async () => {
        api.route("GET", "heard", (req, res, { json }) => json(200, heard));
      } };`,
   );
-  const p = spawn(process.execPath, ["server.js"], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      PORT: "0",
-      PITWALL_DATA: dir,
-      PITWALL_PLUGINS: join(dir, "ear.js"),
-      PITWALL_NO_UPDATE_CHECK: "1",
-    },
+  const srv = await startServer({
+    env: { PITWALL_DATA: dir, PITWALL_PLUGINS: join(dir, "ear.js"), PITWALL_NO_UPDATE_CHECK: "1" },
   });
   try {
-    const url = await new Promise((resolve, reject) => {
-      p.stdout.on("data", (d) => {
-        const m = String(d).match(/http:\/\/localhost:(\d+)/);
-        if (m) resolve(`http://127.0.0.1:${m[1]}`);
-      });
-      p.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-    });
-    const put = await fetch(`${url}/api/config`, {
+    const put = await fetch(`${srv.url}/api/config`, {
       method: "PUT",
       headers: { "X-Pitwall": "1", "Content-Type": "application/json" },
       body: JSON.stringify({ targets: [] }),
     });
     assert.equal(put.status, 200);
-    assert.deepEqual(await (await fetch(`${url}/api/x/ear/heard`)).json(), [{ targets: [] }]);
+    assert.deepEqual(await (await fetch(`${srv.url}/api/x/ear/heard`)).json(), [{ targets: [] }]);
   } finally {
-    p.kill();
+    srv.stop();
     await rm(dir, { recursive: true, force: true });
   }
 });

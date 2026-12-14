@@ -1,8 +1,70 @@
-// Fixtures shared by the tests: a fake cluster snapshot and a fake GitHub.
+// Fixtures shared by the tests: a fake cluster snapshot, a fake GitHub, and the real server.
+
+import { spawn } from "node:child_process";
+import { request } from "node:http";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 export const T0 = Date.parse("2026-01-10T12:00:00Z");
 export const iso = (msFromT0) => new Date(T0 + msFromT0).toISOString();
 export const MIN = 60_000;
+
+/**
+ * Starts server.js on a free port and waits until its output matches `ready` (whose first
+ * group is the port to use). Resolves { port, url, proc, stop }. `stop` kills it; a server
+ * that never prints its line is killed and rejected after `timeoutMs`, so a test can't hang.
+ */
+export function startServer({ args = [], env = {}, ready = /http:\/\/localhost:(\d+)/, timeoutMs = 15_000 } = {}) {
+  const proc = spawn(process.execPath, ["server.js", ...args], {
+    cwd: ROOT,
+    // The demo and the tests shouldn't reach github.com: updates.test.js opts back in.
+    env: { ...process.env, PORT: "0", PITWALL_NO_UPDATE_CHECK: "1", ...env },
+  });
+  return new Promise((resolve, reject) => {
+    let out = "";
+    let err = "";
+    let timer;
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    timer = setTimeout(() => {
+      proc.kill();
+      finish(reject, new Error(`server didn't start within ${timeoutMs} ms\nstdout: ${out}\nstderr: ${err}`));
+    }, timeoutMs);
+    proc.stdout.setEncoding("utf8").on("data", (d) => {
+      out += d;
+      const m = out.match(ready);
+      if (m) finish(resolve, { port: Number(m[1]), url: `http://127.0.0.1:${m[1]}`, proc, stop: () => proc.kill() });
+    });
+    proc.stderr.setEncoding("utf8").on("data", (d) => {
+      err += d;
+    });
+    proc.on("error", (e) => finish(reject, e));
+    proc.on("exit", (code) => finish(reject, new Error(`server exited ${code}${err ? `: ${err.trim()}` : ""}`)));
+  });
+}
+
+/** One HTTP request through node:http, for headers fetch won't let a test set (Host, for one). */
+export function httpRequest(port, path, { headers = {}, method = "GET" } = {}) {
+  return new Promise((resolve, reject) => {
+    request({ hostname: "127.0.0.1", port, path, headers, method }, (r) => {
+      let body = "";
+      r.setEncoding("utf8");
+      r.on("data", (c) => {
+        body += c;
+      });
+      r.on("end", () => resolve({ status: r.statusCode, headers: r.headers, body }));
+    })
+      .on("error", reject)
+      .end();
+  });
+}
 
 /** What pi-snapshot.sh prints, for a one-node cluster serving the given repos. */
 export function snapshot({

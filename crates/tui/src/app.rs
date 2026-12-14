@@ -112,31 +112,6 @@ impl App {
         self.state = state;
     }
 
-    /// The jobs the current tab lists, in order, for selection.
-    pub fn rows(&self) -> Vec<JobView> {
-        let Some(m) = &self.model else { return vec![] };
-        match self.tab {
-            0 => {
-                let bays = m
-                    .targets
-                    .iter()
-                    .flat_map(|t| t.nodes.iter().flat_map(|n| &n.bays))
-                    .filter_map(|b| b.job.clone());
-                let queue = m
-                    .targets
-                    .iter()
-                    .flat_map(|t| t.queue.iter().map(|q| q.job.clone()));
-                bays.chain(queue).collect()
-            }
-            1 => m
-                .active_repos
-                .iter()
-                .filter_map(|r| r.last.clone())
-                .collect(),
-            _ => m.recent.clone(),
-        }
-    }
-
     /// A push to each repo with jobs, predicted: active repos first, like the Repos tab.
     pub fn etas(&self) -> &[Eta] {
         &self.etas
@@ -293,7 +268,7 @@ mod tests {
     fn keys_move_and_switch() {
         let mut app = App::new(Source::Demo, 0);
         app.refresh_model();
-        assert_eq!(app.rows().len(), 6, "three running and three queued");
+        assert_eq!(app.row_count(), 6, "three running and three queued");
         app.key(KeyEvent::from(KeyCode::Down));
         assert_eq!(app.selected, 1);
         app.key(KeyEvent::from(KeyCode::Char('3')));

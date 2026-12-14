@@ -6,7 +6,7 @@ import { pluginPages, usePluginPages } from "./plugins";
 import { openSettings, setQueueOpen, setScreen, setShortcutsOpen, useStore } from "./store";
 
 /** The modifier key for shortcuts: ⌘ on a Mac, Ctrl elsewhere (the browser version runs anywhere). */
-export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 export const MOD = isMac ? "⌘" : "Ctrl";
 
 const SHORTCUTS: [string, string][] = [

@@ -4,47 +4,20 @@
 use pitwall_core::release;
 use serde_json::json;
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
+
+mod common;
 
 const BIN: &str = env!("CARGO_BIN_EXE_pitwall");
 
 /// Serves `files` by path, and /repos/<REPO>/releases/latest from `release`.
 fn github(files: Arc<Mutex<HashMap<String, Vec<u8>>>>) -> String {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_err() {
-                continue;
-            }
-            loop {
-                let mut h = String::new();
-                if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
-                    break;
-                }
-            }
-            let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
-            let body = files.lock().unwrap().get(&path).cloned();
-            let mut s = stream;
-            let (status, body) = match body {
-                Some(b) => ("200 OK", b),
-                None => ("404 Not Found", b"{}".to_vec()),
-            };
-            let _ = write!(
-                s,
-                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = s.write_all(&body);
-        }
-    });
-    base
+    common::serve(move |path| match files.lock().unwrap().get(path).cloned() {
+        Some(body) => common::Reply::file(body),
+        None => common::Reply::not_found(),
+    })
 }
 
 /// A shell script standing in for a newer binary: it prints its name and 9.9.9.
@@ -78,6 +51,12 @@ struct Setup {
     files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     pitwall: PathBuf,
     tui: PathBuf,
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
 }
 
 fn setup(name: &str) -> Option<Setup> {
@@ -149,7 +128,6 @@ fn check_says_a_newer_release_is_out() {
     assert_eq!(v["current"], env!("CARGO_PKG_VERSION"));
     // Nothing installed by a check.
     assert!(stdout(&run(&s, &s.pitwall, &["version"])).contains(env!("CARGO_PKG_VERSION")));
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 #[test]
@@ -161,7 +139,6 @@ fn update_refuses_without_yes_when_not_at_a_terminal() {
         String::from_utf8_lossy(&o.stderr).contains("--yes"),
         "{o:?}"
     );
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 #[test]
@@ -172,7 +149,6 @@ fn update_installs_pitwall_and_the_tui_beside_it() {
     assert!(stdout(&o).contains("to 9.9.9"), "{}", stdout(&o));
     assert_eq!(stdout(&run(&s, &s.pitwall, &[])).trim(), "pitwall 9.9.9");
     assert_eq!(stdout(&run(&s, &s.tui, &[])).trim(), "pitwall-tui 9.9.9");
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 #[test]
@@ -192,7 +168,6 @@ fn a_bad_checksum_installs_nothing() {
     // Not even pitwall, whose own archive was fine: everything is checked before anything moves.
     assert!(stdout(&run(&s, &s.pitwall, &["version"])).contains(env!("CARGO_PKG_VERSION")));
     assert_eq!(stdout(&run(&s, &s.tui, &[])).trim(), "pitwall-tui old");
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
 
 #[test]
@@ -211,5 +186,4 @@ fn up_to_date_says_so() {
         "{}",
         stdout(&o)
     );
-    let _ = std::fs::remove_dir_all(&s.dir);
 }
