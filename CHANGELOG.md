@@ -145,6 +145,10 @@ Everything since 0.2.0. The first release published on GitHub.
   can't freeze the dashboard, even after a Mac wakes from sleep. ([#5])
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.12] - 2026-12-14
+
+- Refactor and optimize backend, React UI, and Rust crates (#53)
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
