@@ -131,6 +131,7 @@ Run these before you push. CI runs the same ones.
 
 ```bash
 npm run test:js   # Biome lint, type check, page build, then the Node tests in test/
+npm run smoke:demo # starts the demo and verifies the runners and queue screens get data
 cargo test --manifest-path crates/Cargo.toml        # the shared core, the terminal UI and the CLI
 cargo test --manifest-path src-tauri/Cargo.toml     # the desktop app (needs Tauri's libraries)
 npm test          # test:js and the desktop app's Rust tests together
@@ -148,7 +149,9 @@ a real host. `test/registry.test.js` shows how to use it.
 
 [`ci.yml`](.github/workflows/ci.yml) runs on every push to `main` and every pull request:
 
-- **Tests** (Linux): `npm run test:js`, the desktop app's Rust tests, the shared core's,
+- **Tests** (Linux): `npm run test:js`, the demo smoke check (`npm run smoke:demo`, which
+  starts the demo with no GitHub login and verifies the runners and queue screens get data),
+  the desktop app's Rust tests, the shared core's,
   terminal UI's and CLI's tests (the CLI's run end to end against `test/fake-cluster/`), and
   `pitwall-tui --demo --print` and `pitwall --demo status` smoke runs.
 - **Windows core and terminal UI**: the core, terminal UI and CLI tests on Windows, where the
