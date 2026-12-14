@@ -145,6 +145,10 @@ Everything since 0.2.0. The first release published on GitHub.
   can't freeze the dashboard, even after a Mac wakes from sleep. ([#5])
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.14] - 2026-12-14
+
+- Unify GitHub name checks, fix the host-runner lock race, and de-duplicate test fixtures (#55)
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
