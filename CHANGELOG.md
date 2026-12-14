@@ -145,6 +145,11 @@ Everything since 0.2.0. The first release published on GitHub.
   can't freeze the dashboard, even after a Mac wakes from sleep. ([#5])
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.13] - 2026-12-14
+
+- Ignore local tooling artifacts (.boost, .boostgraph, .proof, logs)
+- Isolate 1s UI clock, deduplicate UI primitives, and unify Rust helpers
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
