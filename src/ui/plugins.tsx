@@ -196,14 +196,14 @@ function settle() {
   changed();
 }
 
+const subscribePlugins = (l: () => void) => {
+  listeners.add(l);
+  return () => listeners.delete(l);
+};
+const getPluginVersion = () => version;
+
 function usePlugins() {
-  useSyncExternalStore(
-    (l) => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    () => version,
-  );
+  useSyncExternalStore(subscribePlugins, getPluginVersion);
   return { mounts, loaded, pages, settled };
 }
 

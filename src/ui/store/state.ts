@@ -150,7 +150,11 @@ export const subscribe = (f: () => void) => {
 };
 /** The latest state, for code outside React (plugins). */
 export const getState = () => state;
-export const useStore = () => useSyncExternalStore(subscribe, () => state);
+export function useStore(): State;
+export function useStore<T>(select: (s: State) => T): T;
+export function useStore<T = State>(select?: (s: State) => T): T {
+  return useSyncExternalStore(subscribe, () => (select ? select(state) : (state as unknown as T)));
+}
 export const now = () => Date.now() + state.skew;
 
 /** Show an error at the top of the screen for a few seconds. */

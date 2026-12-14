@@ -32,9 +32,10 @@ const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
  * What a plugin can hear about with api.on(event, fn), after it has happened:
  *   action   a job or run was re-run or cancelled: { action, repo, id }
  *   config   the targets were saved: { targets } (their ids; no hosts)
- *   repos    a repo got runners or lost them: { op, owner, repo, label, ok, message | error }
+ *   repos        a repo got runners or lost them: { op, owner, repo, label, ok, message | error }
+ *   host-runner  this machine registered or removed a runner: { op, ok, message | error }
  */
-export const EVENTS = ["action", "config", "repos"];
+export const EVENTS = ["action", "config", "repos", "host-runner"];
 
 /** The module paths named in PITWALL_PLUGINS, resolved against `cwd`. */
 export function pluginSpecs(env = process.env.PITWALL_PLUGINS, cwd = process.cwd()) {

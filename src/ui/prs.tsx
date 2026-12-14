@@ -85,7 +85,7 @@ const FOLLOW = tauri ? "Follow in the menu bar" : "Follow: show it in the tab's 
 
 function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale: Set<number>; followed: boolean }) {
   const [older, setOlder] = useState<number | null>(null);
-  const open = useStore().prs.open.includes(c.key);
+  const open = useStore((s) => s.prs.open.includes(c.key));
   const setOpen = () => togglePr(c.key);
   const latest = c.runs[0];
   const active = latest.kind === "running" || latest.kind === "queued";
@@ -212,7 +212,8 @@ function ChangeRow({ c, now, stale, followed }: { c: Change; now: number; stale:
 }
 
 export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
-  const { prs } = useStore();
+  const prs = useStore((s) => s.prs);
+  const followed = useStore((s) => s.followed);
   const filter = prs.filter as Filter,
     search = prs.search;
   const setFilter = (f: Filter) => setPrs({ filter: f }),
@@ -229,7 +230,6 @@ export function PullRequestsScreen({ m, now }: { m: Model; now: number }) {
     setPrs({ focus: null });
   }, [prs.focus, limit]);
 
-  const { followed } = useStore();
   const all = useMemo(() => groupChanges(m.activeRepos.flatMap((r) => r.jobs)), [m.activeRepos]);
   const stale = useMemo(() => new Set(m.stale.runs.map((r) => r.runId)), [m.stale.runs]);
   const counts = useMemo(() => {

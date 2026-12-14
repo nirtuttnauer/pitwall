@@ -526,19 +526,21 @@ pub fn runners(s: &Snapshot) -> Value {
 /// The repos the targets serve, with their latest job and how they've been doing.
 pub fn repos(s: &Snapshot) -> Value {
     let m = &s.model;
+    let targets_by_repo: std::collections::HashMap<String, &[String]> = s
+        .state
+        .repos
+        .iter()
+        .map(|r| (r.full(), r.target_ids.as_slice()))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
     let mut out: Vec<Value> = m
         .active_repos
         .iter()
         .chain(&m.quiet_repos)
         .map(|r| {
             let full = format!("{}/{}", r.owner, r.name);
-            let targets: Vec<String> = s
-                .state
-                .repos
-                .iter()
-                .find(|x| x.full() == full)
-                .map(|x| x.target_ids.clone())
-                .unwrap_or_default();
+            let targets = targets_by_repo.get(&full).copied().unwrap_or(&[]);
+            seen.insert(full.clone());
             json!({
                 "repo": full,
                 "url": r.url,
@@ -558,9 +560,10 @@ pub fn repos(s: &Snapshot) -> Value {
         .collect();
     // Repos with runners but no jobs yet still belong on the list.
     for r in &s.state.repos {
-        if !out.iter().any(|v| v["repo"] == r.full()) {
+        let full = r.full();
+        if !seen.contains(&full) {
             out.push(
-                json!({ "repo": r.full(), "url": r.url, "targets": r.target_ids, "jobs": 0,
+                json!({ "repo": full, "url": r.url, "targets": r.target_ids, "jobs": 0,
                              "running": 0, "queued": 0, "last": null }),
             );
         }

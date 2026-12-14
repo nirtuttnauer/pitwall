@@ -84,11 +84,11 @@ export function ActionButton({
   className?: string;
   icon?: boolean;
 }) {
-  const { pending, armed } = useStore();
   const id = action === "cancelRun" || action === "rerunFailed" ? job.runId : job.id; // these two act on the whole run
   const key = `${action}:${id}`;
-  if (pending[key]) return <span className="text-xs whitespace-nowrap text-muted-foreground">{pending[key]}</span>;
-  const isArmed = armed === key;
+  const pendingLabel = useStore((s) => s.pending[key]);
+  const isArmed = useStore((s) => s.armed === key);
+  if (pendingLabel) return <span className="text-xs whitespace-nowrap text-muted-foreground">{pendingLabel}</span>;
   const text = isArmed ? "Really cancel?" : action === "log" && job.kind === "running" ? "Live log" : ACT_LABEL[action];
   const run = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -149,7 +149,7 @@ export function JobActions({ job }: { job: Job }) {
 
 /** Why a failed job failed, when Pitwall can tell: runner starved, flaky, or broken. */
 export function Reason({ job }: { job: Job }) {
-  const why = useStore().reasons[job.id];
+  const why = useStore((s) => s.reasons[job.id]);
   if (!why) return null;
   const TITLE: Record<Why, string> = {
     starved: "The host was overloaded or k3s restarted while this ran",
@@ -298,7 +298,8 @@ export function Notice({
  * A strip of many small controls (a timeline lane) is one tab stop: the arrow keys, Home and End
  * move along it. Mark each strip with data-lane and give it onKeyDown={moveInLane}.
  */
-export function useLanes(ref: RefObject<HTMLElement | null>) {
+export function useLanes(ref: RefObject<HTMLElement | null>, key?: unknown) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: caller supplies key when lane items change
   useEffect(() => {
     for (const lane of ref.current?.querySelectorAll<HTMLElement>("[data-lane]") ?? []) {
       const items = [...lane.querySelectorAll<HTMLElement>("a, button")];
@@ -306,7 +307,7 @@ export function useLanes(ref: RefObject<HTMLElement | null>) {
       const keep = items.find((i) => i.dataset.current === "true") ?? items[items.length - 1];
       for (const i of items) i.tabIndex = i === keep ? 0 : -1;
     }
-  });
+  }, [key]);
 }
 export function moveInLane(e: KeyboardEvent<HTMLElement>) {
   const items = [...e.currentTarget.querySelectorAll<HTMLElement>("a, button")];

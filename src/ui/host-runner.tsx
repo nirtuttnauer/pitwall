@@ -150,7 +150,7 @@ function RunnerRow({ r, busy, onRemove }: { r: HostRunner; busy: boolean; onRemo
         </div>
         <div className="text-xs text-muted-foreground">
           {where} · runs-on: [self-hosted, {r.label}] · {SERVICE[r.service]} · runner {r.version} · added{" "}
-          {ago(clock() - r.at)}
+          {ago(r.at, clock())}
         </div>
       </div>
       {confirm ? (

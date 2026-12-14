@@ -87,7 +87,9 @@ export function createHostRunners(deps) {
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "pitwall",
       },
+      signal: AbortSignal.timeout(30_000),
     });
+    if (res.status === 401) token = null;
     const body = await res.json().catch(() => null);
     if (!res.ok) {
       const why = body?.message ?? `HTTP ${res.status}`;
@@ -104,12 +106,14 @@ export function createHostRunners(deps) {
 
   /** What the settings page shows: whether it can be used here, and the runners registered. */
   async function status() {
+    const reason = unavailable();
+    const hostname = os.hostname();
     return {
-      available: !unavailable(),
-      reason: unavailable(),
+      available: !reason,
+      reason,
       platform,
-      hostname: os.hostname(),
-      defaultName: defaultName(os.hostname()),
+      hostname,
+      defaultName: defaultName(hostname),
       busy,
       runners: (await records()).map((r) => ({ ...r, running: r.service === "process" ? alive(r.pid) : null })),
     };
@@ -151,7 +155,11 @@ export function createHostRunners(deps) {
 
   async function download(asset, into, say) {
     say(`Downloading the runner ${asset.version} for ${platform}…`);
-    const res = await fetch(asset.url, { redirect: "follow", headers: { "User-Agent": "pitwall" } });
+    const res = await fetch(asset.url, {
+      redirect: "follow",
+      headers: { "User-Agent": "pitwall" },
+      signal: AbortSignal.timeout(STEP_MS),
+    });
     if (!res.ok || !res.body) throw new Error(`The runner's download failed (HTTP ${res.status}).`);
     const path = join(into, asset.name);
     const hash = createHash("sha256");
@@ -338,13 +346,14 @@ export function createHostRunners(deps) {
   async function live() {
     const list = await records();
     if (!list.length) return null;
-    const now = cpuTimes(os.cpus());
+    const cpus = os.cpus();
+    const now = cpuTimes(cpus);
     const busyFrac = cpuBusy(lastCpu, now);
     lastCpu = now;
     const mem = os.totalmem();
     return {
       runners: list.map((r) => ({ name: r.name, label: r.label })),
-      usage: { cores: os.cpus().length, busy: busyFrac, mem, memUsed: mem - os.freemem() },
+      usage: { cores: cpus.length, busy: busyFrac, mem, memUsed: mem - os.freemem() },
     };
   }
 

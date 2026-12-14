@@ -9,13 +9,13 @@
 
 import { execFile, spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { appendFile, copyFile, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import * as os from "node:os";
 import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { gzipSync } from "node:zlib";
+import { gzip as gzipCallback } from "node:zlib";
 import { runAction } from "./src/actions.js";
 import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
 import { demoConfig, demoHealth, demoHistory, demoLog, demoState } from "./src/demo.js";
@@ -25,13 +25,15 @@ import { parseLines, prune, toLines } from "./src/history.js";
 import { createHostRunners, STEP_MS } from "./src/hostrunner-local.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
 import { CONTENT_TYPE as METRICS_TYPE, prometheusText } from "./src/metrics.js";
-import { isOwnHost, isOwnOrigin } from "./src/origin.js";
+import { extraHosts, isOwnHost, isOwnOrigin } from "./src/origin.js";
 import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
 import { addableRepos, checkRepoChange, lineSplitter, REPO_CHANGE_TIMEOUT_MS, repoCommand } from "./src/registry.js";
 import { checksDisabled, newerRelease } from "./src/updates.js";
 
 const run = promisify(execFile);
+const gzipAsync = promisify(gzipCallback);
+const EXTRA_HOSTS = extraHosts();
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = join(HERE, "dist"); // the built page: `npm run build:web`
 const PORT = Number(process.env.PORT || 4377);
@@ -188,23 +190,20 @@ try {
   repoCache = JSON.parse(await readFile(REPO_CACHE, "utf8"));
 } catch {}
 
-// History: load, drop what's older than 90 days (rewriting the file if anything went), then append.
-let history = [];
-try {
-  const loaded = parseLines(await readFile(HISTORY, "utf8"));
-  history = prune(loaded, Date.now());
-  if (history.length !== loaded.length)
-    await writeFile(HISTORY, toLines(history).join("\n") + (history.length ? "\n" : ""));
-} catch {}
+async function loadPrunedLog(file, parse, pruneFn, serialize) {
+  try {
+    const loaded = parse(await readFile(file, "utf8"));
+    const kept = pruneFn(loaded, Date.now());
+    if (kept.length !== loaded.length) await writeFile(file, serialize(kept).join("\n") + (kept.length ? "\n" : ""));
+    return kept;
+  } catch {
+    return [];
+  }
+}
 
-// Health samples: the same pattern, kept 30 days.
-let health = [];
-try {
-  const loaded = parseHealth(await readFile(HEALTH, "utf8"));
-  health = pruneHealth(loaded, Date.now());
-  if (health.length !== loaded.length)
-    await writeFile(HEALTH, healthLines(health).join("\n") + (health.length ? "\n" : ""));
-} catch {}
+// History (90 days) and health samples (30 days): load, prune old entries, then append.
+let history = await loadPrunedLog(HISTORY, parseLines, prune, toLines);
+let health = await loadPrunedLog(HEALTH, parseHealth, pruneHealth, healthLines);
 
 const ghToken = async () => (await run("gh", ["auth", "token"])).stdout;
 
@@ -239,7 +238,8 @@ const hostRunners = createHostRunners({
     }
   },
   kill: (pid) => {
-    if (process.platform === "win32") spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore" });
+    if (process.platform === "win32")
+      spawn("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore" }).on("error", () => {});
     else process.kill(-pid, "SIGTERM"); // its process group: run.sh and the listener it starts
   },
 });
@@ -273,6 +273,20 @@ if (!DEMO) {
     if (Date.now() - tickAt > 30_000) poller.nudge();
     tickAt = Date.now();
   }, 10_000).unref();
+  // Periodically prune in-memory history and health logs so long-running servers stay bounded.
+  setInterval(() => {
+    const now = Date.now();
+    const nextHistory = prune(history, now);
+    if (nextHistory.length !== history.length) {
+      history = nextHistory;
+      writeFile(HISTORY, toLines(history).join("\n") + (history.length ? "\n" : "")).catch(() => {});
+    }
+    const nextHealth = pruneHealth(health, now);
+    if (nextHealth.length !== health.length) {
+      health = nextHealth;
+      writeFile(HEALTH, healthLines(health).join("\n") + (health.length ? "\n" : "")).catch(() => {});
+    }
+  }, 6 * 3600_000).unref();
 }
 
 const LOG_TAIL = 400_000; // characters of a job log sent to the page
@@ -346,22 +360,27 @@ const SECURITY = {
 const PAGE_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
-// Files from dist/, read once and kept with their gzip and an ETag. Files in assets/ have a
-// content hash in their name, so the browser may keep them for good; the pages it rechecks.
+// Files from dist/, read and kept with their gzip and an ETag. Files in assets/ have a
+// content hash in their name, so they are cached forever; pages are revalidated by mtime
+// so `npm run build:web` still takes effect under a running server.
 const files = new Map();
 async function staticFile(name) {
+  const immutable = name.startsWith("assets/");
   const hit = files.get(name);
-  if (hit) return hit;
-  const body = await readFile(join(DIST, name));
+  if (hit && immutable) return hit;
+  const full = join(DIST, name);
+  const mtimeMs = immutable ? 0 : (await stat(full)).mtimeMs;
+  if (hit && hit.mtimeMs === mtimeMs) return hit;
+  const body = await readFile(full);
   const ext = extname(name);
   const file = {
     body,
-    gzip: COMPRESS.has(ext) && body.length > 1024 ? gzipSync(body) : null,
+    gzip: COMPRESS.has(ext) && body.length > 1024 ? await gzipAsync(body) : null,
     etag: `"${body.length.toString(36)}-${createHash("sha1").update(body).digest("base64url").slice(0, 16)}"`,
-    cache: name.startsWith("assets/") ? "public, max-age=31536000, immutable" : "no-cache",
+    cache: immutable ? "public, max-age=31536000, immutable" : "no-cache",
+    mtimeMs,
   };
-  // The page itself can change under a running server (`npm run build:web`): keep only hashed files.
-  if (name.startsWith("assets/")) files.set(name, file);
+  files.set(name, file);
   return file;
 }
 
@@ -369,6 +388,19 @@ const json = (res, status, body) => {
   res.writeHead(status, { ...SECURITY, "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(body));
 };
+const text = (res, body, head = false) => {
+  res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+  return res.end(head ? undefined : body);
+};
+async function streamNdjson(res, fn) {
+  res.writeHead(200, { ...SECURITY, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+  const send = (o) => res.write(`${JSON.stringify(o)}\n`);
+  try {
+    await fn(send);
+  } finally {
+    res.end();
+  }
+}
 
 async function readBody(req, limit = 64 * 1024) {
   let size = 0;
@@ -382,19 +414,31 @@ async function readBody(req, limit = 64 * 1024) {
 }
 
 const sha = (s) => createHash("sha256").update(s).digest();
+const DISPLAY_TOKEN_SHA = DISPLAY_TOKEN ? sha(DISPLAY_TOKEN) : null;
+const METRICS_TOKEN_SHA = METRICS_TOKEN ? sha(METRICS_TOKEN) : null;
 /** A request that carries the display token, when one is set. */
-function displayTokenOk(req) {
-  if (!DISPLAY_TOKEN) return false;
+function displayTokenOk(req, url) {
+  if (!DISPLAY_TOKEN_SHA) return false;
   const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
-  const given = auth ?? new URL(req.url, "http://localhost").searchParams.get("token") ?? "";
-  return timingSafeEqual(sha(given), sha(DISPLAY_TOKEN));
+  const given = auth ?? url.searchParams.get("token") ?? "";
+  return timingSafeEqual(sha(given), DISPLAY_TOKEN_SHA);
 }
 
 /** A request that carries the metrics token, when one is set. Header only: Prometheus sends it. */
 function metricsTokenOk(req) {
-  if (!METRICS_TOKEN) return false;
+  if (!METRICS_TOKEN_SHA) return false;
   const given = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
-  return timingSafeEqual(sha(given), sha(METRICS_TOKEN));
+  return timingSafeEqual(sha(given), METRICS_TOKEN_SHA);
+}
+
+function isAllowedClient(req, port) {
+  const site = req.headers["sec-fetch-site"];
+  return (
+    isOwnHost(req.headers.host, port, EXTRA_HOSTS) &&
+    isOwnOrigin(req.headers.origin, port, EXTRA_HOSTS) &&
+    site !== "cross-site" &&
+    site !== "same-site"
+  );
 }
 
 /** /metrics: what the dashboard shows, for Prometheus, VictoriaMetrics or the OpenTelemetry Collector. */
@@ -408,30 +452,29 @@ function sendMetrics(req, res) {
 }
 
 /** /api/display: JSON by default, ?format=text for plain lines (?width=, ?max= to fit the panel). */
-function sendDisplay(req, res) {
-  const q = new URL(req.url, "http://localhost").searchParams;
+function sendDisplay(req, res, url) {
+  const q = url.searchParams;
   const clamp = (v, lo, hi, d) =>
     Number.isFinite(Number(v)) && v !== null ? Math.min(hi, Math.max(lo, Math.floor(Number(v)))) : d;
   const now = Date.now();
   const summary = DEMO
     ? displaySummary(demoState(now), now, demoHistory(now), { max: clamp(q.get("max"), 0, 10, 4) })
     : displaySummary({ ...poller.state, now }, now, history, { max: clamp(q.get("max"), 0, 10, 4) });
-  if (q.get("format") === "text") {
-    res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
-    return res.end(req.method === "HEAD" ? undefined : displayText(summary, clamp(q.get("width"), 10, 80, 20)));
-  }
+  if (q.get("format") === "text")
+    return text(res, displayText(summary, clamp(q.get("width"), 10, 80, 20)), req.method === "HEAD");
   return json(res, 200, summary);
 }
 
 const server = createServer(async (req, res) => {
-  const path = new URL(req.url, "http://localhost").pathname;
+  const url = new URL(req.url, "http://localhost");
+  const path = url.pathname;
   // ?since=<ms>: only the health samples after then, so the machine page can top up its graphs.
-  const since = Number(new URL(req.url, "http://localhost").searchParams.get("since"));
+  const since = Number(url.searchParams.get("since"));
 
   // The desk display summary: read-only, and the one route a device on the network may
   // reach, with the display token. Without a token it is held to the same rule as the rest.
-  if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD") && displayTokenOk(req)) {
-    return sendDisplay(req, res);
+  if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD") && displayTokenOk(req, url)) {
+    return sendDisplay(req, res, url);
   }
 
   // The API answers this machine's own page only (and the names in PITWALL_HOSTS). Checking Host
@@ -445,28 +488,12 @@ const server = createServer(async (req, res) => {
   if (path === "/metrics") {
     if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
     if (metricsTokenOk(req)) return sendMetrics(req, res);
-    const site = req.headers["sec-fetch-site"];
-    if (
-      !isOwnHost(req.headers.host, port) ||
-      !isOwnOrigin(req.headers.origin, port) ||
-      site === "cross-site" ||
-      site === "same-site"
-    )
-      return json(res, 403, { error: "Forbidden" });
+    if (!isAllowedClient(req, port)) return json(res, 403, { error: "Forbidden" });
     return sendMetrics(req, res);
   }
-  if (path.startsWith("/api/")) {
-    const site = req.headers["sec-fetch-site"];
-    if (
-      !isOwnHost(req.headers.host, port) ||
-      !isOwnOrigin(req.headers.origin, port) ||
-      site === "cross-site" ||
-      site === "same-site"
-    )
-      return json(res, 403, { error: "Forbidden" });
-  }
+  if (path.startsWith("/api/") && !isAllowedClient(req, port)) return json(res, 403, { error: "Forbidden" });
 
-  if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD")) return sendDisplay(req, res);
+  if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD")) return sendDisplay(req, res, url);
 
   // Plugins answer the same way in the demo and for real; they decide what the demo means to them.
   if (path === "/api/plugins" && req.method === "GET") return json(res, 200, plugins.list());
@@ -474,13 +501,16 @@ const server = createServer(async (req, res) => {
     const route = plugins.route(req.method, path);
     if (!route) return json(res, 404, { error: "No such plugin route." });
     // The same rule as Pitwall's own API: only this page may call what changes something.
-    if (req.method !== "GET" && (req.headers["x-pitwall"] !== "1" || !isOwnOrigin(req.headers.origin, port)))
+    if (
+      req.method !== "GET" &&
+      (req.headers["x-pitwall"] !== "1" || !isOwnOrigin(req.headers.origin, port, EXTRA_HOSTS))
+    )
       return json(res, 403, { error: "Forbidden" });
     try {
       return await route.handler(req, res, {
         json: (status, body) => json(res, status, body),
         body: async () => JSON.parse((await readBody(req)) || "null"),
-        query: new URL(req.url, "http://localhost").searchParams,
+        query: url.searchParams,
       });
     } catch (e) {
       if (!res.headersSent) return json(res, 500, { error: String(e?.message ?? e) });
@@ -500,10 +530,7 @@ const server = createServer(async (req, res) => {
     if (path === "/api/health") return json(res, 200, healthSince(demoHealth(Date.now()), since));
     if (path === "/api/config" && req.method === "GET") return json(res, 200, demoConfig());
     if (path === "/api/info") return json(res, 200, info(true));
-    if (path === "/api/log" || path === "/api/live-log") {
-      res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
-      return res.end(demoLog());
-    }
+    if (path === "/api/log" || path === "/api/live-log") return text(res, demoLog());
     if (path === "/api/repos/addable")
       return json(res, 400, { error: "This is the demo: there are no GitHub repos to add." });
     if (path === "/api/host-runner" && req.method === "GET") return json(res, 200, await hostRunners.status());
@@ -525,15 +552,13 @@ const server = createServer(async (req, res) => {
 
   // Job log: text, last part only. The repo must be one a target serves.
   if (path === "/api/log" && req.method === "GET") {
-    const q = new URL(req.url, "http://localhost").searchParams;
-    const repo = q.get("repo"),
-      job = q.get("job");
+    const repo = url.searchParams.get("repo"),
+      job = url.searchParams.get("job");
     if (!poller.state.repos.some((r) => `${r.owner}/${r.name}` === repo) || !/^\d{1,20}$/.test(job ?? ""))
       return json(res, 400, { error: "Unknown repo or job." });
     try {
       const stdout = await ghLog(`repos/${repo}/actions/jobs/${job}/logs`);
-      res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
-      return res.end(stdout.slice(-LOG_TAIL));
+      return text(res, stdout.slice(-LOG_TAIL));
     } catch (e) {
       return json(res, 502, { error: logError(e.stderr || e.message) });
     }
@@ -542,18 +567,14 @@ const server = createServer(async (req, res) => {
   // Live log of a running job: read from its runner pod over SSH.
   if (path === "/api/live-log" && req.method === "GET") {
     try {
-      const { hosts, namespace, pod } = runnerPodFor(
-        poller.state,
-        Number(new URL(req.url, "http://localhost").searchParams.get("job")),
-      );
+      const { hosts, namespace, pod } = runnerPodFor(poller.state, Number(url.searchParams.get("job")));
       const host = hosts.find(isValidHost);
       if (!host) throw new Error("No valid SSH host for that target.");
       const { stdout } = await run(...onHost(host, liveLogCommand(liveLogScript, namespace, pod)), {
         timeout: 20_000,
         maxBuffer: 8 << 20,
       });
-      res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
-      return res.end(stdout);
+      return text(res, stdout);
     } catch (e) {
       return json(res, 502, { error: e.cmd ? sshError(e) : String(e.message ?? e) });
     }
@@ -562,7 +583,7 @@ const server = createServer(async (req, res) => {
   // The GitHub repos that could get runners on a target.
   if (path === "/api/repos/addable" && req.method === "GET") {
     try {
-      const target = new URL(req.url, "http://localhost").searchParams.get("target");
+      const target = url.searchParams.get("target");
       return json(res, 200, await addableRepos(poller.get, poller.state, target));
     } catch (e) {
       return json(res, 502, { error: String(e?.message ?? e) });
@@ -572,7 +593,7 @@ const server = createServer(async (req, res) => {
   // Everything below changes something, so only this page may call it: a custom header
   // forces a CORS preflight that other sites can't pass, and the Origin, when sent, must
   // be this server.
-  const ownPage = () => req.headers["x-pitwall"] === "1" && isOwnOrigin(req.headers.origin, port);
+  const ownPage = () => req.headers["x-pitwall"] === "1" && isOwnOrigin(req.headers.origin, port, EXTRA_HOSTS);
 
   if (path === "/api/action" && req.method === "POST") {
     if (!ownPage()) return json(res, 403, { error: "Forbidden" });
@@ -598,9 +619,7 @@ const server = createServer(async (req, res) => {
     }
     if (changing) return json(res, 409, { error: `Still working on ${changing}.` });
     changing = `${change.owner}/${change.repo}`;
-    res.writeHead(200, { ...SECURITY, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
-    const send = (o) => res.write(`${JSON.stringify(o)}\n`);
-    try {
+    return streamNdjson(res, async (send) => {
       const what = { op: change.op, owner: change.owner, repo: change.repo, label: change.label };
       try {
         const message = await changeRepo(change, (line) => send({ line }));
@@ -609,12 +628,11 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         send({ done: true, ok: false, error: String(e?.message ?? e) });
         plugins.emit("repos", { ...what, ok: false, error: String(e?.message ?? e) });
+      } finally {
+        changing = null;
+        poller.rescan();
       }
-    } finally {
-      changing = null;
-      poller.rescan();
-    }
-    return res.end();
+    });
   }
 
   // This machine as a runner: what's registered here, a check of a request (what it would
@@ -636,23 +654,22 @@ const server = createServer(async (req, res) => {
     } catch {
       return json(res, 400, { error: "Couldn't read that request." });
     }
-    res.writeHead(200, { ...SECURITY, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
-    const send = (o) => res.write(`${JSON.stringify(o)}\n`);
     const op = path.endsWith("/add") ? "add" : "remove";
-    try {
-      const message =
-        op === "add"
-          ? await hostRunners.add(body, (line) => send({ line }))
-          : await hostRunners.remove(String(body?.name ?? ""), (line) => send({ line }));
-      send({ done: true, ok: true, message });
-      plugins.emit("host-runner", { op, ok: true, message });
-    } catch (e) {
-      send({ done: true, ok: false, error: String(e?.message ?? e) });
-      plugins.emit("host-runner", { op, ok: false, error: String(e?.message ?? e) });
-    } finally {
-      poller.rescan();
-    }
-    return res.end();
+    return streamNdjson(res, async (send) => {
+      try {
+        const message =
+          op === "add"
+            ? await hostRunners.add(body, (line) => send({ line }))
+            : await hostRunners.remove(String(body?.name ?? ""), (line) => send({ line }));
+        send({ done: true, ok: true, message });
+        plugins.emit("host-runner", { op, ok: true, message });
+      } catch (e) {
+        send({ done: true, ok: false, error: String(e?.message ?? e) });
+        plugins.emit("host-runner", { op, ok: false, error: String(e?.message ?? e) });
+      } finally {
+        poller.rescan();
+      }
+    });
   }
 
   if (path === "/api/config" && req.method === "PUT") {
@@ -703,39 +720,45 @@ const server = createServer(async (req, res) => {
     );
 });
 
-// Desk devices: /api/display with the token, on its own port, and nothing else.
-if (DISPLAY_PORT) {
-  if (!DISPLAY_TOKEN) {
-    console.error("PITWALL_DISPLAY_PORT needs PITWALL_DISPLAY_TOKEN.");
+/** Starts a single-route, token-gated listener on its own port (desk display or Prometheus scraper). */
+function startSidecarServer({ port, host, tokenEnv, tokenPresent, route, label, checkToken, handle }) {
+  if (!port) return;
+  if (!tokenPresent) {
+    console.error(`${tokenEnv.port} needs ${tokenEnv.token}.`);
     process.exit(1);
   }
-  const display = createServer((req, res) => {
-    const path = new URL(req.url, "http://localhost").pathname;
-    if (path !== "/api/display") return res.writeHead(404, SECURITY).end();
+  const s = createServer((req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    if (url.pathname !== route) return res.writeHead(404, SECURITY).end();
     if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
-    if (!displayTokenOk(req)) return json(res, 403, { error: "Forbidden" });
-    return sendDisplay(req, res);
-  }).listen(Number(DISPLAY_PORT), DISPLAY_HOST, () =>
-    console.log(`Desk display → port ${display.address().port}, /api/display only`),
-  );
+    if (!checkToken(req, url)) return json(res, 403, { error: "Forbidden" });
+    return handle(req, res, url);
+  }).listen(Number(port), host, () => console.log(`${label} → port ${s.address().port}, ${route} only`));
 }
 
+// Desk devices: /api/display with the token, on its own port, and nothing else.
+startSidecarServer({
+  port: DISPLAY_PORT,
+  host: DISPLAY_HOST,
+  tokenEnv: { port: "PITWALL_DISPLAY_PORT", token: "PITWALL_DISPLAY_TOKEN" },
+  tokenPresent: Boolean(DISPLAY_TOKEN),
+  route: "/api/display",
+  label: "Desk display",
+  checkToken: displayTokenOk,
+  handle: sendDisplay,
+});
+
 // Scrapers: /metrics with the token, on its own port, and nothing else.
-if (METRICS_PORT) {
-  if (!METRICS_TOKEN) {
-    console.error("PITWALL_METRICS_PORT needs PITWALL_METRICS_TOKEN.");
-    process.exit(1);
-  }
-  const scrape = createServer((req, res) => {
-    const path = new URL(req.url, "http://localhost").pathname;
-    if (path !== "/metrics") return res.writeHead(404, SECURITY).end();
-    if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
-    if (!metricsTokenOk(req)) return json(res, 403, { error: "Forbidden" });
-    return sendMetrics(req, res);
-  }).listen(Number(METRICS_PORT), METRICS_HOST, () =>
-    console.log(`Metrics → port ${scrape.address().port}, /metrics only`),
-  );
-}
+startSidecarServer({
+  port: METRICS_PORT,
+  host: METRICS_HOST,
+  tokenEnv: { port: "PITWALL_METRICS_PORT", token: "PITWALL_METRICS_TOKEN" },
+  tokenPresent: Boolean(METRICS_TOKEN),
+  route: "/metrics",
+  label: "Metrics",
+  checkToken: metricsTokenOk,
+  handle: sendMetrics,
+});
 
 if (!DEMO && !checksDisabled()) {
   checkUpdates();

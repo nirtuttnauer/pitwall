@@ -3,7 +3,7 @@
 // and its progress shows here line by line.
 
 import { Check, CircleAlert, Info, LoaderCircle, Lock, Plus, RotateCw, Search, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -47,12 +47,15 @@ export function RunnerRepos() {
   });
   const target = targets.find((t) => t.id === targetId) ?? targets.find((t) => t.ok) ?? targets[0];
 
+  const loadSeq = useRef(0);
   const load = useCallback(async (id: string) => {
+    const seq = ++loadSeq.current;
     setAddable((a) => ({ ...a, loading: true, error: null }));
     try {
-      setAddable({ list: await addableRepos(id), error: null, loading: false });
+      const list = await addableRepos(id);
+      if (seq === loadSeq.current) setAddable({ list, error: null, loading: false });
     } catch (e) {
-      setAddable({ list: null, error: errorText(e), loading: false });
+      if (seq === loadSeq.current) setAddable({ list: null, error: errorText(e), loading: false });
     }
   }, []);
   useEffect(() => {
