@@ -159,6 +159,29 @@ pub fn desktop_config_path() -> Option<PathBuf> {
     Some(base.join(APP_ID).join("config.json"))
 }
 
+/// Load and validate the live config and its history.jsonl for the CLI and TUI.
+#[cfg(feature = "poll")]
+pub fn load_live(
+    config_flag: Option<PathBuf>,
+    history_flag: Option<PathBuf>,
+) -> Result<(Config, Vec<crate::poller::HistoryRecord>), String> {
+    let path = resolve(config_flag);
+    let cfg = load(&path)?;
+    validate(&cfg).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !cfg.targets.iter().any(|t| t.enabled) {
+        return Err(format!(
+            "no targets in {}. Add one in the desktop app or the browser version's settings, \
+             point --config at a config.json, or try --demo.",
+            path.display()
+        ));
+    }
+    let history_path = history_flag.unwrap_or_else(|| path.with_file_name("history.jsonl"));
+    let history = std::fs::read_to_string(&history_path)
+        .map(|t| crate::poller::parse_history(&t))
+        .unwrap_or_default();
+    Ok((cfg, history))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

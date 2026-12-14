@@ -22,7 +22,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn, errorText } from "@/lib/utils";
 import { ago, dur, pct } from "../format.js";
-import { Section } from "./bits";
+import { Section, useCopy } from "./bits";
 import { StatCard } from "./headline";
 import { InsightsLoading } from "./loading";
 import { buildInsights, type Fix, failureReasons, fixFirst, REASON_LABEL, replay, rightSize } from "./logic";
@@ -653,21 +653,13 @@ const VERDICT: Record<RightSizeVerdict, { text: string; tone: string }> = {
 
 /** A quiet button that copies the scale set's values. */
 function CopyValues({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopy();
   return (
     <Button
       variant="ghost"
       size="sm"
       className="h-7 gap-1.5 px-2 text-xs text-muted-foreground"
-      onClick={() =>
-        navigator.clipboard
-          ?.writeText(text)
-          .then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          })
-          .catch(() => {})
-      }
+      onClick={() => copy(text)}
     >
       {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
       {copied ? "Copied" : "Copy values"}

@@ -13,13 +13,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
-import { ExtLink, Section } from "./bits";
+import { ExtLink, Field, Section } from "./bits";
 import { HostRunnerSection } from "./host-runner";
 import { PluginSlot, useLoadedPlugins } from "./plugins";
 import {
@@ -62,22 +61,6 @@ const fromDraft = (d: Draft): TargetConfig => ({
   label: d.label.trim(),
   slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
 });
-
-function Field({
-  id,
-  name,
-  hint,
-  error,
-  ...input
-}: { id: string; name: string; hint: React.ReactNode; error?: string } & React.ComponentProps<typeof Input>) {
-  return (
-    <div className="grid gap-1.5">
-      <Label htmlFor={id}>{name}</Label>
-      <Input id={id} aria-invalid={!!error} spellCheck={false} autoCapitalize="off" {...input} />
-      <p className={cn("text-xs leading-snug", error ? "text-fail-ink" : "text-muted-foreground")}>{error ?? hint}</p>
-    </div>
-  );
-}
 
 /** Add or edit one target. Saving writes the whole list back with this target in place. */
 function TargetDialog() {

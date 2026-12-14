@@ -173,38 +173,15 @@ pub fn queue(v: &Value) -> String {
 
 /// "now", "in ~4m", or "in ~4m (2m–9m)".
 fn starts(at: &Value, low: &Value, high: &Value) -> String {
-    let soon = |v: &Value| v.as_f64().unwrap_or(0.0) < 30.0;
-    if soon(at) && soon(high) {
-        return "now".into();
-    }
-    let approx = |v: &Value| match v.as_f64() {
-        Some(x) if x < 60.0 => "<1m".to_string(),
-        x => pitwall_core::format::approx(x.map(|x| x * 1000.0)),
-    };
-    let (a, l, h) = (approx(at), approx(low), approx(high));
-    if l == h {
-        format!("in ~{a}")
-    } else {
-        format!("in ~{a} ({l}–{h})")
-    }
+    let ms = |v: &Value| v.as_f64().unwrap_or(0.0) * 1000.0;
+    let r = pitwall_core::format::approx_range(ms(at), ms(low), ms(high));
+    if r == "now" { r } else { format!("in {r}") }
 }
 
 /// "~6m (4m–9m)", or "now".
 fn approx_range(r: &Value) -> String {
-    let soon = |v: &Value| v.as_f64().unwrap_or(0.0) < 30.0;
-    if soon(&r["typical"]) && soon(&r["high"]) {
-        return "now".into();
-    }
-    let a = |v: &Value| match v.as_f64() {
-        Some(x) if x < 60.0 => "<1m".to_string(),
-        x => pitwall_core::format::approx(x.map(|x| x * 1000.0)),
-    };
-    let (t, l, h) = (a(&r["typical"]), a(&r["low"]), a(&r["high"]));
-    if l == h {
-        format!("~{t}")
-    } else {
-        format!("~{t} ({l}–{h})")
-    }
+    let ms = |v: &Value| v.as_f64().unwrap_or(0.0) * 1000.0;
+    pitwall_core::format::approx_range(ms(&r["typical"]), ms(&r["low"]), ms(&r["high"]))
 }
 
 pub fn eta(v: &Value) -> String {

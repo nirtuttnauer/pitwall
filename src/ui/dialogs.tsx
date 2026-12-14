@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { dur } from "../format.js";
-import { ExtLink, KeyHint } from "./bits";
+import { ExtLink, KeyHint, useCopy } from "./bits";
 import { closeLog, useStore } from "./store";
 import type { LogLine, LogSection, LogView } from "./types";
 
@@ -64,7 +64,7 @@ function Step({
   query: string;
   wrap: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy: copyText } = useCopy();
   // While searching: the matching lines and a little around each, with the gaps marked.
   const { shown, matches } = useMemo(() => {
     if (!query) return { shown: s.lines.map((l, i) => ({ l, i })), matches: 0 };
@@ -84,13 +84,7 @@ function Step({
     : `${total.toLocaleString()} line${total === 1 ? "" : "s"}`;
   const copy = (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard
-      ?.writeText(s.lines.map((l: LogLine) => l.text).join("\n"))
-      .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      })
-      .catch(() => {});
+    copyText(s.lines.map((l: LogLine) => l.text).join("\n"));
   };
   return (
     <section className="group/step border-b last:border-b-0">

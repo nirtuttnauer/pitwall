@@ -2,6 +2,7 @@
 // name) is in the shared core, crates/core/src/repos.rs; this command streams its progress
 // lines to the page over a channel.
 
+use crate::blocking;
 use pitwall_core::repos;
 use tauri::ipc::Channel;
 
@@ -14,11 +15,10 @@ pub async fn change_repo(
     label: String,
     on_line: Channel<String>,
 ) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         repos::change(&hosts, &op, &owner, &repo, &label, move |line| {
             let _ = on_line.send(line);
         })
     })
-    .await
-    .map_err(|e| e.to_string())?
+    .await?
 }

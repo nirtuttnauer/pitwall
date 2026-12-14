@@ -1,9 +1,20 @@
 // Small pieces every screen uses: status badges, external links, job action buttons.
 
-import { CircleStop, RotateCw, ScrollText } from "lucide-react";
-import { type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject, useEffect } from "react";
+import { Check, CircleAlert, CircleStop, LoaderCircle, RotateCw, ScrollText, X } from "lucide-react";
+import {
+  type ComponentProps,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { KIND_LABEL } from "../model.js";
 import { REASON_LABEL, type Reason as Why } from "./logic";
@@ -323,4 +334,117 @@ export function moveInLane(e: KeyboardEvent<HTMLElement>) {
     i.dataset.current = String(i === next);
   }
   next.focus();
+}
+
+/** "Bay 3", "Bays 2–6", or "Bays 1, 3": free bays named as briefly as they can be. */
+export function bayNames(list: number[]) {
+  if (list.length === 1) return `Bay ${list[0]}`;
+  const run = list.every((x, k) => k === 0 || x === list[k - 1] + 1);
+  return run ? `Bays ${list[0]}–${list.at(-1)}` : `Bays ${list.join(", ")}`;
+}
+
+/** Copy text to the clipboard with a transient `copied` flag that cleans up its timer on unmount. */
+export function useCopy(ms = 1500) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = useCallback(
+    async (text: string) => {
+      if (!navigator.clipboard) return false;
+      try {
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => setCopied(false), ms);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [ms],
+  );
+  return { copied, copy };
+}
+
+/** Labeled text input with hint or validation error underneath. */
+export function Field({
+  id,
+  name,
+  hint,
+  error,
+  ...input
+}: { id: string; name: string; hint: ReactNode; error?: string } & ComponentProps<typeof Input>) {
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={id}>{name}</Label>
+      <Input id={id} aria-invalid={!!error} spellCheck={false} autoCapitalize="off" {...input} />
+      <p className={cn("text-xs leading-snug", error ? "text-fail-ink" : "text-muted-foreground")}>{error ?? hint}</p>
+    </div>
+  );
+}
+
+/** Streaming status card for long-running server commands (repo changes, host runner setup). */
+export function CommandProgress({
+  status,
+  title,
+  lines,
+  result,
+  showResult = true,
+  emptyLine,
+  highlightLast = false,
+  onDismiss,
+}: {
+  status: "running" | "ok" | "failed";
+  title: ReactNode;
+  lines: string[];
+  result?: string;
+  showResult?: boolean;
+  emptyLine?: string;
+  highlightLast?: boolean;
+  onDismiss: () => void;
+}) {
+  return (
+    <div
+      className={cn(
+        "rounded-md border px-3.5 py-3 text-sm",
+        status === "failed" && "border-fail/50 bg-fail/5",
+        status === "ok" && "border-pass/50 bg-pass/5",
+      )}
+      role="status"
+      aria-live="polite"
+    >
+      <div className="flex items-center gap-2 font-medium">
+        {status === "running" && <LoaderCircle className="size-4 animate-spin text-run-ink" />}
+        {status === "ok" && <Check className="size-4 text-pass-ink" />}
+        {status === "failed" && <CircleAlert className="size-4 text-fail-ink" />}
+        <span className="min-w-0 flex-1 truncate">
+          {title}
+          {status === "failed" && " failed"}
+        </span>
+        {status !== "running" && (
+          <Button variant="ghost" size="icon-xs" onClick={onDismiss} aria-label="Dismiss">
+            <X />
+          </Button>
+        )}
+      </div>
+      {(lines.length > 0 || (status === "running" && emptyLine)) && (
+        <ol className="mt-2 grid gap-0.5 font-mono text-xs text-muted-foreground">
+          {lines.map((l, i) => (
+            <li
+              key={i}
+              className={cn(highlightLast && i === lines.length - 1 && status === "running" && "text-foreground")}
+            >
+              {l}
+            </li>
+          ))}
+          {status === "running" && !lines.length && emptyLine && <li>{emptyLine}</li>}
+        </ol>
+      )}
+      {showResult && result && (
+        <p className={cn("mt-2 text-[13px] break-words", status === "failed" ? "text-fail-ink" : "text-foreground")}>
+          {result}
+        </p>
+      )}
+    </div>
+  );
 }

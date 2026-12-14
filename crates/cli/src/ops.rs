@@ -7,7 +7,7 @@ use pitwall_core::config::Config;
 use pitwall_core::eta::{self, Range};
 use pitwall_core::model::Basis;
 use pitwall_core::model::{self, JobView, Kind, Model};
-use pitwall_core::poller::{HistoryRecord, Job, Poller, Settings, State};
+use pitwall_core::poller::{HistoryRecord, Poller, Settings, State};
 use pitwall_core::{demo, gh, logs, now_ms, repos};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -184,20 +184,11 @@ pub fn kind_name(k: Kind) -> &'static str {
     }
 }
 
-fn view(full: &str, j: &Job) -> JobView {
-    JobView {
-        repo: full.split('/').nth(1).unwrap_or(full).to_string(),
-        repo_full: full.to_string(),
-        kind: Kind::of(j),
-        job: j.clone(),
-    }
-}
-
 fn all_jobs(state: &State) -> Vec<JobView> {
     state
         .jobs
         .iter()
-        .flat_map(|(full, js)| js.iter().map(move |j| view(full, j)))
+        .flat_map(|(full, js)| model::views(full, js))
         .collect()
 }
 

@@ -28,7 +28,6 @@ mod ssh;
 mod tray;
 mod updates;
 
-use std::time::{SystemTime, UNIX_EPOCH};
 #[cfg(target_os = "macos")]
 use tauri::RunEvent;
 use tauri::WindowEvent;
@@ -41,10 +40,16 @@ fn demo_mode() -> Option<String> {
         .filter(|v| !v.is_empty() && v != "0")
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64)
+pub(crate) fn now_ms() -> u64 {
+    pitwall_core::now_ms() as u64
+}
+
+pub(crate) async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 fn main() {

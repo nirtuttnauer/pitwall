@@ -727,16 +727,7 @@ fn verdict_label(v: Verdict) -> &'static str {
 
 /// "now", "~6m", or "~6m (4–9m)" for a duration in ms.
 fn eta_text(mid: f64, low: f64, high: f64) -> String {
-    if mid < 30e3 && high < 30e3 {
-        return "now".into();
-    }
-    let a = |x: f64| approx(Some(x)).replace("under a minute", "<1m");
-    let (m, l, h) = (a(mid), a(low), a(high));
-    if l == h {
-        format!("~{m}")
-    } else {
-        format!("~{m} ({l}–{h})")
-    }
+    pitwall_core::format::approx_range(mid, low, high)
 }
 
 fn strategy(f: &mut Frame, app: &App, area: Rect) {

@@ -8,7 +8,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { clock, dur, hourLabel, timeLabel } from "../format.js";
-import { KIND_FILL } from "./bits";
+import { bayNames, KIND_FILL, useCopy } from "./bits";
 import {
   advance,
   dayStart,
@@ -96,13 +96,6 @@ function WallRow({ b, t }: { b: ReplayBay; t: number }) {
       </span>
     </div>
   );
-}
-
-/** "Bay 3", "Bays 5–9" or "Bays 1, 4": free bays named as briefly as they can be. */
-function freeNames(list: number[]) {
-  if (list.length === 1) return `Bay ${list[0]}`;
-  const run = list.every((x, k) => k === 0 || x === list[k - 1] + 1);
-  return run ? `Bays ${list[0]}–${list.at(-1)}` : `Bays ${list.join(", ")}`;
 }
 
 /**
@@ -375,17 +368,11 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
+  const { copied, copy } = useCopy();
   const copyLink = async () => {
     const url = `${location.origin}${location.pathname}${replayHash(time)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      showError("Couldn't copy the link.");
-    }
+    if (!(await copy(url))) showError("Couldn't copy the link.");
   };
-  const [copied, setCopied] = useState(false);
 
   const at = days.findIndex((d) => d.day === day);
   const older = at >= 0 ? days[at + 1]?.day : days.find((d) => d.day < day)?.day;
@@ -568,7 +555,7 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
                   {busyNow.length === 0
                     ? "Every bay is free"
                     : freeNow.length
-                      ? `${frame.targets.length > 1 ? `${freeNow.length} bays` : freeNames(freeNow)} free`
+                      ? `${frame.targets.length > 1 ? `${freeNow.length} bays` : bayNames(freeNow)} free`
                       : "No bay free"}
                 </div>
               </div>

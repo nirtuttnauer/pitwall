@@ -256,16 +256,7 @@ pub fn estimate(
     let views: Vec<JobView> = data
         .jobs
         .get(&full)
-        .map(|js| {
-            js.iter()
-                .map(|j| JobView {
-                    repo: full.split('/').nth(1).unwrap_or(&full).to_string(),
-                    repo_full: full.clone(),
-                    kind: Kind::of(j),
-                    job: j.clone(),
-                })
-                .collect()
-        })
+        .map(|js| crate::model::views(&full, js))
         .unwrap_or_default();
     let (event, push) = template(&views, event);
     if push.is_empty() {

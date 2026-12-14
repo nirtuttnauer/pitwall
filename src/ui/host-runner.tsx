@@ -3,7 +3,7 @@
 // cleanly. Off until you register one: nothing is downloaded or registered before you press
 // Register, and a request that would let public repos run code here needs your explicit OK.
 
-import { Check, CircleAlert, Cpu, LoaderCircle, ShieldAlert, Trash2, X } from "lucide-react";
+import { Check, Cpu, LoaderCircle, ShieldAlert, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -17,14 +17,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn, errorText } from "@/lib/utils";
 import { newTarget } from "../config.js";
 import { ago } from "../format.js";
 import { addHostTarget, DEFAULT_LABEL, dropHostTarget } from "../hostrunner.js";
-import { Section } from "./bits";
+import { CommandProgress, Field, Section } from "./bits";
 import { now as clock, saveConfig, useStore } from "./store";
 import { addHostRunner, checkHostRunner, hostRunnerStatus, removeHostRunner } from "./store/source";
 import type { HostRunner, HostRunnerCheck, HostRunnerInput, HostRunnerStatus, TargetConfig } from "./types";
@@ -178,22 +177,6 @@ const SERVICE: Record<HostRunner["service"], string> = {
   systemd: "a systemd user service",
   process: "started by Pitwall",
 };
-
-function Field({
-  id,
-  name,
-  hint,
-  error,
-  ...input
-}: { id: string; name: string; hint: React.ReactNode; error?: string } & React.ComponentProps<typeof Input>) {
-  return (
-    <div className="grid gap-1.5">
-      <Label htmlFor={id}>{name}</Label>
-      <Input id={id} aria-invalid={!!error} spellCheck={false} autoCapitalize="off" {...input} />
-      <p className={cn("text-xs leading-snug", error ? "text-fail-ink" : "text-muted-foreground")}>{error ?? hint}</p>
-    </div>
-  );
-}
 
 /**
  * The form. Check asks GitHub what the request would expose (registers nothing); Register is
@@ -425,43 +408,6 @@ function SetupDialog({
 
 function Progress({ run, onDismiss }: { run: Run; onDismiss: () => void }) {
   return (
-    <div
-      className={cn(
-        "rounded-md border px-3.5 py-3 text-sm",
-        run.status === "failed" && "border-fail/50 bg-fail/5",
-        run.status === "ok" && "border-pass/50 bg-pass/5",
-      )}
-      role="status"
-      aria-live="polite"
-    >
-      <div className="flex items-center gap-2 font-medium">
-        {run.status === "running" && <LoaderCircle className="size-4 animate-spin text-run-ink" />}
-        {run.status === "ok" && <Check className="size-4 text-pass-ink" />}
-        {run.status === "failed" && <CircleAlert className="size-4 text-fail-ink" />}
-        <span className="min-w-0 flex-1 truncate">
-          {run.what}
-          {run.status === "failed" && " failed"}
-        </span>
-        {run.status !== "running" && (
-          <Button variant="ghost" size="icon-xs" onClick={onDismiss} aria-label="Dismiss">
-            <X />
-          </Button>
-        )}
-      </div>
-      {run.lines.length > 0 && (
-        <ol className="mt-2 grid gap-0.5 font-mono text-xs text-muted-foreground">
-          {run.lines.map((l, i) => (
-            <li key={i}>{l}</li>
-          ))}
-        </ol>
-      )}
-      {run.result && (
-        <p
-          className={cn("mt-2 text-[13px] break-words", run.status === "failed" ? "text-fail-ink" : "text-foreground")}
-        >
-          {run.result}
-        </p>
-      )}
-    </div>
+    <CommandProgress status={run.status} title={run.what} lines={run.lines} result={run.result} onDismiss={onDismiss} />
   );
 }

@@ -4,15 +4,10 @@
 // removing stream their progress lines to the page over a channel. Nothing here runs until the
 // page asks, and the page only asks when you press Register or Remove.
 
+use crate::blocking;
 use pitwall_core::hostrunner;
 use serde_json::Value;
 use tauri::ipc::Channel;
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f)
-        .await
-        .map_err(|e| e.to_string())
-}
 
 #[tauri::command]
 pub async fn host_runner_status() -> Result<Value, String> {
