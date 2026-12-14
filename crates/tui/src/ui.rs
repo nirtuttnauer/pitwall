@@ -108,7 +108,9 @@ fn by(job: &pitwall_core::poller::Job) -> String {
 }
 
 fn branch_or_pr(j: &JobView) -> String {
-    j.job.pr.map_or(j.job.branch.clone(), |p| format!("#{p}"))
+    j.job
+        .pr
+        .map_or_else(|| j.job.branch.clone(), |p| format!("#{p}"))
 }
 
 pub fn draw(f: &mut Frame, app: &mut App) {
@@ -1036,31 +1038,41 @@ fn popup(f: &mut Frame, app: &mut App, area: Rect) {
                 height: area.height.saturating_sub(1),
                 ..area
             };
-            let body = match &*text.lock().unwrap() {
-                None => vec![Line::from(Span::styled("Loading…", dim()))],
-                Some(Err(e)) => vec![Line::from(Span::styled(e.clone(), fg(Color::Red)))],
-                Some(Ok(t)) => t
-                    .lines()
-                    .map(|l| {
-                        let style = if l.starts_with("##[error]") {
-                            fg(Color::Red)
-                        } else if l.starts_with("##[group]") || l.starts_with("[command]") {
-                            fg(Color::Cyan)
-                        } else if l.starts_with("##[") {
-                            dim()
-                        } else {
-                            Style::default()
-                        };
-                        Line::from(Span::styled(l.to_string(), style))
-                    })
-                    .collect(),
+            let visible = r.height.saturating_sub(2) as usize;
+            let body = match &*text.lock().unwrap_or_else(|e| e.into_inner()) {
+                None => {
+                    *scroll = 0;
+                    vec![Line::from(Span::styled("Loading…", dim()))]
+                }
+                Some(Err(e)) => {
+                    *scroll = 0;
+                    vec![Line::from(Span::styled(e.clone(), fg(Color::Red)))]
+                }
+                Some(Ok(t)) => {
+                    let total = t.lines().count();
+                    let max = (total.min(u16::MAX as usize) as u16).saturating_sub(visible as u16);
+                    *scroll = (*scroll).min(max);
+                    t.lines()
+                        .skip(*scroll as usize)
+                        .take(visible.max(1))
+                        .map(|l| {
+                            let style = if l.starts_with("##[error]") {
+                                fg(Color::Red)
+                            } else if l.starts_with("##[group]") || l.starts_with("[command]") {
+                                fg(Color::Cyan)
+                            } else if l.starts_with("##[") {
+                                dim()
+                            } else {
+                                Style::default()
+                            };
+                            Line::from(Span::styled(l.to_string(), style))
+                        })
+                        .collect()
+                }
             };
-            let max = (body.len() as u16).saturating_sub(r.height.saturating_sub(2));
-            *scroll = (*scroll).min(max);
             f.render_widget(Clear, r);
             f.render_widget(
                 Paragraph::new(body)
-                    .scroll((*scroll, 0))
                     .block(Block::bordered().title(format!(" Log · {title} "))),
                 r,
             );

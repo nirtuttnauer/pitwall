@@ -5,6 +5,8 @@
 // job ran) and suggests a request per repo, with the values for gha-runner-scale-set.
 // It reports; it changes nothing.
 
+import { quantile } from "./model.js";
+
 const DAY = 864e5;
 const MI = 2 ** 20;
 
@@ -17,11 +19,6 @@ const MEM_FLOOR = 256 * MI;
 const CPU_HEADROOM = 1.2;
 const MEM_HEADROOM = 1.25;
 
-function quantile(xs, q) {
-  if (!xs.length) return NaN;
-  const s = [...xs].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
-}
 const ceilTo = (x, step) => Math.ceil(x / step) * step;
 const known = (x) => Number.isFinite(x) && x > 0;
 
@@ -69,9 +66,12 @@ export function baysFor(target, cpuReq, memReq = NaN) {
  */
 export function rightSize(targets, history, now, { days = 14, minRuns = 5 } = {}) {
   const from = now - days * DAY;
-  const recent = history.filter(
-    (r) => r.completed >= from && r.completed <= now && Number.isFinite(r.cpuPeak) && Number.isFinite(r.memPeak),
-  );
+  const recentByRepo = new Map();
+  for (const r of history) {
+    if (r.completed >= from && r.completed <= now && Number.isFinite(r.cpuPeak) && Number.isFinite(r.memPeak)) {
+      (recentByRepo.get(r.repo) ?? recentByRepo.set(r.repo, []).get(r.repo)).push(r);
+    }
+  }
   return {
     days,
     minRuns,
@@ -85,7 +85,7 @@ export function rightSize(targets, history, now, { days = 14, minRuns = 5 } = {}
           const request = asked
             ? { cpuM: asked.cpuM ?? NaN, mem: asked.mem ?? NaN, assumed: false }
             : { cpuM: known(t.runnerCpuM) ? t.runnerCpuM : NaN, mem: NaN, assumed: true };
-          const rs = recent.filter((r) => r.repo === repo && (r.target == null || r.target === t.id));
+          const rs = (recentByRepo.get(repo) ?? []).filter((r) => r.target == null || r.target === t.id);
           const used = {
             cpuP95: quantile(
               rs.map((r) => r.cpuPeak),

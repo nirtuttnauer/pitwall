@@ -1,13 +1,9 @@
 // The maths behind the Insights screen, over stored history records (see historyRecord
 // in poller.js). Everything answers one question: is CI getting slower or flakier?
 
+import { median, quantileSorted } from "./model.js";
+
 const DAY = 864e5;
-const median = (xs) => quantile(xs, 0.5);
-function quantile(xs, q) {
-  if (!xs.length) return NaN;
-  const s = [...xs].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
-}
 const passed = (r) => r.result === "success";
 const failed = (r) => r.result === "failure" || r.result === "timed_out";
 const counted = (r) => passed(r) || failed(r);
@@ -18,13 +14,17 @@ const startOfDay = (ms) => new Date(ms).setHours(0, 0, 0, 0);
 
 function summary(records) {
   const c = records.filter(counted);
+  const waits = c
+    .map(wait)
+    .filter(good)
+    .sort((a, b) => a - b);
   return {
     jobs: records.length,
     counted: c.length,
     failed: c.filter(failed).length,
     passRate: c.length ? c.filter(passed).length / c.length : NaN,
-    waitP50: median(c.map(wait).filter(good)),
-    waitP90: quantile(c.map(wait).filter(good), 0.9),
+    waitP50: quantileSorted(waits, 0.5),
+    waitP90: quantileSorted(waits, 0.9),
     runP50: median(c.map(run).filter(good)),
   };
 }

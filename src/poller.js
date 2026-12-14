@@ -213,33 +213,24 @@ export function createPoller({
       const [owner, name] = new URL(s.spec.githubConfigUrl).pathname.split("/").filter(Boolean);
       return { owner, name, url: s.spec.githubConfigUrl };
     };
-    const repos = data.ars.items
-      .map(repoOf)
+    const arsEntries = data.ars.items.map((s) => ({ s, r: repoOf(s) }));
+    const repos = arsEntries
+      .map(({ r }) => r)
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-    const nsToRepo = Object.fromEntries(data.ars.items.map((s) => [s.metadata.namespace, repoOf(s).name]));
+    const nsToRepo = Object.fromEntries(arsEntries.map(({ s, r }) => [s.metadata.namespace, r.name]));
     // What one runner pod reserves: pod-level resources, else the sum of its containers.
-    const runnerCpuM = Math.max(
-      0,
-      ...data.ars.items.map((s) => {
-        const spec = s.spec.template?.spec ?? {};
-        const pod = cpuM(spec.resources?.requests?.cpu);
-        return Number.isFinite(pod)
-          ? pod
-          : (spec.containers ?? []).reduce((sum, c) => sum + (cpuM(c.resources?.requests?.cpu) || 0), 0);
-      }),
-    );
-    // The same, per repo's scale set, memory too: what Insights' right-sizing compares use against.
+    // Per repo's scale set, memory too: what Insights' right-sizing compares use against.
     const request = (spec, key, parse) => {
       const pod = parse(spec.resources?.requests?.[key]);
       if (Number.isFinite(pod)) return pod;
       const each = (spec.containers ?? []).map((c) => parse(c.resources?.requests?.[key])).filter(Number.isFinite);
       return each.length ? each.reduce((a, b) => a + b, 0) : null;
     };
-    const runnerRequests = data.ars.items.map((s) => {
-      const r = repoOf(s);
+    const runnerRequests = arsEntries.map(({ s, r }) => {
       const spec = s.spec.template?.spec ?? {};
       return { repo: `${r.owner}/${r.name}`, cpuM: request(spec, "cpu", cpuM), mem: request(spec, "memory", bytes) };
     });
+    const runnerCpuM = runnerRequests.reduce((max, r) => (Number.isFinite(r.cpuM) ? Math.max(max, r.cpuM) : max), 0);
     const usage = Object.fromEntries(
       (data.nodeMetrics?.items ?? []).map((m) => [
         m.metadata.name,
@@ -528,11 +519,15 @@ export function createPoller({
     const prBySha = new Map(); // a commit names its pull request exactly; a branch can have had several
     try {
       const pulls = await gh(`/repos/${owner}/${name}/pulls?state=all&sort=updated&direction=desc&per_page=50`);
-      for (const p of pulls.reverse())
-        if (p.head?.repo?.full_name === `${owner}/${name}`) {
+      const full = `${owner}/${name}`;
+      // Iterate in reverse without mutating `pulls` (which may be cached in `etags` for 304s).
+      for (let i = pulls.length - 1; i >= 0; i--) {
+        const p = pulls[i];
+        if (p.head?.repo?.full_name === full) {
           prByBranch.set(p.head.ref, p.number);
           if (p.head.sha) prBySha.set(p.head.sha, p.number);
         }
+      }
     } catch (e) {
       if (e instanceof RateLimited) throw e; // otherwise the page just lists these runs by branch
     }
@@ -595,11 +590,23 @@ export function createPoller({
   /** Note what was predicted for waiting jobs and how busy the bays were when jobs started, for history. */
   function trackEstimates() {
     const jobs = Object.values(state.jobs).flat();
-    const m = buildModel(state, now(), 6 * 3600_000, getHistory?.() ?? []);
-    for (const T of m.targets) for (const q of T.queue) if (!firstEta.has(q.job.id)) firstEta.set(q.job.id, q.startsAt);
+    const needsEta = jobs.some(
+      (j) =>
+        (j.status === "queued" || j.status === "waiting" || j.status === "pending" || j.status === "requested") &&
+        !firstEta.has(j.id),
+    );
+    if (needsEta) {
+      const m = buildModel(state, now(), 6 * 3600_000, getHistory?.() ?? []);
+      for (const T of m.targets)
+        for (const q of T.queue) if (!firstEta.has(q.job.id)) firstEta.set(q.job.id, q.startsAt);
+    }
+    const busyByTarget = new Map();
+    for (const j of jobs) {
+      if (j.status === "in_progress") busyByTarget.set(j.targetId, (busyByTarget.get(j.targetId) ?? 0) + 1);
+    }
     for (const j of jobs) {
       if (j.status !== "in_progress" || busyAtStart.has(j.id)) continue;
-      busyAtStart.set(j.id, jobs.filter((x) => x.status === "in_progress" && x.targetId === j.targetId).length);
+      busyAtStart.set(j.id, busyByTarget.get(j.targetId) ?? 0);
     }
     const ids = new Set(jobs.map((j) => j.id));
     for (const map of [firstEta, busyAtStart]) for (const id of map.keys()) if (!ids.has(id)) map.delete(id);

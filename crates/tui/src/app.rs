@@ -46,7 +46,10 @@ pub struct App {
     pub demo_history: Vec<HistoryRecord>,
     pub now: i64,
     pub model: Option<Model>,
+    pub etas: Vec<Eta>,
     pub state: State,
+    /// When the model was last built, so rapid keypresses don't rebuild it on every frame.
+    last_build: i64,
     /// A newer release's version, once a background check finds one.
     pub update: Arc<Mutex<Option<String>>>,
 }
@@ -66,7 +69,9 @@ impl App {
             demo_history,
             now,
             model: None,
+            etas: vec![],
             state: State::default(),
+            last_build: 0,
             update: Arc::default(),
         }
     }
@@ -75,14 +80,35 @@ impl App {
         matches!(self.source, Source::Demo)
     }
 
-    /// Take a fresh copy of the state and rebuild the model from it.
+    /// Take a fresh copy of the state and rebuild the model from it (at most once per second).
     pub fn refresh_model(&mut self) {
-        self.now = now_ms();
+        let now = now_ms();
+        if self.model.is_some() && now.saturating_sub(self.last_build) < 1000 {
+            return;
+        }
+        self.now = now;
+        self.last_build = now;
         let (state, history) = match &self.source {
             Source::Demo => (demo::state(self.now), &self.demo_history),
-            Source::Live { state, history, .. } => (state.lock().unwrap().clone(), &**history),
+            Source::Live { state, history, .. } => (
+                state
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone(),
+                &**history,
+            ),
         };
-        self.model = Some(model::build(&state, self.now, WINDOW_MS, history));
+        let model = model::build(&state, self.now, WINDOW_MS, history);
+        self.etas = model
+            .active_repos
+            .iter()
+            .chain(&model.quiet_repos)
+            .filter_map(|r| {
+                let full = format!("{}/{}", r.owner, r.name);
+                eta::estimate(&state, &model, self.now, &full, None).ok()
+            })
+            .collect();
+        self.model = Some(model);
         self.state = state;
     }
 
@@ -112,24 +138,29 @@ impl App {
     }
 
     /// A push to each repo with jobs, predicted: active repos first, like the Repos tab.
-    pub fn etas(&self) -> Vec<Eta> {
-        let Some(m) = &self.model else { return vec![] };
-        m.active_repos
-            .iter()
-            .chain(&m.quiet_repos)
-            .filter_map(|r| {
-                let full = format!("{}/{}", r.owner, r.name);
-                eta::estimate(&self.state, m, self.now, &full, None).ok()
-            })
-            .collect()
+    pub fn etas(&self) -> &[Eta] {
+        &self.etas
     }
 
     /// How many rows the current tab lets you move through.
     pub fn row_count(&self) -> usize {
         if self.tab == STRATEGY {
-            self.etas().len()
-        } else {
-            self.rows().len()
+            return self.etas.len();
+        }
+        let Some(m) = &self.model else { return 0 };
+        match self.tab {
+            0 => {
+                let bays = m
+                    .targets
+                    .iter()
+                    .flat_map(|t| t.nodes.iter().flat_map(|n| &n.bays))
+                    .filter(|b| b.job.is_some())
+                    .count();
+                let queue: usize = m.targets.iter().map(|t| t.queue.len()).sum();
+                bays + queue
+            }
+            1 => m.active_repos.iter().filter(|r| r.last.is_some()).count(),
+            _ => m.recent.len(),
         }
     }
 
@@ -137,7 +168,28 @@ impl App {
         if self.tab == STRATEGY {
             return None;
         }
-        self.rows().into_iter().nth(self.selected)
+        let m = self.model.as_ref()?;
+        match self.tab {
+            0 => {
+                let bays = m
+                    .targets
+                    .iter()
+                    .flat_map(|t| t.nodes.iter().flat_map(|n| &n.bays))
+                    .filter_map(|b| b.job.as_ref());
+                let queue = m
+                    .targets
+                    .iter()
+                    .flat_map(|t| t.queue.iter().map(|q| &q.job));
+                bays.chain(queue).nth(self.selected).cloned()
+            }
+            1 => m
+                .active_repos
+                .iter()
+                .filter_map(|r| r.last.as_ref())
+                .nth(self.selected)
+                .cloned(),
+            _ => m.recent.get(self.selected).cloned(),
+        }
     }
 
     /// Handle a key; true means quit.
@@ -197,6 +249,7 @@ impl App {
                 }
             }
             KeyCode::Char('r') => {
+                self.last_build = 0;
                 if let Source::Live { refresh, .. } = &self.source {
                     refresh.store(true, Ordering::Relaxed);
                 }

@@ -27,7 +27,7 @@ const SHORTCUTS: [string, string][] = [
 ];
 
 export function ShortcutsDialog() {
-  const { shortcutsOpen } = useStore();
+  const shortcutsOpen = useStore((s) => s.shortcutsOpen);
   const pages = usePluginPages().slice(0, 5);
   const list: [string, string][] = pages.length
     ? [

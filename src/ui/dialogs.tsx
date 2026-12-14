@@ -66,15 +66,18 @@ function Step({
 }) {
   const [copied, setCopied] = useState(false);
   // While searching: the matching lines and a little around each, with the gaps marked.
-  const shown = useMemo(() => {
-    if (!query) return s.lines.map((l, i) => ({ l, i }));
+  const { shown, matches } = useMemo(() => {
+    if (!query) return { shown: s.lines.map((l, i) => ({ l, i })), matches: 0 };
     const keep = new Set<number>();
+    let count = 0;
     s.lines.forEach((l, i) => {
-      if (l.text.toLowerCase().includes(query)) for (let k = i - CONTEXT; k <= i + CONTEXT; k++) keep.add(k);
+      if (l.text.toLowerCase().includes(query)) {
+        count++;
+        for (let k = i - CONTEXT; k <= i + CONTEXT; k++) keep.add(k);
+      }
     });
-    return s.lines.map((l, i) => ({ l, i })).filter((x) => keep.has(x.i));
+    return { shown: s.lines.map((l, i) => ({ l, i })).filter((x) => keep.has(x.i)), matches: count };
   }, [s.lines, query]);
-  const matches = query ? s.lines.filter((l) => l.text.toLowerCase().includes(query)).length : 0;
   const total = s.lines.length + s.skipped;
   const count = query
     ? `${matches} match${matches === 1 ? "" : "es"}`
@@ -280,7 +283,7 @@ function LogHeader({
 }
 
 export function LogDialog() {
-  const { log } = useStore();
+  const log = useStore((s) => s.log);
   const sections = log?.sections;
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [wrap, setWrap] = useState(false);
@@ -347,10 +350,13 @@ export function LogDialog() {
       return next;
     });
   // While searching, every step with a match is open and the rest step aside.
-  const shown =
-    sections
-      ?.map((s, i) => ({ s, i }))
-      .filter(({ s }) => !query || s.lines.some((l) => l.text.toLowerCase().includes(query))) ?? [];
+  const shown = useMemo(
+    () =>
+      sections
+        ?.map((s, i) => ({ s, i }))
+        .filter(({ s }) => !query || s.lines.some((l) => l.text.toLowerCase().includes(query))) ?? [],
+    [sections, query],
+  );
   const note = "px-5 py-7 text-sm text-muted-foreground";
 
   return (

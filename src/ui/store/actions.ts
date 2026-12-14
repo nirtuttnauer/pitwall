@@ -52,8 +52,11 @@ const findJob = (id: number) =>
         .find((j) => j.id === id)
     : undefined;
 
+let logToken = 0;
+
 /** Open a job's log. A running job is read live from its runner and refreshed until it ends. */
 export async function openLog(job: Job) {
+  const token = ++logToken;
   const failed = job.steps?.find((s) => s.conclusion === "failure")?.name;
   const view: LogView = {
     jobId: job.id,
@@ -65,7 +68,7 @@ export async function openLog(job: Job) {
     error: null,
   };
   set({ log: view });
-  const showing = () => state.log?.jobId === view.jobId && state.log.live === view.live;
+  const showing = () => token === logToken && state.log !== null;
   try {
     if (!view.live) {
       const text = await source.fetchLog(job.repoFull, job.id);
@@ -90,7 +93,10 @@ export async function openLog(job: Job) {
     if (showing()) set({ log: { ...view, sections: state.log?.sections ?? null, error: errorText(e) } });
   }
 }
-export const closeLog = () => set({ log: null });
+export const closeLog = () => {
+  logToken++;
+  set({ log: null });
+};
 
 /** Cancel every outdated run, one at a time, then let the next poll show the shorter queue. */
 export async function sweep(runs: { repoFull: string; runId: number }[]) {

@@ -47,10 +47,18 @@ function family() {
 
 /** One histogram's samples from a list of values in seconds, with the bucket bounds given. */
 function histogram(values, bounds, l) {
+  const counts = new Array(bounds.length).fill(0);
+  let sum = 0;
+  for (const v of values) {
+    sum += v;
+    for (let i = 0; i < bounds.length; i++) {
+      if (v <= bounds[i]) counts[i]++;
+    }
+  }
   const samples = [];
-  for (const le of bounds) samples.push([{ ...l, le: num(le) }, values.filter((v) => v <= le).length, "_bucket"]);
+  for (let i = 0; i < bounds.length; i++) samples.push([{ ...l, le: num(bounds[i]) }, counts[i], "_bucket"]);
   samples.push([{ ...l, le: "+Inf" }, values.length, "_bucket"]);
-  samples.push([l, values.reduce((s, v) => s + v, 0), "_sum"]);
+  samples.push([l, sum, "_sum"]);
   samples.push([l, values.length, "_count"]);
   return samples;
 }
@@ -193,8 +201,9 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
   // ---- Finished jobs, from the stored history
   const byRepo = new Map();
   for (const r of history) (byRepo.get(r.repo) ?? byRepo.set(r.repo, []).get(r.repo)).push(r);
+  const sortedByRepo = [...byRepo].sort(([a], [b]) => a.localeCompare(b));
   const finished = [];
-  for (const [repo, rs] of [...byRepo].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [repo, rs] of sortedByRepo) {
     const counts = new Map();
     for (const r of rs) counts.set(r.result ?? "unknown", (counts.get(r.result ?? "unknown") ?? 0) + 1);
     for (const [result, n] of [...counts].sort(([a], [b]) => a.localeCompare(b))) finished.push([{ repo, result }, n]);
@@ -212,7 +221,7 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
   const waited = (r) => (r.started && r.created && r.started >= r.created ? (r.started - r.created) / 1000 : NaN);
   const durations = [];
   const waits = [];
-  for (const [repo, rs] of [...byRepo].sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [repo, rs] of sortedByRepo) {
     durations.push(...histogram(rs.map(ran).filter(Number.isFinite), DURATION_BUCKETS, { repo }));
     waits.push(...histogram(rs.map(waited).filter(Number.isFinite), WAIT_BUCKETS, { repo }));
   }

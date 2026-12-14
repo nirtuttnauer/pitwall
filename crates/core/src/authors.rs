@@ -108,6 +108,9 @@ fn starts_with_word(s: &str, word: &str) -> bool {
 }
 
 fn agent_in_message(message: &str) -> Option<&'static str> {
+    if message.is_empty() {
+        return None;
+    }
     let lower = message.to_lowercase();
     if lower.contains("generated with [claude code") || lower.contains("generated with claude code")
     {
@@ -135,13 +138,16 @@ pub fn author_of(
     message: Option<&str>,
 ) -> Author {
     let login = login.unwrap_or_default();
-    let has_bot_suffix = login.to_lowercase().ends_with("[bot]");
-    let who = if has_bot_suffix {
-        &login[..login.len() - "[bot]".len()]
+    let lower_login = login.to_lowercase();
+    let has_bot_suffix = lower_login.ends_with("[bot]");
+    let (who, key) = if has_bot_suffix {
+        (
+            &login[..login.len() - "[bot]".len()],
+            &lower_login[..lower_login.len() - "[bot]".len()],
+        )
     } else {
-        login
+        (login, lower_login.as_str())
     };
-    let key = who.to_lowercase();
     let bot = kind == Some("Bot") || has_bot_suffix;
     let make = |kind, name: &str| Author {
         kind,
@@ -149,7 +155,7 @@ pub fn author_of(
         login: who.to_string(),
     };
     if bot {
-        if let Some(name) = lookup(AGENT_ACCOUNTS, &key) {
+        if let Some(name) = lookup(AGENT_ACCOUNTS, key) {
             return make(AuthorKind::Agent, name);
         }
     }
@@ -163,7 +169,7 @@ pub fn author_of(
         return make(AuthorKind::Agent, name);
     }
     if bot {
-        return make(AuthorKind::Bot, lookup(BOT_NAMES, &key).unwrap_or(who));
+        return make(AuthorKind::Bot, lookup(BOT_NAMES, key).unwrap_or(who));
     }
     make(
         AuthorKind::Human,

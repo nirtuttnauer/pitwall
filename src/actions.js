@@ -21,5 +21,5 @@ export function checkAction(state, { action, repo, id }) {
 export async function runAction(poller, req) {
   const path = checkAction(poller.state, req);
   await poller.request("POST", path);
-  setTimeout(() => poller.refresh(), 1500); // GitHub needs a moment to reflect it
+  setTimeout(() => poller.refresh(), 1500).unref?.(); // GitHub needs a moment to reflect it
 }

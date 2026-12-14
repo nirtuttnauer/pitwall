@@ -96,28 +96,31 @@ export function notifyFinished(data: RawState) {
   const notify = send;
 
   // The followed pull request gets one notification for its whole run, not one per job.
-  const all = Object.entries(data.jobs).flatMap(([full, jobs]) =>
-    jobs.map((j) => ({ ...j, repoFull: full, repo: full.split("/")[1], kind: kind(j) }) as Job),
-  );
-  const followed = state.followed ? groupChanges(all).find((c) => c.key === state.followed) : undefined;
-  const run = followed?.runs[0];
-  const quiet = new Set(run?.jobs.map((j) => j.id));
-  if (followed && run) {
-    const was = followedWas,
-      is = `${run.id}:${run.kind}`;
-    followedWas = is;
-    const wasActive = was === `${run.id}:running` || was === `${run.id}:queued`;
-    if (
-      !first &&
-      notifyReady &&
-      wasActive &&
-      (run.kind === "success" || run.kind === "failure" || run.kind === "cancelled")
-    ) {
-      const failed = run.jobs.filter((j) => j.kind === "failure").map((j) => j.name);
-      notify(
-        `${KIND_LABEL[run.kind]}: ${followed.repo} ${changeName(followed)}`,
-        failed.length ? `Failed: ${failed.join(", ")}` : run.title,
-      );
+  const quiet = new Set<number>();
+  if (state.followed) {
+    const all = Object.entries(data.jobs).flatMap(([full, jobs]) =>
+      jobs.map((j) => ({ ...j, repoFull: full, repo: full.split("/")[1], kind: kind(j) }) as Job),
+    );
+    const followed = groupChanges(all).find((c) => c.key === state.followed);
+    const run = followed?.runs[0];
+    if (run) for (const j of run.jobs) quiet.add(j.id);
+    if (followed && run) {
+      const was = followedWas,
+        is = `${run.id}:${run.kind}`;
+      followedWas = is;
+      const wasActive = was === `${run.id}:running` || was === `${run.id}:queued`;
+      if (
+        !first &&
+        notifyReady &&
+        wasActive &&
+        (run.kind === "success" || run.kind === "failure" || run.kind === "cancelled")
+      ) {
+        const failed = run.jobs.filter((j) => j.kind === "failure").map((j) => j.name);
+        notify(
+          `${KIND_LABEL[run.kind]}: ${followed.repo} ${changeName(followed)}`,
+          failed.length ? `Failed: ${failed.join(", ")}` : run.title,
+        );
+      }
     }
   }
 

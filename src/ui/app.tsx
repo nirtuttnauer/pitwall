@@ -303,14 +303,17 @@ function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?
 export function App() {
   const s = useStore();
   const now = useNow(s.skew);
+  // Quantize the clock passed to buildModel so coarse estimates/windows don't rebuild the full model every second.
+  const modelNow = Math.floor(now / 10_000) * 10_000;
   const m = useMemo(
-    () => (s.data ? buildModel(s.data, now, WINDOWS[s.windowKey], s.history, { authors: s.authorFilter }) : null),
-    [s.data, now, s.windowKey, s.history, s.authorFilter],
+    () => (s.data ? buildModel(s.data, modelNow, WINDOWS[s.windowKey], s.history, { authors: s.authorFilter }) : null),
+    [s.data, modelNow, s.windowKey, s.history, s.authorFilter],
   );
   // The Dock badge, tab title and sidebar count every job, whatever the wall is filtered to.
   const full = useMemo(
-    () => (s.authorFilter === "all" ? m : s.data ? buildModel(s.data, now, WINDOWS[s.windowKey], s.history) : null),
-    [m, s.authorFilter, s.data, now, s.windowKey, s.history],
+    () =>
+      s.authorFilter === "all" ? m : s.data ? buildModel(s.data, modelNow, WINDOWS[s.windowKey], s.history) : null,
+    [m, s.authorFilter, s.data, modelNow, s.windowKey, s.history],
   );
   const wide = useMedia(`(min-width: ${QUEUE_BESIDE}px)`);
 
