@@ -32,11 +32,16 @@ pub fn token() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&o.stdout).trim().to_string())
 }
 
-/// A GitHub owner or repo name: letters, digits, '.', '_' and '-', not starting with '-' or '.'.
+/// A GitHub owner or repo name: letters, digits, '.', '_' and '-', up to 100, starting with a
+/// letter, digit or '_', and never the '.git' suffix GitHub itself strips. One rule for every
+/// place a name is checked (targets, repo changes, logs); src/config.js has the same.
 pub fn valid_slug(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 100
-        && !s.starts_with(['-', '.'])
+        && !s.ends_with(".git")
+        && s.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
         && s.chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
@@ -90,10 +95,10 @@ mod tests {
 
     #[test]
     fn slugs() {
-        for ok in ["acme", "my-repo", "Repo_1.2"] {
+        for ok in ["acme", "my-repo", "Repo_1.2", "_x"] {
             assert!(valid_slug(ok), "{ok}");
         }
-        for bad in ["", "-x", ".hidden", "a/b", "a b", "a;b", "../x"] {
+        for bad in ["", "-x", ".hidden", "a/b", "a b", "a;b", "../x", "x.git", &"a".repeat(101)] {
             assert!(!valid_slug(bad), "{bad:?}");
         }
     }

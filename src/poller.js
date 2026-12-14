@@ -39,7 +39,7 @@ export function bytes(q) {
 /** CPU readings kept per runner pod for its graph. */
 const SERIES_MAX = 240;
 
-export const DEFAULTS = {
+const DEFAULTS = {
   runsPerRepo: 30,
   piEveryMs: 15_000,
   fullEveryMs: 5 * 60_000,

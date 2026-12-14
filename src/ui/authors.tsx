@@ -4,10 +4,11 @@
 import { Bot, Sparkles, Users } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
+import { AUTHOR_KINDS, AUTHOR_LABEL } from "../authors.js";
 import { setAuthorFilter } from "./store";
-import type { Author, AuthorFilter, Job, Model } from "./types";
+import type { Author, AuthorFilter, AuthorKind, Job, Model } from "./types";
 
-const ICON = { bot: Bot, agent: Sparkles, human: Users } as const;
+const ICON: Record<AuthorKind, typeof Bot> = { human: Users, bot: Bot, agent: Sparkles };
 
 function chipTitle(a: Author) {
   if (a.kind === "bot") return `Started by a bot (${a.login})`;
@@ -45,9 +46,8 @@ export function AuthorChip({ job, className, compact }: { job: Job; className?: 
 
 const OPTIONS: { value: AuthorFilter; label: string; icon?: typeof Bot }[] = [
   { value: "all", label: "Everyone" },
-  { value: "human", label: "People", icon: Users },
-  { value: "bot", label: "Bots", icon: Bot },
-  { value: "agent", label: "Agents", icon: Sparkles },
+  // The kinds and their names come from the shared author model (plain JS, hence the cast).
+  ...(AUTHOR_KINDS as AuthorKind[]).map((value) => ({ value, label: AUTHOR_LABEL[value], icon: ICON[value] })),
 ];
 
 /**

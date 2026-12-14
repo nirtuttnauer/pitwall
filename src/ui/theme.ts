@@ -14,7 +14,7 @@ export function savedTheme(): Theme {
   }
 }
 
-export function applyTheme(theme: Theme = savedTheme()) {
+function applyTheme(theme: Theme = savedTheme()) {
   document.documentElement.classList.toggle("dark", theme === "dark" || (theme === "system" && system.matches));
 }
 

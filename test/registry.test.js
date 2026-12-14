@@ -8,7 +8,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { addableRepos, checkRepoChange, isSlug, lineSplitter, repoCommand } from "../src/registry.js";
+import { isSlug } from "../src/config.js";
+import { addableRepos, checkRepoChange, lineSplitter, repoCommand } from "../src/registry.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE = join(ROOT, "test/fake-cluster");

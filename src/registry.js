@@ -3,9 +3,7 @@
 // The work itself happens on the target's host (pi-repo.sh, over SSH); this file checks
 // requests and lists the GitHub repos that could be added.
 
-/** A GitHub owner or repo name, safe to put in a shell command unquoted. */
-const SLUG = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
-export const isSlug = (s) => typeof s === "string" && SLUG.test(s) && !s.endsWith(".git");
+import { isSlug } from "./config.js";
 
 /** How long one change may take on the host: helm waits up to 3 minutes, then the listener check. */
 export const REPO_CHANGE_TIMEOUT_MS = 6 * 60_000;

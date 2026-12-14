@@ -13,7 +13,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { memo, useEffect, useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
@@ -23,6 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn, errorText } from "@/lib/utils";
 import { ago, dur, pct } from "../format.js";
 import { Section, useCopy } from "./bits";
+import { LimitLine } from "./charts";
 import { StatCard } from "./headline";
 import { InsightsLoading } from "./loading";
 import { buildInsights, type Fix, failureReasons, fixFirst, REASON_LABEL, replay, rightSize } from "./logic";
@@ -146,15 +147,7 @@ function Bars({
             tickFormatter={axis}
             domain={[0, max ?? ((most: number) => Math.max(most, limit?.y ?? 0) * 1.1 || 1)]}
           />
-          {limit && (
-            <ReferenceLine
-              y={limit.y}
-              stroke="var(--fail)"
-              strokeDasharray="4 4"
-              strokeOpacity={0.55}
-              label={{ value: limit.label, position: "insideTopLeft", fontSize: 10, fill: "var(--muted-foreground)" }}
-            />
-          )}
+          <LimitLine limit={limit} />
           <ChartTooltip
             cursor={{ fill: "var(--muted)" }}
             content={({ active, payload }) => {

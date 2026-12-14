@@ -5,13 +5,13 @@
 import { createHash } from "node:crypto";
 import { buildModel } from "./model.js";
 
-export const DISPLAY_VERSION = 1;
+const DISPLAY_VERSION = 1;
 
 /** Amber when the oldest queued job has waited this long. */
-export const LONG_WAIT_MS = 10 * 60e3;
+const LONG_WAIT_MS = 10 * 60e3;
 /** Amber when a host is at least this hot (°C), or its disk at least this full. */
 export const HOT_C = 75;
-export const FULL_DISK = 0.9;
+const FULL_DISK = 0.9;
 /** The branches whose latest run decides if a repo is broken. */
 const MAIN = new Set(["main", "master"]);
 

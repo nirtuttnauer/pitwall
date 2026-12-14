@@ -11,8 +11,8 @@ const DAY = 864e5;
 const MI = 2 ** 20;
 
 /** Requests rounded up to these steps, and never below the floors. */
-export const CPU_STEP = 100; // millicores
-export const MEM_STEP = 128 * MI;
+const CPU_STEP = 100; // millicores
+const MEM_STEP = 128 * MI;
 const CPU_FLOOR = 100;
 const MEM_FLOOR = 256 * MI;
 /** Headroom over the measured usage: 20% over the 95th percentile peak for CPU, more for memory. */

@@ -75,7 +75,7 @@ export const STUCK_MS = 5 * 60e3;
  * same pull request (or branch): their commit has been replaced, so their result won't matter.
  * → [{ runId, repo, repoFull, branch, pr, title, queued, running }], oldest first.
  */
-export function staleRuns(jobs) {
+function staleRuns(jobs) {
   const lines = new Map(); // one line of work -> its runs
   for (const j of jobs) {
     const key = `${j.repoFull}#${j.pr ?? `branch:${j.branch}`}#${j.workflow}#${j.event}`;

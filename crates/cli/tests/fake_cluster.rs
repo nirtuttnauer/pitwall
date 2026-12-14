@@ -3,10 +3,11 @@
 //! fake `gh` that writes down the POSTs it is asked to make.
 
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+
+mod common;
 
 const BIN: &str = env!("CARGO_BIN_EXE_pitwall");
 
@@ -73,46 +74,19 @@ fn github() -> String {
     ]});
     let jobs101 = json!({ "jobs": [job(1003, 101, "Unit tests", "queued", Value::Null, 4)] });
 
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = BufReader::new(stream.try_clone().unwrap());
-            let mut line = String::new();
-            if reader.read_line(&mut line).is_err() {
-                continue;
-            }
-            loop {
-                let mut h = String::new();
-                if reader.read_line(&mut h).unwrap_or(0) == 0 || h == "\r\n" {
-                    break;
-                }
-            }
-            let path = line.split_whitespace().nth(1).unwrap_or("").to_string();
-            let p = path.split('?').next().unwrap_or("");
-            let body = match p {
-                "/repos/acme/app/actions/runs" => runs.to_string(),
-                "/repos/acme/app/pulls" => pulls.to_string(),
-                "/repos/acme/app/actions/runs/100/jobs" => jobs100.to_string(),
-                "/repos/acme/app/actions/runs/101/jobs" => jobs101.to_string(),
-                _ if p.ends_with("/actions/runs") => json!({ "workflow_runs": [] }).to_string(),
-                _ if p.ends_with("/pulls") => "[]".into(),
-                _ => String::new(),
-            };
-            let status = if body.is_empty() {
-                "404 Not Found"
-            } else {
-                "200 OK"
-            };
-            let mut s = stream;
-            let _ = write!(
-                s,
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nX-RateLimit-Remaining: 4999\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-        }
-    });
-    base
+    common::serve(move |path| {
+        let p = path.split('?').next().unwrap_or("");
+        let body = match p {
+            "/repos/acme/app/actions/runs" => runs.to_string(),
+            "/repos/acme/app/pulls" => pulls.to_string(),
+            "/repos/acme/app/actions/runs/100/jobs" => jobs100.to_string(),
+            "/repos/acme/app/actions/runs/101/jobs" => jobs101.to_string(),
+            _ if p.ends_with("/actions/runs") => json!({ "workflow_runs": [] }).to_string(),
+            _ if p.ends_with("/pulls") => "[]".into(),
+            _ => return common::Reply::json_not_found(),
+        };
+        common::Reply::json(body)
+    })
 }
 
 struct Fixture {

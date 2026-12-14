@@ -5,7 +5,7 @@
 
 import { Boxes, Clock, Cpu, HardDrive, MemoryStick, Server, Thermometer, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { Area, AreaChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { Separator } from "@/components/ui/separator";
@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { dur, hourLabel, pct, timeLabel } from "../format.js";
 import { bucketHealth, healthSummary, stepFor } from "../machine.js";
 import { Section } from "./bits";
+import { LimitLine } from "./charts";
 import { openMachine, readHealth, saved, useStore } from "./store";
 import type { HealthSample, Model, Target, Vitals } from "./types";
 
@@ -205,15 +206,7 @@ function Graph({
           domain={[0, top ?? ((max: number) => Math.max(max, limit?.y ?? 0) * 1.1 || 1)]}
           allowDecimals={!integer}
         />
-        {limit && (
-          <ReferenceLine
-            y={limit.y}
-            stroke="var(--fail)"
-            strokeDasharray="4 4"
-            strokeOpacity={0.55}
-            label={{ value: limit.label, position: "insideTopLeft", fontSize: 10, fill: "var(--muted-foreground)" }}
-          />
-        )}
+        <LimitLine limit={limit} />
         <ChartTooltip
           cursor={{ stroke: "var(--ring)", strokeWidth: 1 }}
           content={({ active, payload }) => {

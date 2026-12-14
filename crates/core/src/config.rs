@@ -1,5 +1,6 @@
 //! The targets Pitwall watches, kept as JSON (config.json) in the app's config folder.
 
+use crate::gh::valid_slug;
 use crate::ssh::valid_hosts;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -32,18 +33,6 @@ impl Target {
     pub fn is_github(&self) -> bool {
         self.source == "github"
     }
-}
-
-/// A GitHub owner or repo name: letters, digits, '.', '_' and '-', not starting with '.' or '-'.
-fn valid_slug(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 100
-        && !s.ends_with(".git")
-        && s.chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 /// owner/name.
