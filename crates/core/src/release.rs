@@ -27,7 +27,6 @@ pub struct Release {
     /// Without the leading "v".
     pub version: String,
     pub url: String,
-    pub notes: String,
     pub assets: Vec<Asset>,
 }
 
@@ -43,7 +42,6 @@ impl Release {
         Some(Release {
             version: tag.trim_start_matches('v').to_string(),
             url: v["html_url"].as_str().unwrap_or_default().to_string(),
-            notes: v["body"].as_str().unwrap_or_default().to_string(),
             assets: v["assets"]
                 .as_array()
                 .map(|a| {

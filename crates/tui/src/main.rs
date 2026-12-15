@@ -44,7 +44,7 @@ CONFIG
   on macOS), then ./config.json.
 
 KEYS
-  1 2 3 / Tab   switch view          ↑ ↓ / j k   move
+  1 2 3 4 / Tab switch view          ↑ ↓ / j k   move
   Enter         job details          l           job log
   r             refresh now          Esc         close
   q / Ctrl-C    quit

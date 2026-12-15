@@ -3,8 +3,7 @@
 // worked out from history records (see historyRecord in poller.js); records don't say which
 // runner took a job, so each job is put in the first bay that was free when it started.
 
-const MIN = 60_000,
-  DAY = 864e5;
+const MIN = 60_000;
 
 /** Local midnight of the day holding `t`. */
 export const dayStart = (t) => new Date(t).setHours(0, 0, 0, 0);
@@ -261,5 +260,3 @@ export function parseReplayHash(hash) {
   if (!Number.isFinite(t) || new Date(t).getDate() !== d) return null;
   return { day: dayStart(t), t: h === undefined ? null : t };
 }
-
-export { DAY };

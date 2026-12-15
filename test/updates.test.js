@@ -2,7 +2,6 @@
 // server's /api/info and /api/check-update against a pretend GitHub.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -10,6 +9,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checksDisabled, isNewer, newerRelease, REPO } from "../src/updates.js";
+import { startServer } from "./helpers.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const { version: VERSION } = JSON.parse(await readFile(join(ROOT, "package.json"), "utf8"));
@@ -60,38 +60,26 @@ describe("the browser version's server", () => {
     }).listen(0, "127.0.0.1");
     await new Promise((r) => github.once("listening", r));
     data = await mkdtemp(join(tmpdir(), "pitwall-updates-"));
-    server = spawn(process.execPath, ["server.js"], {
-      cwd: ROOT,
+    server = await startServer({
       env: {
-        ...process.env,
-        PORT: "0",
         PITWALL_DATA: data,
         PITWALL_DEMO: "0",
         PITWALL_NO_UPDATE_CHECK: "",
         PITWALL_GITHUB_API: `http://127.0.0.1:${github.address().port}`,
       },
-      stdio: ["ignore", "pipe", "inherit"],
     });
-    base = await new Promise((resolve) => {
-      server.stdout.on("data", (b) => {
-        const m = /http:\/\/localhost:(\d+)/.exec(String(b));
-        if (m) resolve(`http://localhost:${m[1]}`);
-      });
-    });
+    base = server.url;
   });
   after(async () => {
-    server.kill();
+    server.stop();
     github.close();
     await rm(data, { recursive: true, force: true });
   });
 
   test("/api/info carries a newer release once GitHub has answered", async () => {
-    let info;
-    for (let i = 0; i < 50; i++) {
-      info = await (await fetch(`${base}/api/info`)).json();
-      if (info.updateChecked) break;
-      await new Promise((r) => setTimeout(r, 100));
-    }
+    latest = "v99.0.0";
+    await fetch(`${base}/api/check-update`, { method: "POST" }); // whatever order the tests run in
+    const info = await (await fetch(`${base}/api/info`)).json();
     assert.equal(info.version, VERSION);
     assert.equal(info.updateChecked, true);
     assert.deepEqual(info.update, { version: "99.0.0", url: "https://example.com/v99.0.0" });

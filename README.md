@@ -198,7 +198,8 @@ Everywhere else, on each cluster you want to watch:
    mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config && chmod 600 ~/.kube/config
    ```
 
-   Pitwall only reads (`kubectl get`), so a read-only kubeconfig is enough.
+   Watching only reads (`kubectl get`), so a read-only kubeconfig covers it. Live logs need
+   `exec` in the runner namespace, and adding or removing a repo needs write access.
 4. *(Optional)* **metrics-server** for live CPU and memory per node. k3s includes it.
 
 On your Mac: Node 22+ and the [GitHub CLI](https://cli.github.com) logged in
@@ -246,6 +247,7 @@ with a click (Settings › About). The macOS build isn't notarized by Apple, so 
 time, right-click the app and choose **Open**, or run
 `xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
 
+<a id="in-a-browser-with-docker"></a>
 **In a browser, with Docker.** One command, nothing to install but Docker. It uses your
 SSH keys and your GitHub CLI login, and keeps targets and history in a `pitwall` volume:
 
@@ -267,6 +269,7 @@ first: `docker run --rm -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtutt
 - The token is stored with the container. `gh auth token` gives the one your GitHub CLI
   already uses.
 
+<a id="in-your-cluster-with-helm"></a>
 **In your cluster, with Helm.** Pitwall runs as one pod beside Actions Runner Controller and
 reads the cluster through the Kubernetes API with a read-only service account, so there is no
 SSH and no kubeconfig to copy:

@@ -16,8 +16,9 @@ Only the latest release gets fixes.
 
 ## What Pitwall does with your access
 
-- It only reads from the cluster (`kubectl get`, and logs from runner pods), so a
-  read-only kubeconfig is enough.
+- Watching only reads from the cluster (`kubectl get`, and logs from runner pods). Live logs
+  need `exec` in the runner namespace, and adding or removing a repo needs write access, so a
+  read-only kubeconfig covers watching.
 - Host and resource names are checked in JavaScript and again in Rust before they reach
   a command line, and SSH runs with `BatchMode`, so it never answers a prompt.
 - The GitHub token stays with the GitHub CLI and is sent only to `api.github.com`.

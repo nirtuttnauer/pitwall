@@ -6,7 +6,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isSlug } from "../src/config.js";
 import { addableRepos, checkRepoChange, lineSplitter, repoCommand } from "../src/registry.js";
@@ -137,8 +137,9 @@ describe("pi-repo.sh", { skip: !hasPython && "needs python3, like the cluster ho
     dir = await mkdtemp(join(tmpdir(), "pitwall-repo-"));
     await writeFile(join(dir, "kubeconfig"), "");
     env = { ...process.env, FAKE_CLUSTER: join(dir, "cluster.json"), KUBECONFIG: join(dir, "kubeconfig") };
-    await writeFile(env.FAKE_CLUSTER, JSON.stringify(START));
   });
+  // Each test starts from the same cluster: one test's leftovers must not decide another's.
+  beforeEach(() => writeFile(env.FAKE_CLUSTER, JSON.stringify(START)));
   after(() => rm(dir, { recursive: true, force: true }));
 
   test("add copies an existing scale set: values, chart, token and network policy", async () => {
@@ -200,6 +201,7 @@ describe("pi-repo.sh", { skip: !hasPython && "needs python3, like the cluster ho
   });
 
   test("remove uninstalls and deletes the repo's namespace, and only that", async () => {
+    assert.equal((await run("add", "My_Repo.js")).code, 0, "the repo has to exist first");
     const r = await run("remove", "My_Repo.js");
     assert.equal(r.code, 0, r.err);
     const c = await cluster();

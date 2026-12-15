@@ -119,7 +119,7 @@ An ESP32 with an RGB LED (or a NeoPixel) on your Wi-Fi:
 import network, time, urequests
 from machine import Pin, PWM
 
-URL = "http://192.168.1.20:4377/api/display?max=0"
+URL = "http://192.168.1.20:4378/api/display?max=0"
 TOKEN = "your-token"
 COLOURS = {"green": (0, 255, 0), "amber": (255, 120, 0), "red": (255, 0, 0), "off": (0, 0, 0)}
 pins = [PWM(Pin(p), freq=1000) for p in (25, 26, 27)]

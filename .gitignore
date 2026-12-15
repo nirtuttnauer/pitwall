@@ -17,4 +17,3 @@ health.jsonl
 *.log
 .env
 .env.local
-!.env.example
