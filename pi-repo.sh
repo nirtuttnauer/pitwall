@@ -81,9 +81,26 @@ fi
 [ "$found" = 0 ] || fail "$OWNER/$REPO already has runners on $host (namespace $ns)."
 [ "$ns" != - ] || fail "No runner scale set on $host to copy settings from. Register the first repo with runner-setup/add-repo.sh."
 [ "$release" != - ] || fail "The scale set in $ns wasn't installed with Helm, so there are no settings to copy."
-new="arc-$(echo "$REPO" | tr '[:upper:]_.' '[:lower:]--')"
+new="arc-$(printf '%s' "$REPO" | tr '[:upper:]_.' '[:lower:]--' | sed 's/-*$//')"
 [ ${#new} -le 63 ] || fail "The repo name is too long for a Kubernetes namespace ($new)."
-k get namespace "$new" >/dev/null 2>&1 && step "Namespace $new is already there; reusing it"
+if k get namespace "$new" >/dev/null 2>&1; then
+  # Never install over the controller's or the token's namespace, and never over another repo's
+  # scale set: "helm upgrade" would re-point that release at this repo and break the other one.
+  case "$new" in
+  arc-systems | arc-runners) fail "The namespace $new belongs to the controller or its token, not to $OWNER/$REPO." ;;
+  esac
+  foreign=$(printf '%s' "$ars" | URL="$url" NS="$new" py '
+import json, os, sys
+url = os.environ["URL"].rstrip("/").lower()
+ns = os.environ["NS"]
+print(", ".join(sorted({s["spec"].get("githubConfigUrl") or "(a scale set with no repo)"
+    for s in json.load(sys.stdin)["items"]
+    if s["metadata"]["namespace"] == ns and (s["spec"].get("githubConfigUrl") or "").rstrip("/").lower() != url})))
+')
+  [ -z "$foreign" ] ||
+    fail "The namespace $new already serves $foreign, not $OWNER/$REPO. Remove that repo first, or give this one a different name."
+  step "Namespace $new is already there; reusing it"
+fi
 
 step "Copying the settings of $release in $ns"
 "$HELM" -n "$ns" get values "$release" -o json >"$tmp/values.json" 2>"$tmp/err" ||

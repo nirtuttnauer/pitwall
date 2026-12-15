@@ -235,7 +235,7 @@ export function Repos({ m, now }: { m: Model; now: number }) {
         {head}
         <TableBody>
           {m.activeRepos.map((r) => (
-            <RepoRows key={r.name} r={r} now={now} />
+            <RepoRows key={`${r.owner}/${r.name}`} r={r} now={now} />
           ))}
         </TableBody>
       </Table>
@@ -243,7 +243,7 @@ export function Repos({ m, now }: { m: Model; now: number }) {
         <p className="border-t px-4 py-3 text-xs text-muted-foreground">
           No recent jobs:{" "}
           {m.quietRepos.map((r, i) => (
-            <Fragment key={r.name}>
+            <Fragment key={`${r.owner}/${r.name}`}>
               {i > 0 && <span className="mx-1.5 opacity-60">·</span>}
               <ExtLink href={r.url} className="text-foreground/80">
                 {r.name}

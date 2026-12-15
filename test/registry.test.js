@@ -127,8 +127,8 @@ const START = {
 describe("pi-repo.sh", { skip: !hasPython && "needs python3, like the cluster host" }, () => {
   let dir, env;
   const script = () => readFile(join(ROOT, "pi-repo.sh"), "utf8");
-  const run = async (op, repo) => {
-    const cmd = repoCommand(await script(), { op, owner: "acme", repo, label: "pi-k3s" });
+  const run = async (op, repo, owner = "acme") => {
+    const cmd = repoCommand(await script(), { op, owner, repo, label: "pi-k3s" });
     const r = spawnSync(join(FAKE, "ssh"), ["tuttnpi", cmd], { env, encoding: "utf8" });
     return { code: r.status, out: r.stdout.trim().split("\n"), err: r.stderr.trim() };
   };
@@ -157,6 +157,31 @@ describe("pi-repo.sh", { skip: !hasPython && "needs python3, like the cluster ho
     const r = await run("add", "aftur");
     assert.equal(r.code, 3);
     assert.match(r.err, /already has runners on tuttnpi/);
+  });
+
+  test("add refuses a namespace that already serves another repo", async () => {
+    const r = await run("add", "aftur", "other");
+    assert.equal(r.code, 3);
+    assert.match(r.err, /namespace arc-aftur already serves https:\/\/github\.com\/acme\/aftur, not other\/aftur/);
+    assert.ok(
+      (await cluster()).ars.every((a) => a.url !== "https://github.com/other/aftur"),
+      "nothing installed",
+    );
+  });
+
+  test("add refuses the controller's and the token's namespaces", async () => {
+    const r = await run("add", "systems", "other");
+    assert.equal(r.code, 3);
+    assert.match(r.err, /belongs to the controller or its token/);
+  });
+
+  test("an existing empty namespace is reused", async () => {
+    const c = await cluster();
+    c.namespaces.push("arc-empty");
+    await writeFile(env.FAKE_CLUSTER, JSON.stringify(c));
+    const r = await run("add", "empty");
+    assert.equal(r.code, 0, r.err);
+    assert.ok(r.out.includes("Namespace arc-empty is already there; reusing it"));
   });
 
   test("a token that can't see the repo is reported, with what to do", async () => {

@@ -273,6 +273,14 @@ pub fn parse_time(s: &str) -> Option<i64> {
     let offset_min = match rest {
         "Z" | "z" | "" => 0,
         o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) => {
+            // Slice only after checking the bytes are the ASCII digits a boundary slice needs.
+            let b = o.as_bytes();
+            if !b[1..3].iter().all(u8::is_ascii_digit)
+                || b[3] != b':'
+                || !b[4..6].iter().all(u8::is_ascii_digit)
+            {
+                return None;
+            }
             let v = o[1..3].parse::<i64>().ok()? * 60 + o[4..6].parse::<i64>().ok()?;
             if o.starts_with('-') {
                 -v
@@ -380,7 +388,16 @@ pub fn apply_snapshot(
             .map(Vec::as_slice)
             .unwrap_or(&[])
     }
-    let ars = items(&data["ars"]);
+    // The three lists a snapshot always has. A reply without them is not a snapshot: refuse it
+    // rather than record a healthy, empty cluster over the last good one.
+    fn required_items<'a>(data: &'a Value, key: &str) -> Result<&'a [Value], String> {
+        data[key]
+            .get("items")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .ok_or_else(|| format!("not a pi-snapshot.sh snapshot: {key}.items is missing"))
+    }
+    let ars = required_items(data, "ars")?;
     let repo_of = |s: &Value| -> Option<Repo> {
         let url = s["spec"]["githubConfigUrl"].as_str()?;
         let path = url.split("://").nth(1).unwrap_or(url);
@@ -441,7 +458,7 @@ pub fn apply_snapshot(
             (str_of(&m["metadata"]["name"]), u)
         })
         .collect();
-    let mut nodes: Vec<Node> = items(&data["nodes"])
+    let mut nodes: Vec<Node> = required_items(data, "nodes")?
         .iter()
         .map(|n| {
             let name = str_of(&n["metadata"]["name"]);
@@ -481,7 +498,7 @@ pub fn apply_snapshot(
             (str_of(&m["metadata"]["name"]), u)
         })
         .collect();
-    let pods = items(&data["pods"])
+    let pods = required_items(data, "pods")?
         .iter()
         .filter_map(|p| {
             let namespace = str_of(&p["metadata"]["namespace"]);
@@ -846,6 +863,8 @@ impl Poller {
             .unwrap_or(&[]);
         // Pull requests by head branch: GitHub often leaves a run's own pull_requests list empty.
         let mut pr_by_branch: HashMap<String, u64> = HashMap::new();
+        // By head commit too: a branch can have had several pull requests, a commit only one.
+        let mut pr_by_sha: HashMap<String, u64> = HashMap::new();
         let full = format!("{owner}/{name}");
         match self.github.get(&format!(
             "/repos/{owner}/{name}/pulls?state=all&sort=updated&direction=desc&per_page=50"
@@ -857,6 +876,11 @@ impl Poller {
                             (p["head"]["ref"].as_str(), p["number"].as_u64())
                         {
                             pr_by_branch.insert(r.to_string(), n);
+                        }
+                        if let (Some(sha), Some(n)) =
+                            (p["head"]["sha"].as_str(), p["number"].as_u64())
+                        {
+                            pr_by_sha.insert(sha.to_string(), n);
                         }
                     }
                 }
@@ -903,11 +927,19 @@ impl Poller {
             for (r, jobs) in chunk.iter().zip(fetched) {
                 let jobs = jobs?;
                 let branch = str_of(&r["head_branch"]);
+                let sha = r["head_sha"].as_str().unwrap_or_default();
                 let mapped: Vec<Job> = jobs["jobs"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|j| map_job(j, r, pr_by_branch.get(&branch).copied()))
+                    .map(|j| {
+                        map_job(
+                            j,
+                            r,
+                            pr_by_sha.get(sha).copied(),
+                            pr_by_branch.get(&branch).copied(),
+                        )
+                    })
                     .collect();
                 self.job_cache.insert(
                     r["id"].as_u64().unwrap_or_default(),
@@ -1093,7 +1125,7 @@ fn union_repos(targets: &[TargetState]) -> Vec<Repo> {
 }
 
 /// One job from GitHub's API, with its run's details.
-fn map_job(j: &Value, r: &Value, pr_by_branch: Option<u64>) -> Job {
+fn map_job(j: &Value, r: &Value, pr_by_sha: Option<u64>, pr_by_branch: Option<u64>) -> Job {
     let status = str_of(&j["status"]);
     let raw_steps = j["steps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let runner = j["runner_name"]
@@ -1111,7 +1143,10 @@ fn map_job(j: &Value, r: &Value, pr_by_branch: Option<u64>) -> Job {
         name: str_of(&j["name"]),
         workflow: str_of(&r["name"]),
         title: str_of(&r["display_title"]),
-        pr: r["pull_requests"][0]["number"].as_u64().or(pr_by_branch),
+        pr: r["pull_requests"][0]["number"]
+            .as_u64()
+            .or(pr_by_sha)
+            .or(pr_by_branch),
         branch: str_of(&r["head_branch"]),
         sha: r["head_sha"].as_str().map(String::from),
         attempt: r["run_attempt"].as_u64().unwrap_or(1),
@@ -1189,6 +1224,13 @@ mod tests {
             Some(1_796_603_354_500)
         );
         assert_eq!(parse_time("yesterday"), None);
+        // A malformed offset is refused, never a panic on a slice through a multi-byte character.
+        assert_eq!(parse_time("2026-12-07T00:29:14+€23"), None);
+        assert_eq!(parse_time("2026-12-07T00:29:14+0x:30"), None);
+        assert_eq!(
+            parse_time("2026-12-07T00:29:14+05:30"),
+            Some(1_796_583_554_000)
+        );
     }
 
     #[test]
@@ -1251,6 +1293,12 @@ mod tests {
         assert_eq!(t.pods.len(), 1);
         assert_eq!(t.pods[0].usage.as_ref().unwrap().cpu_m, 500.0);
         assert_eq!(t.vitals.unwrap().load, 1.5);
+
+        // A reply that isn't a snapshot must not be recorded as a healthy, empty cluster.
+        let mut empty = blank_target(&cfg, None);
+        let err = apply_snapshot(&mut empty, "pi", &json!({}), 1).unwrap_err();
+        assert!(err.contains("ars.items"), "{err}");
+        assert!(!empty.ok);
     }
 
     #[test]
@@ -1259,8 +1307,10 @@ mod tests {
                          "run_attempt": 1, "pull_requests": [], "actor": {"login": "dev"}});
         let job = json!({"id": 70, "name": "test", "status": "queued", "conclusion": null, "labels": ["pi-k3s"],
                          "created_at": "2026-12-07T00:00:00Z", "started_at": "2026-12-07T00:00:00Z", "steps": []});
-        let j = map_job(&job, &run, Some(12));
+        let j = map_job(&job, &run, None, Some(12));
         assert_eq!(j.pr, Some(12));
+        let j = map_job(&job, &run, Some(9), Some(12));
+        assert_eq!(j.pr, Some(9), "a commit names its pull request exactly");
         assert_eq!(j.started_at, None, "a queued job hasn't started");
         assert_eq!(j.labels, vec!["pi-k3s"]);
     }

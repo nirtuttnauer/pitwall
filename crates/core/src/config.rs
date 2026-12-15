@@ -58,7 +58,7 @@ pub fn valid_label(l: &str) -> bool {
 /// Every target well formed, or the first problem in words.
 pub fn validate(config: &Config) -> Result<(), String> {
     for t in &config.targets {
-        if t.name.trim().is_empty() || t.name.len() > 40 {
+        if t.name.trim().is_empty() || t.name.chars().count() > 40 {
             return Err("Each target needs a name of up to 40 characters.".into());
         }
         if t.is_github() {
@@ -216,6 +216,13 @@ mod tests {
         c.targets[0].repos = vec!["octo-org/app; rm".into()];
         assert!(save(&path, &c).is_err());
         c.targets[0].repos = vec![];
+        assert!(save(&path, &c).is_err());
+        c.targets[0].source = "ssh".into();
+        c.targets[0].hosts = vec!["pi.local".into()];
+        // A name is up to 40 characters, not 40 bytes: the page saves Hebrew names that long.
+        c.targets[0].name = "א".repeat(40);
+        save(&path, &c).unwrap();
+        c.targets[0].name = "א".repeat(41);
         assert!(save(&path, &c).is_err());
         std::fs::write(&path, "{nope").unwrap();
         assert!(load(&path).is_err());

@@ -143,6 +143,10 @@ Everything since 0.2.0. The first release published on GitHub.
 - Runner cards stuck on "Starting runner…", stats left as dashes, and bay time shown as 0% with
   every bay taken. A target or GitHub request that doesn't answer is given up on, so a hung poll
   can't freeze the dashboard, even after a Mac wakes from sleep. ([#5])
+- An organization-level runner scale set no longer shows up as a repo named "undefined" (and no
+  longer stops the page's poller); its scale set is skipped, as the terminal UI already did.
+- Adding a repo no longer installs over another repo's scale set: a namespace that already serves
+  a different repo, or the controller's own, is refused with a readable reason.
 - The app keeps its local network permission on macOS across builds.
 
 ## [0.2.0] - 2026-12-01

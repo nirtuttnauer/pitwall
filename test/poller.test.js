@@ -72,6 +72,36 @@ test("reads the cluster: nodes, runner request, repos, pods", async () => {
   );
 });
 
+test("org-level and malformed scale sets are skipped, not turned into a repo named undefined", async () => {
+  const snap = JSON.parse(snapshot({ repos: ["acme/app"] }));
+  snap.ars.items.push(
+    {
+      metadata: { namespace: "arc-acme" },
+      spec: { githubConfigUrl: "https://github.com/acme", template: { spec: {} } },
+    },
+    { metadata: { namespace: "arc-broken" }, spec: { githubConfigUrl: "not a url", template: { spec: {} } } },
+  );
+  const { poller } = setup({
+    routes: { [runsPath("acme/app")]: { workflow_runs: [] } },
+    snap: JSON.stringify(snap),
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.deepEqual(
+    t.repos.map((r) => `${r.owner}/${r.name}`),
+    ["acme/app"],
+  );
+  assert.deepEqual(
+    t.runnerRequests.map((r) => r.repo),
+    ["acme/app"],
+  );
+  assert.deepEqual(
+    poller.state.repos.map((r) => r.name),
+    ["app"],
+  );
+});
+
 test("keeps only jobs with the target's label, tagged with the target", async () => {
   const { poller } = setup({
     routes: {

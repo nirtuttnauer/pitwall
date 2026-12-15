@@ -347,6 +347,7 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
     const ran = js.filter((j) => j.kind !== "queued").sort((a, b) => (b.kind === "running") - (a.kind === "running"));
     const started = ran.filter((j) => j.startedAt); // got a runner: these are the results worth a glance
     return {
+      owner,
       name,
       url,
       jobs: js,

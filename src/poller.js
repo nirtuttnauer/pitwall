@@ -210,10 +210,18 @@ export function createPoller({
     if (data.ars && data.nodes) shapes.set(t.id, { ars: data.ars, nodes: data.nodes, at: now() });
     else data = { ...data, ...shapes.get(t.id) };
     const repoOf = (s) => {
-      const [owner, name] = new URL(s.spec.githubConfigUrl).pathname.split("/").filter(Boolean);
-      return { owner, name, url: s.spec.githubConfigUrl };
+      // An org-level scale set (https://github.com/acme) names no repo, and a broken URL names
+      // nothing usable: skip that scale set rather than failing the whole target (poller.rs does).
+      let parts;
+      try {
+        parts = new URL(s.spec.githubConfigUrl).pathname.split("/").filter(Boolean);
+      } catch {
+        return null;
+      }
+      const [owner, name] = parts;
+      return name ? { owner, name, url: s.spec.githubConfigUrl } : null;
     };
-    const arsEntries = data.ars.items.map((s) => ({ s, r: repoOf(s) }));
+    const arsEntries = data.ars.items.map((s) => ({ s, r: repoOf(s) })).filter(({ r }) => r);
     const repos = arsEntries
       .map(({ r }) => r)
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));

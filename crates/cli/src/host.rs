@@ -216,17 +216,21 @@ fn report(
         );
     } else {
         println!("{message}");
-        match target {
+        match &target {
             Ok(true) if what == "registered" => println!(
                 "Added it to your targets as \"{}\".",
                 hostrunner::TARGET_NAME
             ),
             Ok(true) => println!("Removed the \"{}\" target.", hostrunner::TARGET_NAME),
-            Ok(false) => {}
-            Err(e) => eprintln!("Couldn't update your targets: {e}"),
+            _ => {}
         }
     }
-    Ok(())
+    // The runner itself is registered or gone, but the page won't show it without its target:
+    // that is a failed command, not a successful one.
+    match target {
+        Err(e) => Err(format!("couldn't update your targets: {e}")),
+        Ok(_) => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -264,6 +268,28 @@ mod tests {
         assert!(e.is_empty());
         assert_eq!(r.scope, "org");
         assert!(r.accept_public);
+    }
+
+    #[test]
+    fn a_failed_target_update_is_not_success() {
+        let target: Result<bool, String> = Err("config.json: permission denied".into());
+        let e = report(
+            &opts(),
+            "registered",
+            "Registered box.",
+            &["box".into()],
+            target,
+        )
+        .unwrap_err();
+        assert!(e.contains("permission denied"), "{e}");
+        assert!(report(
+            &opts(),
+            "registered",
+            "Registered box.",
+            &["box".into()],
+            Ok(true)
+        )
+        .is_ok());
     }
 
     #[test]
