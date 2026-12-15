@@ -58,9 +58,10 @@ impl JobView {
     pub fn run_ms(&self) -> Option<i64> {
         Some(self.job.completed_at? - self.job.started_at?)
     }
-    /// Finished with a result worth counting (not skipped or cancelled).
+    /// Finished with a result worth counting (not skipped or cancelled), as src/model.js counts.
     pub fn counted(&self) -> bool {
-        self.job.status == "completed" && matches!(self.kind, Kind::Success | Kind::Failure)
+        self.job.status == "completed"
+            && !matches!(self.job.conclusion.as_deref(), Some("skipped" | "cancelled"))
     }
     /// (done, total, current step name, failed step name)
     pub fn steps(&self) -> Option<(usize, usize, Option<&str>, Option<&str>)> {
@@ -683,6 +684,11 @@ mod tests {
         assert_eq!(Kind::of(&j), Kind::Failure);
         j.conclusion = Some("cancelled".into());
         assert_eq!(Kind::of(&j), Kind::Cancelled);
+        // Counting follows the page: completed, but not skipped or cancelled.
+        j.conclusion = Some("neutral".into());
+        assert!(views("acme/api", std::slice::from_ref(&j))[0].counted());
+        j.conclusion = Some("skipped".into());
+        assert!(!views("acme/api", &[j])[0].counted());
     }
 
     #[test]

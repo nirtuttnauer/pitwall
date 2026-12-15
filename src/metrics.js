@@ -70,7 +70,17 @@ function histogram(values, bounds, l) {
 export function prometheusText(state, now, history = [], { version = "" } = {}) {
   const f = family();
   const model = buildModel(state, now, 3600e3, history);
-  const targetName = (T) => T.name || T.id;
+  // Two targets can share a display name. The label must still be unique, or Prometheus
+  // rejects the whole scrape as duplicate samples.
+  const names = new Map();
+  for (const T of model.targets) {
+    const n = T.name || T.id;
+    names.set(n, (names.get(n) ?? 0) + 1);
+  }
+  const targetName = (T) => {
+    const n = T.name || T.id;
+    return names.get(n) > 1 ? `${n} (${T.id})` : n;
+  };
 
   f.add("pitwall_info", "gauge", "Pitwall itself. Always 1; the version is a label.", [[{ version }, 1]]);
 

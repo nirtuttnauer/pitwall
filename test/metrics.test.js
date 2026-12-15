@@ -36,6 +36,16 @@ test("each family's HELP and TYPE come once, before its samples", () => {
   }
 });
 
+test("targets that share a name get distinct labels, so no series repeats", () => {
+  const state = demoState(NOW);
+  state.targets = [...state.targets, { ...state.targets[0], id: "second" }];
+  const lines = page(state)
+    .split("\n")
+    .filter((l) => l.startsWith("pitwall_bays{"));
+  assert.equal(lines.length, 2);
+  assert.equal(new Set(lines).size, lines.length, "the same series twice");
+});
+
 test("the demo's numbers match what the dashboard and the desk display show", () => {
   const s = samples(page());
   assert.equal(s.get('pitwall_info{version="1.2.3"}'), 1);
