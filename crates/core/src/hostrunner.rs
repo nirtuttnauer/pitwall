@@ -237,6 +237,14 @@ pub fn check_request(input: &Value, hostname: &str) -> (Request, BTreeMap<String
         );
     }
     let several = repos.len() > 1;
+    let names: Vec<String> = if several {
+        repos.iter().map(|r| instance_name(&name, r, true)).collect()
+    } else {
+        vec![name.clone()]
+    };
+    let mut unique = names.clone();
+    unique.sort();
+    unique.dedup();
     if !valid_name(&name)
         || (several
             && !repos
@@ -246,6 +254,12 @@ pub fn check_request(input: &Value, hostname: &str) -> (Request, BTreeMap<String
         err(
             "name",
             "Letters, digits, '.', '_' and '-', up to 64 characters.".into(),
+        );
+    } else if unique.len() != names.len() {
+        err(
+            "name",
+            "Two repos would make runners with the same name: shorten the name, or register them one at a time."
+                .into(),
         );
     }
     let request = Request {
@@ -1537,6 +1551,20 @@ mod tests {
         );
         assert_eq!(args[args.len() - 2..], ["--runnergroup", "Build boxes"]);
         assert!(args.contains(&"mac,fast".to_string()));
+    }
+
+    #[test]
+    fn two_repos_one_runner_name_is_refused() {
+        let (_, e) = check_request(
+            &json!({ "repos": "acme/app, other/app", "name": "box" }),
+            "h",
+        );
+        assert!(e.get("name").is_some_and(|m| m.contains("same name")), "{e:?}");
+        let (_, e) = check_request(
+            &json!({ "repos": "acme/app, acme/api", "name": "x".repeat(64) }),
+            "h",
+        );
+        assert!(e.get("name").is_some_and(|m| m.contains("same name")), "{e:?}");
     }
 
     #[test]

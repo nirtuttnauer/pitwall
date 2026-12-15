@@ -65,6 +65,12 @@ describe("requests", () => {
     );
   });
 
+  test("two repos that would make runners with one name are refused", () => {
+    assert.match(checkRequest({ repos: "acme/app, other/app", name: "box" }).errors.name, /same name/);
+    // A 64-character name truncates both instance names to the same 64 characters.
+    assert.match(checkRequest({ repos: "acme/app, acme/api", name: "x".repeat(64) }).errors.name, /same name/);
+  });
+
   test("an organization: one runner, in a group, and the repos to show", () => {
     const { request, errors } = checkRequest({
       scope: "org",

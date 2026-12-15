@@ -87,8 +87,11 @@ export function checkRequest(input = {}, hostname = "") {
   else if (labels.some((l) => l.toLowerCase() === "self-hosted"))
     errors.labels = "Every runner has the self-hosted label already: add one only this machine has.";
   // With several repos each runner is named name-repo, which must fit in 64 characters too.
-  if (!isRunnerName(name) || (repos.length > 1 && !repos.every((r) => isRunnerName(instanceName(name, r, true)))))
+  const names = repos.length > 1 ? repos.map((r) => instanceName(name, r, true)) : [name];
+  if (!isRunnerName(name) || !names.every(isRunnerName))
     errors.name = "Letters, digits, '.', '_' and '-', up to 64 characters.";
+  else if (new Set(names).size !== names.length)
+    errors.name = "Two repos would make runners with the same name: shorten the name, or register them one at a time.";
   return {
     request: { scope, repos, org, group, labels, name, watch, acceptPublic: input.acceptPublic === true },
     errors,
