@@ -149,6 +149,13 @@ Everything since 0.2.0. The first release published on GitHub.
   a different repo, or the controller's own, is refused with a readable reason.
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.16] - 2026-12-15
+
+- Refuse two repos that would make runners with the same name
+- Count completed jobs like the page, and keep metric labels unique
+- Clean up dead code, test isolation and stale docs
+- Fix org-level scale-set crash, repo namespace hijack, and poller parity bugs
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
