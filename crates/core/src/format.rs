@@ -88,8 +88,9 @@ pub fn ago(ms: Option<i64>, now: i64) -> String {
 }
 
 pub fn pct(x: Option<f64>) -> String {
+    // Math.round, like the page: halves go toward +infinity, so -87.5 is -87.
     x.filter(|x| x.is_finite())
-        .map_or("—".into(), |x| format!("{}%", (x * 100.0).round()))
+        .map_or("—".into(), |x| format!("{}%", (x * 100.0 + 0.5).floor()))
 }
 
 /// 3.9 GiB, 820 MiB

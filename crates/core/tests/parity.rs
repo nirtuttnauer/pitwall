@@ -1,0 +1,89 @@
+//! The rules that exist twice (src/*.js and crates/core/src), checked against one table:
+//! test/fixtures/parity.json. The page reads the same file in test/parity.test.js.
+#![cfg(feature = "poll")]
+
+use pitwall_core::{authors, format, poller};
+use serde_json::Value;
+
+fn cases() -> Value {
+    serde_json::from_str(include_str!("../../../test/fixtures/parity.json")).unwrap()
+}
+
+#[test]
+fn formats_match_the_page() {
+    let c = cases();
+    for v in c["dur"].as_array().unwrap() {
+        let ms = v[0].as_f64().unwrap();
+        assert_eq!(format::dur(Some(ms)), v[1].as_str().unwrap(), "dur({ms})");
+    }
+    for v in c["pct"].as_array().unwrap() {
+        let x = v[0].as_f64().unwrap();
+        assert_eq!(format::pct(Some(x)), v[1].as_str().unwrap(), "pct({x})");
+    }
+    for v in c["clock"].as_array().unwrap() {
+        let ms = v[0].as_f64().unwrap();
+        assert_eq!(format::clock(ms), v[1].as_str().unwrap(), "clock({ms})");
+    }
+    for v in c["ago"].as_array().unwrap() {
+        let (ms, now) = (v[0].as_i64().unwrap(), v[1].as_i64().unwrap());
+        assert_eq!(
+            format::ago(Some(ms), now),
+            v[2].as_str().unwrap(),
+            "ago({ms}, {now})"
+        );
+    }
+}
+
+#[test]
+fn quantities_and_step_names_match_the_page() {
+    let c = cases();
+    for v in c["bytes"].as_array().unwrap() {
+        let q = v[0].as_str().unwrap();
+        assert_eq!(
+            poller::bytes(&Value::String(q.into())),
+            Some(v[1].as_f64().unwrap()),
+            "bytes({q})"
+        );
+    }
+    for v in c["cpuM"].as_array().unwrap() {
+        let q = v[0].as_str().unwrap();
+        assert_eq!(
+            poller::cpu_m(&Value::String(q.into())),
+            Some(v[1].as_f64().unwrap()),
+            "cpu_m({q})"
+        );
+    }
+    for v in c["stepName"].as_array().unwrap() {
+        let s = v[0].as_str().unwrap();
+        assert_eq!(poller::step_name(s), v[1].as_str().unwrap(), "step_name({s})");
+    }
+}
+
+#[test]
+fn times_match_the_page() {
+    for v in cases()["time"].as_array().unwrap() {
+        let s = v[0].as_str().unwrap();
+        assert_eq!(
+            poller::parse_time(s),
+            Some(v[1].as_i64().unwrap()),
+            "parse_time({s})"
+        );
+    }
+}
+
+#[test]
+fn authors_match_the_page() {
+    for c in cases()["authors"].as_array().unwrap() {
+        let a = authors::author_of(
+            c["login"].as_str(),
+            c["type"].as_str(),
+            c["branch"].as_str().unwrap_or_default(),
+            c["message"].as_str(),
+        );
+        assert_eq!(
+            serde_json::to_value(a.kind).unwrap(),
+            c["out"],
+            "{c}"
+        );
+    }
+}

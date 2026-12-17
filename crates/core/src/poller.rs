@@ -206,13 +206,21 @@ pub fn cpu_m(q: &Value) -> Option<f64> {
         Value::Number(n) => std::borrow::Cow::Owned(n.to_string()),
         _ => return None,
     };
-    let (num, mult) = match s.chars().last()? {
-        'n' => (&s[..s.len() - 1], 1e-6),
-        'u' => (&s[..s.len() - 1], 1e-3),
-        'm' => (&s[..s.len() - 1], 1.0),
-        _ => (&s[..], 1000.0),
+    // The same arithmetic as src/poller.js: multiply by 1000, or divide by 1000/1e6.
+    // (Multiplying by 1e-6 instead would round differently in the last bit.)
+    let last = s.chars().last()?;
+    let (num, suffix) = if matches!(last, 'n' | 'u' | 'm') {
+        (&s[..s.len() - 1], last)
+    } else {
+        (&s[..], ' ')
     };
-    num.parse::<f64>().ok().map(|n| n * mult)
+    let n = num.parse::<f64>().ok()?;
+    Some(match suffix {
+        'n' => n / 1e6,
+        'u' => n / 1e3,
+        'm' => n,
+        _ => n * 1000.0,
+    })
 }
 
 /// Kubernetes memory quantity -> bytes.

@@ -163,7 +163,10 @@ pub fn author_of(
         return make(AuthorKind::Agent, name);
     }
     // On the main line a trailer means a person merged what an agent helped write: theirs.
-    let main_line = ["main", "master", "trunk"].contains(&branch)
+    // Prefixes, like src/authors.js: a branch off "main" is still the main line.
+    let main_line = ["main", "master", "trunk"]
+        .iter()
+        .any(|p| branch.starts_with(p))
         || branch.starts_with("gh-readonly-queue/");
     if let Some(name) = message.filter(|_| !main_line).and_then(agent_in_message) {
         return make(AuthorKind::Agent, name);

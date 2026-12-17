@@ -1,0 +1,28 @@
+// The rules that exist twice (src/*.js and crates/core/src/*.rs), checked against one table:
+// test/fixtures/parity.json. The Rust twin reads the same file in crates/core/tests/parity.rs.
+// Expected values are the page's: regenerate the table only with an explicit, reviewed change.
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import { authorOf } from "../src/authors.js";
+import { ago, clock, dur, pct } from "../src/format.js";
+import { bytes, cpuM, stepName } from "../src/poller.js";
+
+const cases = JSON.parse(readFileSync(new URL("./fixtures/parity.json", import.meta.url), "utf8"));
+const each = (name, fn) =>
+  test(`shared rules: ${name}`, () => {
+    for (const c of cases[name]) fn(c);
+  });
+
+each("dur", ([ms, want]) => assert.equal(dur(ms), want, `dur(${ms})`));
+each("pct", ([x, want]) => assert.equal(pct(x), want, `pct(${x})`));
+each("clock", ([ms, want]) => assert.equal(clock(ms), want, `clock(${ms})`));
+each("ago", ([ms, now, want]) => assert.equal(ago(ms, now), want, `ago(${ms}, ${now})`));
+each("bytes", ([q, want]) => assert.equal(bytes(q), want, `bytes(${q})`));
+each("cpuM", ([q, want]) => assert.equal(cpuM(q), want, `cpuM(${q})`));
+each("stepName", ([s, want]) => assert.equal(stepName(s), want, `stepName(${s})`));
+each("time", ([s, want]) => assert.equal(Date.parse(s), want, `Date.parse(${s})`));
+each("authors", ({ login, type, branch, message, out }) =>
+  assert.equal(authorOf({ login, type, branch, message }).kind, out, `${login} on ${branch}: ${message}`),
+);

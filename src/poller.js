@@ -15,7 +15,7 @@ import { withLocal } from "./hostrunner.js";
 import { buildModel } from "./model.js";
 
 /** "Run actions/checkout@3d3c…" -> "actions/checkout" */
-const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").replace(/^Run (\S+?)@v[\d.]+$/, "$1");
+export const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").replace(/^Run (\S+?)@v[\d.]+$/, "$1");
 
 /** Kubernetes quantities -> millicores / bytes */
 export function cpuM(q) {
