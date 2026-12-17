@@ -1147,7 +1147,14 @@ fn spawn_detached(dir: &Path) -> Result<u32, String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
     }
-    cmd.spawn().map(|c| c.id()).map_err(|e| e.to_string())
+    let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    // Nobody else ever waits on this child. Without a waiter a finished runner stays a zombie,
+    // and `kill -0` keeps calling it alive, so status says running and resume never restarts it.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(pid)
 }
 
 fn alive(pid: u32) -> bool {
@@ -1397,13 +1404,15 @@ pub fn remove(name: &str, mut on_line: impl FnMut(String)) -> Result<(String, Re
     if !valid_name(name) {
         return Err("That isn't a runner name.".into());
     }
+    // Lock before reading: a list read now and saved later must not undo an add or remove
+    // that finished in between.
+    let _busy = Busy::take(name.into())?;
     let all = records();
     let r = all
         .iter()
         .find(|x| x.name == name)
         .cloned()
         .ok_or_else(|| format!("Pitwall didn't register a runner called {name} here."))?;
-    let _busy = Busy::take(name.into())?;
     let mut last = String::new();
     let mut say = |l: String| {
         last = l.clone();
@@ -1482,6 +1491,10 @@ pub fn resume() {
     if unavailable().is_some() {
         return;
     }
+    // Same lock as add and remove: resuming writes runners.json too.
+    let Ok(_busy) = Busy::take("resuming runners".into()) else {
+        return;
+    };
     let mut all = records();
     let mut changed = false;
     for r in all.iter_mut() {

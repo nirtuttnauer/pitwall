@@ -58,7 +58,9 @@ function nodeSlots(target, node) {
   if (!node.ready || !node.schedulable) return 0;
   if (node.slotsFixed) return node.slotsFixed; // a plain runner: one job at a time
   if (target.slotsPerNode) return target.slotsPerNode;
-  return target.runnerCpuM > 0 ? Math.max(1, Math.floor((node.cpuM * 0.95) / target.runnerCpuM)) : 1;
+  // An unknown node size gets one bay rather than a NaN length (or a RangeError on Infinity).
+  if (!(target.runnerCpuM > 0) || !Number.isFinite(node.cpuM)) return 1;
+  return Math.max(1, Math.floor((node.cpuM * 0.95) / target.runnerCpuM));
 }
 
 /** With no run time on record, assume a job takes this long. */

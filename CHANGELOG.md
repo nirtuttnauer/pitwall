@@ -147,6 +147,10 @@ Everything since 0.2.0. The first release published on GitHub.
   longer stops the page's poller); its scale set is skipped, as the terminal UI already did.
 - Adding a repo no longer installs over another repo's scale set: a namespace that already serves
   a different repo, or the controller's own, is refused with a readable reason.
+- The terminal UI and CLI count finished jobs, running jobs and busy bay time exactly as the page
+  does (a `neutral` conclusion counts, a runner pod still picking up its job is busy).
+- Host runners that exit in the background are seen as stopped and restarted; they no longer pile
+  up as zombies that `status` calls running forever.
 - The app keeps its local network permission on macOS across builds.
 
 ## [0.2.0] - 2026-12-01

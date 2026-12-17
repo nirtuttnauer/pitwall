@@ -522,7 +522,17 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
             let e = j.job.completed_at.unwrap_or(now);
             Some((e - s.max(from)).max(0) as f64)
         })
-        .sum();
+        .sum::<f64>()
+        // A runner pod holding a bay before GitHub gives it a job is bay time too: the page counts it.
+        + targets
+            .iter()
+            .flat_map(|t| t.nodes.iter())
+            .flat_map(|n| &n.bays)
+            .filter_map(|b| {
+                let s = b.since?;
+                (b.job.is_none() && b.pod.is_some()).then(|| (now - s.max(from)).max(0) as f64)
+            })
+            .sum::<f64>();
     let mut waits = waits;
     waits.sort_by(f64::total_cmp);
     let metrics = Metrics {
@@ -609,7 +619,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
 
     Model {
         loading: data.github.checked_at.is_none(),
-        running_count: targets.iter().map(|t| t.running_count).sum(),
+        running_count: all.iter().filter(|j| j.kind == Kind::Running).count(),
         queue_count: targets.iter().map(|t| t.queue.len()).sum(),
         total_slots,
         stale_jobs: stale_jobs(&all),
