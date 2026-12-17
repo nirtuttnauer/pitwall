@@ -323,6 +323,142 @@ pub fn views(full: &str, jobs: &[Job]) -> Vec<JobView> {
         .collect()
 }
 
+/// One target's nodes with their bays, and its queue.
+fn target_view(t: &TargetState, all: &[JobView], times: &RunTimes, now: i64) -> TargetView {
+    let jobs: Vec<&JobView> = all.iter().filter(|j| j.job.target_id == t.id).collect();
+    let mut running: Vec<&JobView> = jobs
+        .iter()
+        .copied()
+        .filter(|j| j.kind == Kind::Running)
+        .collect();
+    running.sort_by_key(|j| j.job.started_at);
+    let by_runner: HashMap<&str, &JobView> = running
+        .iter()
+        .filter_map(|j| Some((j.job.runner.as_deref()?, *j)))
+        .collect();
+    let mut nodes: Vec<NodeView> = t
+        .nodes
+        .iter()
+        .map(|n| NodeView {
+            node: n.clone(),
+            slots: node_slots(t, n),
+            bays: vec![],
+            busy: 0,
+            vitals: t
+                .vitals
+                .clone()
+                .filter(|v| v.hostname == n.name || t.nodes.len() == 1),
+        })
+        .collect();
+    let mut waiting = vec![];
+    let occupant = |pod: Option<Pod>, job: Option<&JobView>| Bay {
+        since: job
+            .and_then(|j| j.job.started_at)
+            .or(pod.as_ref().and_then(|p| p.started_at)),
+        repo: job
+            .map(|j| j.repo.clone())
+            .or(pod.as_ref().map(|p| p.repo.clone())),
+        expected: job.and_then(|j| times.expected(j, 0.5)),
+        job: job.cloned(),
+        pod,
+    };
+    let mut placed_jobs = std::collections::HashSet::new();
+    for pod in t
+        .pods
+        .iter()
+        .filter(|p| p.phase == "Running" || p.phase == "Pending")
+    {
+        let job = by_runner.get(pod.name.as_str()).copied();
+        let bay = occupant(Some(pod.clone()), job);
+        match nodes
+            .iter_mut()
+            .find(|n| Some(&n.node.name) == pod.node.as_ref())
+        {
+            Some(n) => {
+                if let Some(j) = job {
+                    placed_jobs.insert(j.job.id);
+                }
+                n.bays.push(bay);
+            }
+            None => waiting.push(bay),
+        }
+    }
+    // Running jobs GitHub knows about but whose pod we didn't see: put them where there's room.
+    for j in &running {
+        if placed_jobs.contains(&j.job.id) {
+            continue;
+        }
+        let idx = nodes
+            .iter()
+            .position(|n| n.bays.len() < n.slots)
+            .or(if nodes.is_empty() { None } else { Some(0) });
+        if let Some(i) = idx {
+            nodes[i].bays.push(occupant(None, Some(j)));
+            placed_jobs.insert(j.job.id);
+        }
+    }
+    for n in &mut nodes {
+        n.bays.sort_by_key(|b| b.since.unwrap_or(i64::MAX));
+        n.busy = n.bays.len();
+        while n.bays.len() < n.slots {
+            n.bays.push(Bay::default());
+        }
+    }
+    let bays: Vec<&Bay> = nodes.iter().flat_map(|n| &n.bays).collect();
+    let slots = bays.len();
+
+    // Queue, oldest first: each queued job takes the next bay to free up. Played three
+    // times, with quick, typical and slow run times, to give each start a range.
+    let mut queued: Vec<&JobView> = jobs
+        .iter()
+        .copied()
+        .filter(|j| j.kind == Kind::Queued)
+        .collect();
+    queued.sort_by_key(|j| j.job.created_at);
+    let play = |q: f64| -> Vec<(f64, f64)> {
+        let mut free_at: Vec<f64> = if bays.is_empty() {
+            vec![now as f64]
+        } else {
+            bays.iter()
+                .map(|b| bay_free_at(b, now, times, q))
+                .collect()
+        };
+        queued
+            .iter()
+            .map(|j| {
+                let run = times.run(j, q);
+                (take_lane(&mut free_at, run, now), run)
+            })
+            .collect()
+    };
+    let (typical, quick, slow) = (play(0.5), play(0.25), play(0.75));
+    let queue = queued
+        .iter()
+        .enumerate()
+        .map(|(k, j)| Queued {
+            job: (*j).clone(),
+            since: j.job.created_at,
+            run_ms: typical[k].1,
+            starts_at: typical[k].0,
+            starts_low: quick[k].0.min(typical[k].0),
+            starts_high: slow[k].0.max(typical[k].0),
+        })
+        .collect();
+    let busy: usize = nodes.iter().map(|n| n.busy).sum();
+    TargetView {
+        running_count: if nodes.is_empty() {
+            running.len()
+        } else {
+            busy
+        },
+        target: t.clone(),
+        nodes,
+        waiting,
+        queue,
+        slots,
+    }
+}
+
 /// history: finished-job records, which sharpen the run-time estimates.
 pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) -> Model {
     let all: Vec<JobView> = data
@@ -362,140 +498,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
     let targets: Vec<TargetView> = data
         .targets
         .iter()
-        .map(|t| {
-            let jobs: Vec<&JobView> = all.iter().filter(|j| j.job.target_id == t.id).collect();
-            let mut running: Vec<&JobView> = jobs
-                .iter()
-                .copied()
-                .filter(|j| j.kind == Kind::Running)
-                .collect();
-            running.sort_by_key(|j| j.job.started_at);
-            let by_runner: HashMap<&str, &JobView> = running
-                .iter()
-                .filter_map(|j| Some((j.job.runner.as_deref()?, *j)))
-                .collect();
-            let mut nodes: Vec<NodeView> = t
-                .nodes
-                .iter()
-                .map(|n| NodeView {
-                    node: n.clone(),
-                    slots: node_slots(t, n),
-                    bays: vec![],
-                    busy: 0,
-                    vitals: t
-                        .vitals
-                        .clone()
-                        .filter(|v| v.hostname == n.name || t.nodes.len() == 1),
-                })
-                .collect();
-            let mut waiting = vec![];
-            let occupant = |pod: Option<Pod>, job: Option<&JobView>| Bay {
-                since: job
-                    .and_then(|j| j.job.started_at)
-                    .or(pod.as_ref().and_then(|p| p.started_at)),
-                repo: job
-                    .map(|j| j.repo.clone())
-                    .or(pod.as_ref().map(|p| p.repo.clone())),
-                expected: job.and_then(|j| times.expected(j, 0.5)),
-                job: job.cloned(),
-                pod,
-            };
-            let mut placed_jobs = std::collections::HashSet::new();
-            for pod in t
-                .pods
-                .iter()
-                .filter(|p| p.phase == "Running" || p.phase == "Pending")
-            {
-                let job = by_runner.get(pod.name.as_str()).copied();
-                let bay = occupant(Some(pod.clone()), job);
-                match nodes
-                    .iter_mut()
-                    .find(|n| Some(&n.node.name) == pod.node.as_ref())
-                {
-                    Some(n) => {
-                        if let Some(j) = job {
-                            placed_jobs.insert(j.job.id);
-                        }
-                        n.bays.push(bay);
-                    }
-                    None => waiting.push(bay),
-                }
-            }
-            // Running jobs GitHub knows about but whose pod we didn't see: put them where there's room.
-            for j in &running {
-                if placed_jobs.contains(&j.job.id) {
-                    continue;
-                }
-                let idx = nodes
-                    .iter()
-                    .position(|n| n.bays.len() < n.slots)
-                    .or(if nodes.is_empty() { None } else { Some(0) });
-                if let Some(i) = idx {
-                    nodes[i].bays.push(occupant(None, Some(j)));
-                    placed_jobs.insert(j.job.id);
-                }
-            }
-            for n in &mut nodes {
-                n.bays.sort_by_key(|b| b.since.unwrap_or(i64::MAX));
-                n.busy = n.bays.len();
-                while n.bays.len() < n.slots {
-                    n.bays.push(Bay::default());
-                }
-            }
-            let bays: Vec<&Bay> = nodes.iter().flat_map(|n| &n.bays).collect();
-            let slots = bays.len();
-
-            // Queue, oldest first: each queued job takes the next bay to free up. Played three
-            // times, with quick, typical and slow run times, to give each start a range.
-            let mut queued: Vec<&JobView> = jobs
-                .iter()
-                .copied()
-                .filter(|j| j.kind == Kind::Queued)
-                .collect();
-            queued.sort_by_key(|j| j.job.created_at);
-            let play = |q: f64| -> Vec<(f64, f64)> {
-                let mut free_at: Vec<f64> = if bays.is_empty() {
-                    vec![now as f64]
-                } else {
-                    bays.iter()
-                        .map(|b| bay_free_at(b, now, &times, q))
-                        .collect()
-                };
-                queued
-                    .iter()
-                    .map(|j| {
-                        let run = times.run(j, q);
-                        (take_lane(&mut free_at, run, now), run)
-                    })
-                    .collect()
-            };
-            let (typical, quick, slow) = (play(0.5), play(0.25), play(0.75));
-            let queue = queued
-                .iter()
-                .enumerate()
-                .map(|(k, j)| Queued {
-                    job: (*j).clone(),
-                    since: j.job.created_at,
-                    run_ms: typical[k].1,
-                    starts_at: typical[k].0,
-                    starts_low: quick[k].0.min(typical[k].0),
-                    starts_high: slow[k].0.max(typical[k].0),
-                })
-                .collect();
-            let busy: usize = nodes.iter().map(|n| n.busy).sum();
-            TargetView {
-                running_count: if nodes.is_empty() {
-                    running.len()
-                } else {
-                    busy
-                },
-                target: t.clone(),
-                nodes,
-                waiting,
-                queue,
-                slots,
-            }
-        })
+        .map(|t| target_view(t, &all, &times, now))
         .collect();
 
     // ---- Metrics for the window, across all targets

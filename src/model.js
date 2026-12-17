@@ -113,6 +113,160 @@ function staleRuns(jobs) {
  * the timeline still hold every job, so the machine looks as busy as it is, but other jobs are
  * marked `muted`; the queue, the numbers and the repos leave them out. Estimates use every job.
  */
+/// One target: its nodes with bays, the queue, and timeline lanes.
+function targetView(T, { all, now, filter, shown, from, expected, loading, lastDone, passedBy }) {
+  const jobs = all.filter((j) => j.targetId === T.id);
+  const running = jobs.filter((j) => j.kind === "running").sort((a, b) => t(a.startedAt) - t(b.startedAt));
+  const byRunner = new Map(running.filter((j) => j.runner).map((j) => [j.runner, j]));
+  const live = T.pods.filter((p) => p.phase === "Running" || p.phase === "Pending");
+
+  const nodes = T.nodes.map((n) => ({
+    ...n,
+    slots: nodeSlots(T, n),
+    occupants: [],
+    vitals: T.vitals && (T.vitals.hostname === n.name || T.nodes.length === 1) ? T.vitals : null,
+  }));
+  const nodeByName = new Map(nodes.map((n) => [n.name, n]));
+  const waiting = []; // runner pods the scheduler hasn't placed yet
+  const placedJobs = new Set();
+  for (const pod of live) {
+    const o = { pod, job: byRunner.get(pod.name) };
+    if (pod.node && nodeByName.has(pod.node)) {
+      nodeByName.get(pod.node).occupants.push(o);
+      if (o.job) placedJobs.add(o.job.id);
+    } else waiting.push(o);
+  }
+  // Running jobs GitHub knows about but whose pod we didn't see: put them where there's room.
+  for (const j of running) {
+    if (placedJobs.has(j.id)) continue;
+    // A plain runner is its own node: the job goes in the runner GitHub says it's on.
+    const n =
+      nodes.find((x) => x.runner && x.name === j.runner) ?? nodes.find((x) => x.occupants.length < x.slots) ?? nodes[0];
+    if (n) {
+      n.occupants.push({ job: j });
+      placedJobs.add(j.id);
+    }
+  }
+  for (const n of nodes) {
+    n.occupants.sort(
+      (a, b) => (t(a.job?.startedAt) || t(a.pod?.startedAt)) - (t(b.job?.startedAt) || t(b.pod?.startedAt)),
+    );
+    n.bays = Array.from({ length: Math.max(n.slots, n.occupants.length) }, (_, i) => {
+      const o = n.occupants[i];
+      if (!o) return { idle: true, lastDone };
+      const since = t(o.job?.startedAt) || t(o.pod?.startedAt);
+      // A runner with no job yet. Only data that is still fresh can say it's stuck.
+      const starting = !o.job;
+      return {
+        idle: false,
+        job: o.job,
+        pod: o.pod,
+        repo: o.job?.repo ?? o.pod?.repo,
+        // Someone else's job under the author filter: drawn faint, never as an empty bay.
+        muted: filter ? !(o.job && shown(o.job)) : false,
+        since,
+        expected: o.job ? expected(o.job) : NaN,
+        ghost: o.job ? bestRun(passedBy.get(`${o.job.repo}::${o.job.name}`) ?? [], o.job) : null,
+        starting,
+        stuck: starting && !loading && T.ok && now - since > STUCK_MS,
+      };
+    });
+    n.busy = n.occupants.length;
+  }
+  const bays = nodes.flatMap((n) => n.bays);
+  const slots = bays.length; // a target that's down offers none
+
+  // Queue, oldest first: each queued job takes the next bay to free up. Played three times,
+  // with every job at its quick, typical and slow run time, to give each start a range.
+  const queued = jobs.filter((j) => j.kind === "queued").sort((a, b) => t(a.createdAt) - t(b.createdAt));
+  const play = (q) => {
+    const run = (j) => {
+      const d = expected(j, q);
+      return Number.isFinite(d) ? d : UNKNOWN_RUN;
+    };
+    const freeAt = bays.length
+      ? bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (b.job ? run(b.job) : UNKNOWN_RUN))))
+      : [now];
+    return queued.map((j) => {
+      const lane = freeAt.indexOf(Math.min(...freeAt));
+      const at = freeAt[lane];
+      const d = run(j);
+      freeAt[lane] = at + d;
+      return { at, lane, run: d };
+    });
+  };
+  const typical = play(0.5),
+    quick = play(0.25),
+    slow = play(0.75);
+  // Runners are up but GitHub isn't handing them jobs: no estimate means anything until that changes.
+  const stalled = bays.some((b) => b.stuck);
+  const queue = queued
+    .map((j, k) => ({
+      job: j,
+      stalled,
+      since: t(j.createdAt),
+      lane: typical[k].lane,
+      runMs: typical[k].run,
+      startsAt: typical[k].at,
+      startsLow: Math.min(quick[k].at, typical[k].at),
+      startsHigh: Math.max(slow[k].at, typical[k].at),
+    }))
+    // Every waiting job takes its turn in the estimates; the filter only hides the others.
+    .filter((q) => shown(q.job));
+
+  // Timeline lanes, one per bay. Each job goes to the lane that freed up first; GitHub
+  // timestamps can overlap back-to-back jobs by a few seconds, so overlaps never add lanes.
+  const spans = jobs
+    .filter((j) => j.startedAt)
+    .map((j) => ({
+      job: j,
+      start: t(j.startedAt),
+      end: j.completedAt ? t(j.completedAt) : now,
+      ...(filter && !shown(j) ? { muted: true } : {}),
+    }))
+    .filter((s) => s.end >= from && s.end - s.start > 0)
+    .sort((a, b) => a.start - b.start);
+  // Runner pods holding a bay without a job yet take lane time too: it's why a bay looks busy.
+  const holding = bays
+    .filter((b) => b.starting && Number.isFinite(b.since))
+    .map((b) => ({
+      pod: b.pod,
+      repo: b.repo,
+      start: b.since,
+      end: now,
+      starting: true,
+      stuck: b.stuck,
+      ...(filter ? { muted: true } : {}),
+    }));
+  const laneCount = Math.max(1, slots);
+  const laneEnds = Array(laneCount).fill(-Infinity);
+  const lanes = Array.from({ length: laneCount }, () => []);
+  for (const s of [...spans, ...holding].sort((a, b) => a.start - b.start)) {
+    const li = laneEnds.indexOf(Math.min(...laneEnds));
+    laneEnds[li] = Math.max(laneEnds[li], s.end);
+    lanes[li].push(s);
+  }
+
+  // Busy means a bay is taken, so a runner pod still picking up its job counts too.
+  const busyBays = nodes.reduce((sum, n) => sum + n.busy, 0);
+  const stuck = bays.filter((b) => b.stuck);
+  return {
+    ...T,
+    nodes,
+    waiting,
+    queue,
+    lanes,
+    spans,
+    holding,
+    slots,
+    runningCount: nodes.length ? busyBays : running.length,
+    // Runners up for a while with no job, while jobs wait: the runners aren't being given work.
+    stuck: stuck.length
+      ? { runners: stuck.length, since: Math.min(...stuck.map((b) => b.since)), queued: queue.length }
+      : null,
+  };
+}
+
 export function buildModel(data, now, windowMs, history = [], opts = {}) {
   const filter = opts.authors && opts.authors !== "all" ? opts.authors : null;
   const shown = (j) => authorMatches(j, filter);
@@ -149,160 +303,9 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
   const from = now - windowMs;
 
   // ---- Per target: nodes with bays, the queue, and timeline lanes
-  const targets = data.targets.map((T) => {
-    const jobs = all.filter((j) => j.targetId === T.id);
-    const running = jobs.filter((j) => j.kind === "running").sort((a, b) => t(a.startedAt) - t(b.startedAt));
-    const byRunner = new Map(running.filter((j) => j.runner).map((j) => [j.runner, j]));
-    const live = T.pods.filter((p) => p.phase === "Running" || p.phase === "Pending");
-
-    const nodes = T.nodes.map((n) => ({
-      ...n,
-      slots: nodeSlots(T, n),
-      occupants: [],
-      vitals: T.vitals && (T.vitals.hostname === n.name || T.nodes.length === 1) ? T.vitals : null,
-    }));
-    const nodeByName = new Map(nodes.map((n) => [n.name, n]));
-    const waiting = []; // runner pods the scheduler hasn't placed yet
-    const placedJobs = new Set();
-    for (const pod of live) {
-      const o = { pod, job: byRunner.get(pod.name) };
-      if (pod.node && nodeByName.has(pod.node)) {
-        nodeByName.get(pod.node).occupants.push(o);
-        if (o.job) placedJobs.add(o.job.id);
-      } else waiting.push(o);
-    }
-    // Running jobs GitHub knows about but whose pod we didn't see: put them where there's room.
-    for (const j of running) {
-      if (placedJobs.has(j.id)) continue;
-      // A plain runner is its own node: the job goes in the runner GitHub says it's on.
-      const n =
-        nodes.find((x) => x.runner && x.name === j.runner) ??
-        nodes.find((x) => x.occupants.length < x.slots) ??
-        nodes[0];
-      if (n) {
-        n.occupants.push({ job: j });
-        placedJobs.add(j.id);
-      }
-    }
-    for (const n of nodes) {
-      n.occupants.sort(
-        (a, b) => (t(a.job?.startedAt) || t(a.pod?.startedAt)) - (t(b.job?.startedAt) || t(b.pod?.startedAt)),
-      );
-      n.bays = Array.from({ length: Math.max(n.slots, n.occupants.length) }, (_, i) => {
-        const o = n.occupants[i];
-        if (!o) return { idle: true, lastDone };
-        const since = t(o.job?.startedAt) || t(o.pod?.startedAt);
-        // A runner with no job yet. Only data that is still fresh can say it's stuck.
-        const starting = !o.job;
-        return {
-          idle: false,
-          job: o.job,
-          pod: o.pod,
-          repo: o.job?.repo ?? o.pod?.repo,
-          // Someone else's job under the author filter: drawn faint, never as an empty bay.
-          muted: filter ? !(o.job && shown(o.job)) : false,
-          since,
-          expected: o.job ? expected(o.job) : NaN,
-          ghost: o.job ? bestRun(passedBy.get(`${o.job.repo}::${o.job.name}`) ?? [], o.job) : null,
-          starting,
-          stuck: starting && !loading && T.ok && now - since > STUCK_MS,
-        };
-      });
-      n.busy = n.occupants.length;
-    }
-    const bays = nodes.flatMap((n) => n.bays);
-    const slots = bays.length; // a target that's down offers none
-
-    // Queue, oldest first: each queued job takes the next bay to free up. Played three times,
-    // with every job at its quick, typical and slow run time, to give each start a range.
-    const queued = jobs.filter((j) => j.kind === "queued").sort((a, b) => t(a.createdAt) - t(b.createdAt));
-    const play = (q) => {
-      const run = (j) => {
-        const d = expected(j, q);
-        return Number.isFinite(d) ? d : UNKNOWN_RUN;
-      };
-      const freeAt = bays.length
-        ? bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (b.job ? run(b.job) : UNKNOWN_RUN))))
-        : [now];
-      return queued.map((j) => {
-        const lane = freeAt.indexOf(Math.min(...freeAt));
-        const at = freeAt[lane];
-        const d = run(j);
-        freeAt[lane] = at + d;
-        return { at, lane, run: d };
-      });
-    };
-    const typical = play(0.5),
-      quick = play(0.25),
-      slow = play(0.75);
-    // Runners are up but GitHub isn't handing them jobs: no estimate means anything until that changes.
-    const stalled = bays.some((b) => b.stuck);
-    const queue = queued
-      .map((j, k) => ({
-        job: j,
-        stalled,
-        since: t(j.createdAt),
-        lane: typical[k].lane,
-        runMs: typical[k].run,
-        startsAt: typical[k].at,
-        startsLow: Math.min(quick[k].at, typical[k].at),
-        startsHigh: Math.max(slow[k].at, typical[k].at),
-      }))
-      // Every waiting job takes its turn in the estimates; the filter only hides the others.
-      .filter((q) => shown(q.job));
-
-    // Timeline lanes, one per bay. Each job goes to the lane that freed up first; GitHub
-    // timestamps can overlap back-to-back jobs by a few seconds, so overlaps never add lanes.
-    const spans = jobs
-      .filter((j) => j.startedAt)
-      .map((j) => ({
-        job: j,
-        start: t(j.startedAt),
-        end: j.completedAt ? t(j.completedAt) : now,
-        ...(filter && !shown(j) ? { muted: true } : {}),
-      }))
-      .filter((s) => s.end >= from && s.end - s.start > 0)
-      .sort((a, b) => a.start - b.start);
-    // Runner pods holding a bay without a job yet take lane time too: it's why a bay looks busy.
-    const holding = bays
-      .filter((b) => b.starting && Number.isFinite(b.since))
-      .map((b) => ({
-        pod: b.pod,
-        repo: b.repo,
-        start: b.since,
-        end: now,
-        starting: true,
-        stuck: b.stuck,
-        ...(filter ? { muted: true } : {}),
-      }));
-    const laneCount = Math.max(1, slots);
-    const laneEnds = Array(laneCount).fill(-Infinity);
-    const lanes = Array.from({ length: laneCount }, () => []);
-    for (const s of [...spans, ...holding].sort((a, b) => a.start - b.start)) {
-      const li = laneEnds.indexOf(Math.min(...laneEnds));
-      laneEnds[li] = Math.max(laneEnds[li], s.end);
-      lanes[li].push(s);
-    }
-
-    // Busy means a bay is taken, so a runner pod still picking up its job counts too.
-    const busyBays = nodes.reduce((sum, n) => sum + n.busy, 0);
-    const stuck = bays.filter((b) => b.stuck);
-    return {
-      ...T,
-      nodes,
-      waiting,
-      queue,
-      lanes,
-      spans,
-      holding,
-      slots,
-      runningCount: nodes.length ? busyBays : running.length,
-      // Runners up for a while with no job, while jobs wait: the runners aren't being given work.
-      stuck: stuck.length
-        ? { runners: stuck.length, since: Math.min(...stuck.map((b) => b.since)), queued: queue.length }
-        : null,
-    };
-  });
+  const targets = data.targets.map((T) =>
+    targetView(T, { all, now, filter, shown, from, expected, loading, lastDone, passedBy }),
+  );
 
   // ---- Metrics for the window, across all targets
   const inWindow = all.filter((j) => t(j.createdAt) >= from && shown(j));
