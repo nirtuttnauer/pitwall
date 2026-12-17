@@ -17,12 +17,15 @@ import type { Model, QueueItem } from "./types";
  */
 function QueueList({ q, allBusy, now }: { q: QueueItem[]; allBusy: boolean; now: number }) {
   const { queuePushes } = useStore();
-  const groups: QueueItem[][] = [];
+  // Grouped by push, not by neighbours: another push's job can sort between two of the same run.
+  const byRun = new Map<QueueItem["job"]["runId"], QueueItem[]>();
   for (const item of q) {
-    const last = groups.at(-1);
-    if (last && last[0].job.runId === item.job.runId) last.push(item);
-    else groups.push([item]);
+    const id = item.job.runId;
+    const group = byRun.get(id);
+    if (group) group.push(item);
+    else byRun.set(id, [item]);
   }
+  const groups = [...byRun.values()];
   return (
     <ol className="grid gap-1">
       {groups.map((items, i) => {

@@ -468,11 +468,15 @@ function Health({ samples, now }: { samples: Sample[]; now: number }) {
       n: inside.length,
     };
   });
-  // The service manager's restart counter only moves when k3s was restarted.
+  // The service manager's restart counter only moves when k3s was restarted. Per target: two
+  // targets' samples interleave, so consecutive samples aren't the same counter.
   let restarts = 0;
-  const counts = recent.filter((s) => Number.isFinite(s.restarts)).sort((a, b) => a.t - b.t);
-  for (let i = 1; i < counts.length; i++)
-    if (counts[i].target === counts[i - 1].target && counts[i].restarts !== counts[i - 1].restarts) restarts++;
+  const counts = new Map<string, number>();
+  for (const s of recent.filter((s) => Number.isFinite(s.restarts)).sort((a, b) => a.t - b.t)) {
+    const was = counts.get(s.target);
+    if (was !== undefined && was !== s.restarts) restarts++;
+    counts.set(s.target, s.restarts ?? 0);
+  }
   const watched = hours.filter((h) => h.n).length,
     under = hours.filter((h) => h.under).length;
   const note = (h: (typeof hours)[number]) => (h.under ? "under-voltage" : "");
@@ -573,7 +577,7 @@ function MoreBays({
     .sort((a, b) => a - b);
   const measured = real.length ? real[Math.floor(real.length / 2)] : NaN;
   // When no job ever waited for a bay, three identical rows of zeros say less than one sentence.
-  const same = rows.every((r) => r.waitP90 === rows[0].waitP90 && r.memOver === rows[0].memOver);
+  const same = rows.every((r) => Object.is(r.waitP90, rows[0].waitP90) && Object.is(r.memOver, rows[0].memOver));
   if (same && rows[0].waitP90 < 1000)
     return (
       <Card className="px-5 py-4 text-[13px]">

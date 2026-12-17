@@ -83,8 +83,12 @@ export function notifyTargets(data: RawState) {
     }
     const since = T.lastOkAt ?? null;
     if (!since || downSaid.has(key) || data.now - since < DOWN_MS) continue;
-    downSaid.add(key);
-    if (notifyReady && state.notify !== "off") send(`Can't reach ${T.name}`, T.error ?? "It stopped answering.");
+    // Only remember it once it could be told: turning notifications on during an outage
+    // should still announce it.
+    if (notifyReady && state.notify !== "off") {
+      downSaid.add(key);
+      send(`Can't reach ${T.name}`, T.error ?? "It stopped answering.");
+    }
   }
 }
 
