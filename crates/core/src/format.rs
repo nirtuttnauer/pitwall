@@ -145,6 +145,16 @@ mod tests {
         assert_eq!(ago(Some(0), 5 * 60_000), "5m ago");
         assert_eq!(pct(Some(0.876)), "88%");
         assert_eq!(size(4.1 * 1_073_741_824.0), "4.1 GiB");
+        // The edges the JS tests pin too: nothing to show, and each "ago" bucket.
+        assert_eq!(dur(Some(-1.0)), "—");
+        assert_eq!(dur(Some(f64::NAN)), "—");
+        assert_eq!(clock(-5.0), "0:00");
+        assert_eq!(ago(None, 0), "—");
+        assert_eq!(ago(Some(0), 30_000), "just now");
+        assert_eq!(ago(Some(0), 3_600_000), "1h ago");
+        assert_eq!(ago(Some(0), 86_400_000), "1d ago");
+        assert_eq!(approx_short(Some(30e3)), "<1m");
+        assert_eq!(approx_range(10e3, 5e3, 20e3), "now");
         assert_eq!(iso(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso(1_796_763_923_000), "2026-12-08T21:05:23Z");
         assert_eq!(iso(951_782_400_000), "2000-02-29T00:00:00Z");
