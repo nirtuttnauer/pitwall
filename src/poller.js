@@ -74,6 +74,21 @@ export function withDeadline(promise, ms, now, message) {
   });
 }
 
+/** Runs `fn` over `items`, `n` at a time, keeping the results in order. */
+async function limit(items, n, fn) {
+  const out = [];
+  let i = 0;
+  await Promise.all(
+    Array.from({ length: n }, async () => {
+      while (i < items.length) {
+        const idx = i++;
+        out[idx] = await fn(items[idx]);
+      }
+    }),
+  );
+  return out;
+}
+
 class RateLimited extends Error {
   constructor(until) {
     super("GitHub rate limit reached");
@@ -118,6 +133,115 @@ export function historyRecord(repo, j, usage, seen = {}) {
   };
 }
 
+/** The repo a scale set serves. An org-level scale set names none, and a broken URL names
+ * nothing usable: those are skipped, not turned into a repo called "undefined". */
+const repoOf = (s) => {
+  let parts;
+  try {
+    parts = new URL(s.spec.githubConfigUrl).pathname.split("/").filter(Boolean);
+  } catch {
+    return null;
+  }
+  const [owner, name] = parts;
+  return name ? { owner, name, url: s.spec.githubConfigUrl } : null;
+};
+
+function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onRepos, now }) {
+  // A light snapshot leaves out the scale sets and nodes: fill them in from the last full one.
+  if (data.ars && data.nodes) shapes.set(t.id, { ars: data.ars, nodes: data.nodes, at: now() });
+  else data = { ...data, ...shapes.get(t.id) };
+  const arsEntries = data.ars.items.map((s) => ({ s, r: repoOf(s) })).filter(({ r }) => r);
+  const repos = arsEntries
+    .map(({ r }) => r)
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  const nsToRepo = Object.fromEntries(arsEntries.map(({ s, r }) => [s.metadata.namespace, r.name]));
+  // What one runner pod reserves: pod-level resources, else the sum of its containers.
+  // Per repo's scale set, memory too: what Insights' right-sizing compares use against.
+  const request = (spec, key, parse) => {
+    const pod = parse(spec.resources?.requests?.[key]);
+    if (Number.isFinite(pod)) return pod;
+    const each = (spec.containers ?? []).map((c) => parse(c.resources?.requests?.[key])).filter(Number.isFinite);
+    return each.length ? each.reduce((a, b) => a + b, 0) : null;
+  };
+  const runnerRequests = arsEntries.map(({ s, r }) => {
+    const spec = s.spec.template?.spec ?? {};
+    return { repo: `${r.owner}/${r.name}`, cpuM: request(spec, "cpu", cpuM), mem: request(spec, "memory", bytes) };
+  });
+  const runnerCpuM = runnerRequests.reduce((max, r) => (Number.isFinite(r.cpuM) ? Math.max(max, r.cpuM) : max), 0);
+  const usage = Object.fromEntries(
+    (data.nodeMetrics?.items ?? []).map((m) => [
+      m.metadata.name,
+      { cpuM: cpuM(m.usage.cpu), mem: bytes(m.usage.memory) },
+    ]),
+  );
+  const nodes = data.nodes.items
+    .map((n) => ({
+      name: n.metadata.name,
+      cpuM: cpuM(n.status.allocatable.cpu),
+      mem: bytes(n.status.allocatable.memory),
+      ready: (n.status.conditions ?? []).some((c) => c.type === "Ready" && c.status === "True"),
+      control: Object.keys(n.metadata.labels ?? {}).some((l) =>
+        /node-role\.kubernetes\.io\/(control-plane|master)/.test(l),
+      ),
+      arch: n.metadata.labels?.["kubernetes.io/arch"],
+      schedulable: !n.spec.unschedulable,
+      usage: usage[n.metadata.name] ?? null,
+    }))
+    .sort((a, b) => b.control - a.control || a.name.localeCompare(b.name));
+  // Live usage per runner pod (all its containers), also sampled for the job's history record.
+  const podUse = Object.fromEntries(
+    (data.podMetrics?.items ?? []).map((m) => [
+      m.metadata.name,
+      {
+        cpuM: m.containers.reduce((s, c) => s + (cpuM(c.usage.cpu) || 0), 0),
+        mem: m.containers.reduce((s, c) => s + (bytes(c.usage.memory) || 0), 0),
+      },
+    ]),
+  );
+  for (const [name, u] of Object.entries(podUse)) {
+    const s = usageByRunner.get(name) ?? { n: 0, cpuSum: 0, cpuPeak: 0, memPeak: 0, seen: 0, series: [] };
+    s.n++;
+    s.cpuSum += u.cpuM;
+    s.cpuPeak = Math.max(s.cpuPeak, u.cpuM);
+    s.memPeak = Math.max(s.memPeak, u.mem);
+    s.seen = now();
+    // The recent CPU readings, for the small graph on the bay card (the last couple of hours at most).
+    s.series.push(Math.round(u.cpuM));
+    if (s.series.length > SERIES_MAX) s.series.shift();
+    usageByRunner.set(name, s);
+  }
+  const pods = data.pods.items
+    .filter((p) => nsToRepo[p.metadata.namespace])
+    .map((p) => ({
+      name: p.metadata.name,
+      namespace: p.metadata.namespace,
+      repo: nsToRepo[p.metadata.namespace],
+      phase: p.status.phase,
+      node: p.spec.nodeName || null,
+      startedAt: p.status.startTime || p.metadata.creationTimestamp,
+      usage: podUse[p.metadata.name]
+        ? { ...podUse[p.metadata.name], cpuSeries: [...(usageByRunner.get(p.metadata.name)?.series ?? [])] }
+        : null,
+    }));
+  Object.assign(t, {
+    ok: true,
+    error: null,
+    checkedAt: now(),
+    lastOkAt: now(),
+    host,
+    nodes,
+    pods,
+    vitals: data.vitals ?? null,
+    runnerCpuM,
+    runnerRequests,
+    repos,
+  });
+  if (JSON.stringify(cache[t.id]) !== JSON.stringify(repos)) {
+    cache[t.id] = repos;
+    onRepos?.(cache);
+  }
+}
+
 export function createPoller({
   piSnapshot,
   ghToken,
@@ -156,6 +280,7 @@ export function createPoller({
   const busyAtStart = new Map(); // job id -> bays busy on its target when it was first seen running
   const healthAt = new Map(); // targetId -> { t, vitals } at its last health sample, for rates since then
   const shapes = new Map(); // targetId -> { ars, nodes, at }: the slow-changing part of its last full snapshot
+  const snapshotCtx = { shapes, usageByRunner, cache, onRepos, now };
   const asked = new Map(); // targetId -> number of the latest snapshot asked for, so a late answer can't overwrite a newer one
 
   // ---------- Targets ----------
@@ -205,114 +330,6 @@ export function createPoller({
     });
   }
 
-  function parse(t, host, data) {
-    // A light snapshot leaves out the scale sets and nodes: fill them in from the last full one.
-    if (data.ars && data.nodes) shapes.set(t.id, { ars: data.ars, nodes: data.nodes, at: now() });
-    else data = { ...data, ...shapes.get(t.id) };
-    const repoOf = (s) => {
-      // An org-level scale set (https://github.com/acme) names no repo, and a broken URL names
-      // nothing usable: skip that scale set rather than failing the whole target (poller.rs does).
-      let parts;
-      try {
-        parts = new URL(s.spec.githubConfigUrl).pathname.split("/").filter(Boolean);
-      } catch {
-        return null;
-      }
-      const [owner, name] = parts;
-      return name ? { owner, name, url: s.spec.githubConfigUrl } : null;
-    };
-    const arsEntries = data.ars.items.map((s) => ({ s, r: repoOf(s) })).filter(({ r }) => r);
-    const repos = arsEntries
-      .map(({ r }) => r)
-      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-    const nsToRepo = Object.fromEntries(arsEntries.map(({ s, r }) => [s.metadata.namespace, r.name]));
-    // What one runner pod reserves: pod-level resources, else the sum of its containers.
-    // Per repo's scale set, memory too: what Insights' right-sizing compares use against.
-    const request = (spec, key, parse) => {
-      const pod = parse(spec.resources?.requests?.[key]);
-      if (Number.isFinite(pod)) return pod;
-      const each = (spec.containers ?? []).map((c) => parse(c.resources?.requests?.[key])).filter(Number.isFinite);
-      return each.length ? each.reduce((a, b) => a + b, 0) : null;
-    };
-    const runnerRequests = arsEntries.map(({ s, r }) => {
-      const spec = s.spec.template?.spec ?? {};
-      return { repo: `${r.owner}/${r.name}`, cpuM: request(spec, "cpu", cpuM), mem: request(spec, "memory", bytes) };
-    });
-    const runnerCpuM = runnerRequests.reduce((max, r) => (Number.isFinite(r.cpuM) ? Math.max(max, r.cpuM) : max), 0);
-    const usage = Object.fromEntries(
-      (data.nodeMetrics?.items ?? []).map((m) => [
-        m.metadata.name,
-        { cpuM: cpuM(m.usage.cpu), mem: bytes(m.usage.memory) },
-      ]),
-    );
-    const nodes = data.nodes.items
-      .map((n) => ({
-        name: n.metadata.name,
-        cpuM: cpuM(n.status.allocatable.cpu),
-        mem: bytes(n.status.allocatable.memory),
-        ready: (n.status.conditions ?? []).some((c) => c.type === "Ready" && c.status === "True"),
-        control: Object.keys(n.metadata.labels ?? {}).some((l) =>
-          /node-role\.kubernetes\.io\/(control-plane|master)/.test(l),
-        ),
-        arch: n.metadata.labels?.["kubernetes.io/arch"],
-        schedulable: !n.spec.unschedulable,
-        usage: usage[n.metadata.name] ?? null,
-      }))
-      .sort((a, b) => b.control - a.control || a.name.localeCompare(b.name));
-    // Live usage per runner pod (all its containers), also sampled for the job's history record.
-    const podUse = Object.fromEntries(
-      (data.podMetrics?.items ?? []).map((m) => [
-        m.metadata.name,
-        {
-          cpuM: m.containers.reduce((s, c) => s + (cpuM(c.usage.cpu) || 0), 0),
-          mem: m.containers.reduce((s, c) => s + (bytes(c.usage.memory) || 0), 0),
-        },
-      ]),
-    );
-    for (const [name, u] of Object.entries(podUse)) {
-      const s = usageByRunner.get(name) ?? { n: 0, cpuSum: 0, cpuPeak: 0, memPeak: 0, seen: 0, series: [] };
-      s.n++;
-      s.cpuSum += u.cpuM;
-      s.cpuPeak = Math.max(s.cpuPeak, u.cpuM);
-      s.memPeak = Math.max(s.memPeak, u.mem);
-      s.seen = now();
-      // The recent CPU readings, for the small graph on the bay card (the last couple of hours at most).
-      s.series.push(Math.round(u.cpuM));
-      if (s.series.length > SERIES_MAX) s.series.shift();
-      usageByRunner.set(name, s);
-    }
-    const pods = data.pods.items
-      .filter((p) => nsToRepo[p.metadata.namespace])
-      .map((p) => ({
-        name: p.metadata.name,
-        namespace: p.metadata.namespace,
-        repo: nsToRepo[p.metadata.namespace],
-        phase: p.status.phase,
-        node: p.spec.nodeName || null,
-        startedAt: p.status.startTime || p.metadata.creationTimestamp,
-        usage: podUse[p.metadata.name]
-          ? { ...podUse[p.metadata.name], cpuSeries: [...(usageByRunner.get(p.metadata.name)?.series ?? [])] }
-          : null,
-      }));
-    Object.assign(t, {
-      ok: true,
-      error: null,
-      checkedAt: now(),
-      lastOkAt: now(),
-      host,
-      nodes,
-      pods,
-      vitals: data.vitals ?? null,
-      runnerCpuM,
-      runnerRequests,
-      repos,
-    });
-    if (JSON.stringify(cache[t.id]) !== JSON.stringify(repos)) {
-      cache[t.id] = repos;
-      onRepos?.(cache);
-    }
-  }
-
   async function pollTargets() {
     syncTargets();
     // This machine's own runners and readings, once a pass, for the GitHub targets that show them.
@@ -333,7 +350,7 @@ export function createPoller({
             `no answer within ${Math.round(cfg.piTimeoutMs / 1000)}s`,
           );
           if (asked.get(t.id) !== seq) return; // a newer ask has taken over
-          parse(t, host, JSON.parse(stdout));
+          applySnapshot(t, host, JSON.parse(stdout), snapshotCtx);
           // One health sample a minute per target, for the record of what the host went through.
           const last = healthAt.get(t.id);
           if (onHealth && now() - (last?.t ?? 0) >= HEALTH_EVERY_MS) {
@@ -502,20 +519,6 @@ export function createPoller({
       } catch {}
       throw new Error(message || `GitHub ${res.status}`);
     }
-  }
-
-  async function limit(items, n, fn) {
-    const out = [];
-    let i = 0;
-    await Promise.all(
-      Array.from({ length: n }, async () => {
-        while (i < items.length) {
-          const idx = i++;
-          out[idx] = await fn(items[idx]);
-        }
-      }),
-    );
-    return out;
   }
 
   /** Every job of the repo's recent runs, with its labels; filtered by target label later. */
