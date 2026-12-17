@@ -538,18 +538,23 @@ const server = createServer(async (req, res) => {
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
   }
 
-  if (path === "/api/state") return json(res, 200, { ...poller.state, now: Date.now() });
-  if (path === "/api/info") return json(res, 200, info(false));
+  // The plain reads: one table, so a new one is a row and its method is decided once.
+  const reads = [
+    ["/api/state", null, () => ({ ...poller.state, now: Date.now() })], // any method, as before
+    ["/api/info", null, () => info(false)],
+    ["/api/config", "GET", () => config],
+    ["/api/history", "GET", () => history],
+    ["/api/health", "GET", () => healthSince(health, since)],
+  ];
+  for (const [p, method, handler] of reads)
+    if (path === p && (method === null || req.method === method)) return json(res, 200, handler());
+
   // Settings' "Check for updates": ask GitHub now.
   if (path === "/api/check-update" && req.method === "POST") {
     if (checksDisabled()) return json(res, 400, { error: "Update checks are off (PITWALL_NO_UPDATE_CHECK)." });
     await checkUpdates();
     return updates.checked ? json(res, 200, info(false)) : json(res, 502, { error: "Couldn't reach GitHub." });
   }
-
-  if (path === "/api/config" && req.method === "GET") return json(res, 200, config);
-  if (path === "/api/history" && req.method === "GET") return json(res, 200, history);
-  if (path === "/api/health" && req.method === "GET") return json(res, 200, healthSince(health, since));
 
   // Job log: text, last part only. The repo must be one a target serves.
   if (path === "/api/log" && req.method === "GET") {
