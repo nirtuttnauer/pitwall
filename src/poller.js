@@ -147,7 +147,7 @@ const repoOf = (s) => {
   return name ? { owner, name, url: s.spec.githubConfigUrl } : null;
 };
 
-function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onRepos, now }) {
+export function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onRepos, now }) {
   // A light snapshot leaves out the scale sets and nodes: fill them in from the last full one.
   if (data.ars && data.nodes) shapes.set(t.id, { ars: data.ars, nodes: data.nodes, at: now() });
   else data = { ...data, ...shapes.get(t.id) };

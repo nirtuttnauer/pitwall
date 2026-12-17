@@ -1,0 +1,119 @@
+{
+  "now": 1796990400000,
+  "windowMs": 21600000,
+  "snapshot": {
+    "ars": {
+      "items": [
+        {
+          "metadata": {
+            "namespace": "arc-web"
+          },
+          "spec": {
+            "githubConfigUrl": "https://github.com/acme/web",
+            "template": {
+              "spec": {
+                "resources": {
+                  "requests": {
+                    "cpu": "1200m",
+                    "memory": "2Gi"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "nodes": {
+      "items": [
+        {
+          "metadata": {
+            "name": "n1",
+            "labels": {
+              "kubernetes.io/arch": "arm64",
+              "node-role.kubernetes.io/control-plane": "true"
+            }
+          },
+          "spec": {},
+          "status": {
+            "allocatable": {
+              "cpu": "4",
+              "memory": "8Gi"
+            },
+            "conditions": [
+              {
+                "type": "Ready",
+                "status": "True"
+              }
+            ]
+          }
+        },
+        {
+          "metadata": {
+            "name": "n2",
+            "labels": {
+              "kubernetes.io/arch": "arm64"
+            }
+          },
+          "spec": {},
+          "status": {
+            "allocatable": {
+              "cpu": "4",
+              "memory": "8Gi"
+            },
+            "conditions": [
+              {
+                "type": "Ready",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "pods": {
+      "items": [
+        {
+          "metadata": {
+            "name": "r-1",
+            "namespace": "arc-web",
+            "creationTimestamp": "2026-12-11T11:00:00.000Z"
+          },
+          "spec": {
+            "nodeName": "n1"
+          },
+          "status": {
+            "phase": "Running",
+            "startTime": "2026-12-11T11:00:00.000Z"
+          }
+        },
+        {
+          "metadata": {
+            "name": "r-2",
+            "namespace": "arc-web",
+            "creationTimestamp": "2026-12-11T11:30:00.000Z"
+          },
+          "spec": {
+            "nodeName": "n2"
+          },
+          "status": {
+            "phase": "Running",
+            "startTime": "2026-12-11T11:30:00.000Z"
+          }
+        }
+      ]
+    },
+    "nodeMetrics": null,
+    "podMetrics": null,
+    "vitals": null
+  },
+  "expect": {
+    "totalSlots": 6,
+    "runningCount": 0,
+    "queueCount": 0,
+    "busy": 0.041666666666666664,
+    "targetSlots": [6],
+    "targetRunning": [2],
+    "activeRepos": 0
+  }
+}

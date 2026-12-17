@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { buildModel, kind, nodeSlots, stepInfo } from "../src/model.js";
+import { applySnapshot } from "../src/poller.js";
 import { iso, MIN, T0 } from "./helpers.js";
 
 const NOW = T0 + 60 * MIN;
@@ -429,4 +430,44 @@ test("bays per node match the shared fixture", () => {
     );
     assert.equal(got, c.want, JSON.stringify(c));
   }
+});
+
+test("the model summary matches the shared fixture", () => {
+  const c = JSON.parse(readFileSync(new URL("./fixtures/model-summary.json", import.meta.url), "utf8"));
+  const t = {
+    id: "t1",
+    name: "Pi",
+    label: "pi-k3s",
+    source: "ssh",
+    hosts: [],
+    repos: [],
+    nodes: [],
+    pods: [],
+    ok: false,
+  };
+  applySnapshot(t, "pi", c.snapshot, {
+    shapes: new Map(),
+    usageByRunner: new Map(),
+    cache: {},
+    now: () => c.now,
+  });
+  const data = {
+    targets: [t],
+    repos: t.repos.map((r) => ({ ...r, targetIds: ["t1"] })),
+    jobs: {},
+    github: { ok: true, checkedAt: c.now },
+  };
+  const m = buildModel(data, c.now, c.windowMs);
+  assert.deepEqual(
+    {
+      totalSlots: m.totalSlots,
+      runningCount: m.runningCount,
+      queueCount: m.queueCount,
+      busy: m.metrics.busy,
+      targetSlots: m.targets.map((T) => T.slots),
+      targetRunning: m.targets.map((T) => T.runningCount),
+      activeRepos: m.activeRepos.length,
+    },
+    c.expect,
+  );
 });

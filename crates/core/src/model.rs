@@ -768,6 +768,50 @@ mod tests {
     }
 
     #[test]
+    fn model_summary_matches_the_page() {
+        let c: serde_json::Value =
+            serde_json::from_str(include_str!("../../../test/fixtures/model-summary.json"))
+                .unwrap();
+        let now = c["now"].as_i64().unwrap();
+        let cfg = crate::config::Target {
+            id: "t1".into(),
+            name: "Pi".into(),
+            source: "ssh".into(),
+            hosts: vec![],
+            repos: vec![],
+            label: "pi-k3s".into(),
+            slots_per_node: None,
+            enabled: true,
+        };
+        let mut t = crate::poller::blank_target(&cfg, None);
+        crate::poller::apply_snapshot(&mut t, "pi", &c["snapshot"], now).unwrap();
+        let state = State {
+            targets: vec![t.clone()],
+            repos: t.repos.clone(),
+            ..State::default()
+        };
+        let m = build(&state, now, c["windowMs"].as_i64().unwrap(), &[]);
+        let e = &c["expect"];
+        let want = |k: &str| e[k].as_u64().unwrap() as usize;
+        assert_eq!(m.total_slots, want("totalSlots"));
+        assert_eq!(m.running_count, want("runningCount"));
+        assert_eq!(m.queue_count, want("queueCount"));
+        assert!((m.metrics.busy - e["busy"].as_f64().unwrap()).abs() < 1e-12);
+        assert_eq!(
+            m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
+            vec![e["targetSlots"][0].as_u64().unwrap() as usize]
+        );
+        assert_eq!(
+            m.targets
+                .iter()
+                .map(|t| t.running_count)
+                .collect::<Vec<_>>(),
+            vec![e["targetRunning"][0].as_u64().unwrap() as usize]
+        );
+        assert_eq!(m.active_repos.len(), 0);
+    }
+
+    #[test]
     fn quantiles() {
         assert_eq!(quantile(&[3.0, 1.0, 2.0], 0.5), Some(2.0));
         assert_eq!(quantile(&[], 0.5), None);
