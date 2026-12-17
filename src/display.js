@@ -4,6 +4,7 @@
 
 import { createHash } from "node:crypto";
 import { buildModel } from "./model.js";
+import { piLimited, ratio } from "./vitals.js";
 
 const DISPLAY_VERSION = 1;
 
@@ -18,7 +19,6 @@ const MAIN = new Set(["main", "master"]);
 const t = (s) => (s ? Date.parse(s) : NaN);
 const secs = (ms) => (Number.isFinite(ms) ? Math.max(0, Math.round(ms / 1000)) : null);
 const pct = (x) => (Number.isFinite(x) ? Math.round(x * 100) : null);
-const pair = (x) => Array.isArray(x) && x.length === 2 && x.every(Number.isFinite) && x[0] > 0;
 
 /** Whether a repo's latest finished run on main (or master) has a failed job. metrics.js uses it too. */
 export function mainFailing(js) {
@@ -48,15 +48,14 @@ function hosts(model) {
     const nodes = T.nodes.filter((n) => n.vitals);
     for (const n of nodes) {
       const v = n.vitals;
-      const flags = typeof v.throttled === "string" ? parseInt(v.throttled, 16) : NaN;
       out.push({
         name: n.name,
         ok: true,
         tempC: Number.isFinite(v.tempMilliC) ? Math.round(v.tempMilliC / 1000) : null,
         load: Number.isFinite(v.load) && v.cpus > 0 ? pct(v.load / v.cpus) : null, // % of all cores
         memPct: v.memTotal > 0 ? pct(1 - v.memAvailable / v.memTotal) : null,
-        diskPct: pair(v.disk) ? pct(v.disk[1] / v.disk[0]) : null,
-        throttled: Number.isFinite(flags) ? (flags & 0xf) !== 0 : null,
+        diskPct: pct(ratio(v.disk)),
+        throttled: piLimited(v.throttled),
       });
     }
   }

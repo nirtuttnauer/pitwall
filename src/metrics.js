@@ -8,6 +8,7 @@
 
 import { mainFailing } from "./display.js";
 import { buildModel } from "./model.js";
+import { piLimited, ratio } from "./vitals.js";
 
 export const CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -15,8 +16,6 @@ export const CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
 export const DURATION_BUCKETS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
 /** Waits for a runner: seconds when runners are free, an hour when nothing drains the queue. */
 export const WAIT_BUCKETS = [5, 15, 30, 60, 120, 300, 600, 1800, 3600];
-
-const pair = (x) => Array.isArray(x) && x.length === 2 && x.every(Number.isFinite) && x[0] > 0;
 
 /** A label value, escaped as the text format wants: backslash, double quote and newline. */
 const esc = (v) => String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
@@ -196,15 +195,15 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
     "pitwall_host_disk_used_ratio",
     "gauge",
     "The share of the host's root disk in use, 0 to 1.",
-    hosts.map(({ l, v }) => [l, pair(v.disk) ? v.disk[1] / v.disk[0] : NaN]),
+    hosts.map(({ l, v }) => [l, ratio(v.disk)]),
   );
   f.add(
     "pitwall_host_throttled",
     "gauge",
     "1 when a Raspberry Pi is under-voltage, capped, throttled or at its soft temperature limit now.",
     hosts.map(({ l, v }) => {
-      const flags = typeof v.throttled === "string" ? parseInt(v.throttled, 16) : NaN;
-      return [l, Number.isFinite(flags) ? ((flags & 0xf) !== 0 ? 1 : 0) : NaN];
+      const limited = piLimited(v.throttled);
+      return [l, limited === null ? NaN : limited ? 1 : 0];
     }),
   );
 

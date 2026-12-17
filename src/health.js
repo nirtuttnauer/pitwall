@@ -1,6 +1,8 @@
 // The cluster host's health over time: one sample a minute per target, one JSON object per
 // line, kept for 30 days. It answers "was the Pi in trouble when this job failed?".
 
+import { pair, piPower, ratio } from "./vitals.js";
+
 export const KEEP_MS = 30 * 864e5;
 export const EVERY_MS = 60_000;
 
@@ -22,9 +24,10 @@ export function healthSample(target, at, prev = null) {
   // Missing readings arrive as null, which arithmetic would quietly turn into 0.
   const has = (x) => typeof x === "number" && Number.isFinite(x);
   const r2 = (x) => Math.round(x * 100) / 100;
-  const flags = typeof v.throttled === "string" ? parseInt(v.throttled, 16) : NaN;
-  const pair = (x) => (Array.isArray(x) && x.length === 2 && x.every(Number.isFinite) ? x : null);
-  const frac = (x) => (pair(x) && x[0] > 0 ? r2(x[1] / x[0]) : undefined);
+  const frac = (x) => {
+    const r = ratio(x);
+    return Number.isFinite(r) ? r2(r) : undefined;
+  };
   // A counter's rate since the last sample; nothing when it went backwards (the host rebooted).
   const secs = prev ? (at - prev.t) / 1000 : 0;
   const rate = (key, i) => {
@@ -44,9 +47,10 @@ export function healthSample(target, at, prev = null) {
     load: num(r2(v.load / v.cpus)),
     mem: num(r2(1 - v.memAvailable / v.memTotal)),
     temp: has(v.tempMilliC) ? Math.round(v.tempMilliC / 100) / 10 : undefined,
-    ...(Number.isFinite(flags)
-      ? { under: (flags & 1) === 1, capped: (flags & 2) === 2, throttled: (flags & 4) === 4, soft: (flags & 8) === 8 }
-      : {}),
+    ...(() => {
+      const p = piPower(v.throttled);
+      return p ? { under: p.under, capped: p.capped, throttled: p.throttled, soft: p.soft } : {};
+    })(),
     restarts: num(v.k3sRestarts),
     cpu,
     freq: has(v.freqKHz) ? Math.round(v.freqKHz / 1000) : undefined,
