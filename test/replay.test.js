@@ -14,8 +14,8 @@ import {
   replayHash,
   resultKind,
 } from "../src/replay.js";
+import { MIN } from "./helpers.js";
 
-const MIN = 60_000;
 const DAY0 = new Date(2026, 11, 10).getTime(); // local midnight
 const at = (h, m = 0) => DAY0 + (h * 60 + m) * MIN;
 let id = 1;

@@ -3,8 +3,8 @@ import { test } from "node:test";
 import { during, healthLines, healthSample, KEEP_MS, parseHealth, pruneHealth } from "../src/health.js";
 import { failureReasons, fixFirst } from "../src/reasons.js";
 import { replay } from "../src/whatif.js";
+import { MIN } from "./helpers.js";
 
-const MIN = 60_000;
 const T = Date.parse("2026-01-10T12:00:00Z");
 let id = 1;
 const rec = (over = {}) => ({

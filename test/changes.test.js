@@ -10,8 +10,8 @@ import {
   rollup,
   startsIn,
 } from "../src/ui/changes.ts";
+import { MIN } from "./helpers.js";
 
-const MIN = 60_000;
 const T = Date.parse("2026-01-10T12:00:00Z");
 let id = 1;
 const job = (over = {}) => ({

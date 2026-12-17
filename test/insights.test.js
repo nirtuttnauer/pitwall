@@ -3,9 +3,9 @@ import { test } from "node:test";
 import { KEEP_MS, parseLines, prune, toLines } from "../src/history.js";
 import { buildInsights } from "../src/insights.js";
 import { historyRecord } from "../src/poller.js";
+import { MIN } from "./helpers.js";
 
-const MIN = 60_000,
-  DAY = 864e5;
+const DAY = 864e5;
 const NOW = new Date(2026, 0, 30, 15, 0, 0).getTime(); // local 3pm, day 30 of a 30-day window
 let id = 1;
 /** A job that finished `daysAgo` days ago at local noon. */

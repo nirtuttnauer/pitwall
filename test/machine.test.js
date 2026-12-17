@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { healthSample, healthSince } from "../src/health.js";
 import { bucketHealth, healthSummary, stepFor } from "../src/machine.js";
+import { MIN } from "./helpers.js";
 
 const T = Date.UTC(2026, 0, 10, 12);
-const MIN = 60_000;
 
 const vitals = (over = {}) => ({
   load: 2,
