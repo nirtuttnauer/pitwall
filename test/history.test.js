@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { KEEP_MS, parseLines, prune, toLines } from "../src/history.js";
+import { historyRec } from "./helpers.js";
 
 const NOW = Date.parse("2026-06-01T00:00:00Z");
-const rec = (id, ms) => ({ id, repo: "acme/app", status: "success", completed: ms });
+const rec = (id, ms) => historyRec({ id, completed: ms, status: "success" });
 
 test("parseLines keeps whole records, and skips blank or damaged lines", () => {
   const good = rec(1, NOW);

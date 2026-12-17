@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { demoHistory, demoState } from "../src/demo.js";
 import { DURATION_BUCKETS, prometheusText, WAIT_BUCKETS } from "../src/metrics.js";
+import { historyRec } from "./helpers.js";
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
 const page = (state = demoState(NOW), history = demoHistory(NOW)) =>
@@ -64,15 +65,8 @@ test("the demo's numbers match what the dashboard and the desk display show", ()
 
 test("finished jobs count by repo and result, from the stored history", () => {
   const at = (min) => NOW - min * 60e3;
-  const rec = (id, repo, result, created, started, completed) => ({
-    id,
-    repo,
-    name: "test",
-    result,
-    created,
-    started,
-    completed,
-  });
+  const rec = (id, repo, result, created, started, completed) =>
+    historyRec({ id, repo, name: "test", result, created, started, completed });
   const history = [
     rec(1, "acme/app", "success", at(30), at(29), at(25)), // waited 60s, ran 240s
     rec(2, "acme/app", "success", at(20), at(20), at(19)), // waited 0s, ran 60s
