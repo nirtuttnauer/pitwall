@@ -530,6 +530,60 @@ async function hostRunnerChange(req, res, op) {
   });
 }
 
+/** Run an action (cancel, rerun) and tell the plugins. */
+async function actionRoute(req, res) {
+  try {
+    const body = JSON.parse(await readBody(req));
+    await runAction(poller, body);
+    plugins.emit("action", { action: body.action, repo: body.repo, id: body.id });
+    return json(res, 200, { ok: true });
+  } catch (e) {
+    return json(res, 400, { error: String(e?.message ?? e) });
+  }
+}
+
+/** Give a repo runners or take them away, streamed one JSON object per line. */
+async function repoChangeRoute(req, res) {
+  let change;
+  try {
+    change = checkRepoChange(poller.state, config, JSON.parse(await readBody(req)));
+  } catch (e) {
+    return json(res, 400, { error: String(e?.message ?? e) });
+  }
+  if (changing) return json(res, 409, { error: `Still working on ${changing}.` });
+  changing = `${change.owner}/${change.repo}`;
+  return streamNdjson(res, async (send) => {
+    const what = { op: change.op, owner: change.owner, repo: change.repo, label: change.label };
+    try {
+      const message = await changeRepo(change, (line) => send({ line }));
+      send({ done: true, ok: true, message });
+      plugins.emit("repos", { ...what, ok: true, message });
+    } catch (e) {
+      send({ done: true, ok: false, error: String(e?.message ?? e) });
+      plugins.emit("repos", { ...what, ok: false, error: String(e?.message ?? e) });
+    } finally {
+      changing = null;
+      poller.rescan();
+    }
+  });
+}
+
+/** Save the targets the page sends, and start watching them. */
+async function configRoute(req, res) {
+  try {
+    const { config: next, errors } = validateConfig(JSON.parse(await readBody(req)));
+    if (Object.keys(errors).length) return json(res, 400, { errors });
+    await writeFile(`${CONFIG}.tmp`, JSON.stringify(next, null, 2));
+    await rename(`${CONFIG}.tmp`, CONFIG);
+    config = next;
+    poller.reload();
+    plugins.emit("config", { targets: next.targets.map((t) => t.id) });
+    return json(res, 200, config);
+  } catch {
+    return json(res, 400, { error: "Couldn't read that configuration." });
+  }
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const path = url.pathname;
@@ -656,46 +710,6 @@ const server = createServer(async (req, res) => {
   // be this server.
   const ownPage = () => req.headers["x-pitwall"] === "1" && isOwnOrigin(req.headers.origin, port, EXTRA_HOSTS);
 
-  if (path === "/api/action" && req.method === "POST") {
-    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
-    try {
-      const body = JSON.parse(await readBody(req));
-      await runAction(poller, body);
-      plugins.emit("action", { action: body.action, repo: body.repo, id: body.id });
-      return json(res, 200, { ok: true });
-    } catch (e) {
-      return json(res, 400, { error: String(e?.message ?? e) });
-    }
-  }
-
-  // Give a repo runners or take them away. The answer streams one JSON object per line:
-  // { line } for each step, then { done: true, ok, message | error }.
-  if (path === "/api/repos/change" && req.method === "POST") {
-    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
-    let change;
-    try {
-      change = checkRepoChange(poller.state, config, JSON.parse(await readBody(req)));
-    } catch (e) {
-      return json(res, 400, { error: String(e?.message ?? e) });
-    }
-    if (changing) return json(res, 409, { error: `Still working on ${changing}.` });
-    changing = `${change.owner}/${change.repo}`;
-    return streamNdjson(res, async (send) => {
-      const what = { op: change.op, owner: change.owner, repo: change.repo, label: change.label };
-      try {
-        const message = await changeRepo(change, (line) => send({ line }));
-        send({ done: true, ok: true, message });
-        plugins.emit("repos", { ...what, ok: true, message });
-      } catch (e) {
-        send({ done: true, ok: false, error: String(e?.message ?? e) });
-        plugins.emit("repos", { ...what, ok: false, error: String(e?.message ?? e) });
-      } finally {
-        changing = null;
-        poller.rescan();
-      }
-    });
-  }
-
   // This machine as a runner: what's registered here, a check of a request (what it would
   // expose), and registering or removing, streamed like a repo change.
   if (path === "/api/host-runner" && req.method === "GET") return json(res, 200, await hostRunners.status());
@@ -710,21 +724,16 @@ const server = createServer(async (req, res) => {
       return handler(req, res);
     }
 
-  if (path === "/api/config" && req.method === "PUT") {
-    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
-    try {
-      const { config: next, errors } = validateConfig(JSON.parse(await readBody(req)));
-      if (Object.keys(errors).length) return json(res, 400, { errors });
-      await writeFile(`${CONFIG}.tmp`, JSON.stringify(next, null, 2));
-      await rename(`${CONFIG}.tmp`, CONFIG);
-      config = next;
-      poller.reload();
-      plugins.emit("config", { targets: next.targets.map((t) => t.id) });
-      return json(res, 200, config);
-    } catch {
-      return json(res, 400, { error: "Couldn't read that configuration." });
+  const writes = [
+    ["POST", "/api/action", actionRoute],
+    ["POST", "/api/repos/change", repoChangeRoute],
+    ["PUT", "/api/config", configRoute],
+  ];
+  for (const [method, p, handler] of writes)
+    if (path === p && req.method === method) {
+      if (!ownPage()) return json(res, 403, { error: "Forbidden" });
+      return handler(req, res);
     }
-  }
 
   // Static files from dist/ only: a flat name with a known type, at the top or in assets/, never "..".
   if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
