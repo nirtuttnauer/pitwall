@@ -496,6 +496,40 @@ async function liveLog(res, url) {
   }
 }
 
+/** The check of a host-runner request: what it would expose. */
+async function hostRunnerCheck(req, res) {
+  try {
+    return json(res, 200, await hostRunners.check(JSON.parse(await readBody(req))));
+  } catch (e) {
+    return json(res, 400, { error: String(e?.message ?? e) });
+  }
+}
+
+/** Register or remove this machine's runner, streamed one JSON object per line. */
+async function hostRunnerChange(req, res, op) {
+  let body;
+  try {
+    body = JSON.parse(await readBody(req));
+  } catch {
+    return json(res, 400, { error: "Couldn't read that request." });
+  }
+  return streamNdjson(res, async (send) => {
+    try {
+      const message =
+        op === "add"
+          ? await hostRunners.add(body, (line) => send({ line }))
+          : await hostRunners.remove(String(body?.name ?? ""), (line) => send({ line }));
+      send({ done: true, ok: true, message });
+      plugins.emit("host-runner", { op, ok: true, message });
+    } catch (e) {
+      send({ done: true, ok: false, error: String(e?.message ?? e) });
+      plugins.emit("host-runner", { op, ok: false, error: String(e?.message ?? e) });
+    } finally {
+      poller.rescan();
+    }
+  });
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const path = url.pathname;
@@ -665,39 +699,16 @@ const server = createServer(async (req, res) => {
   // This machine as a runner: what's registered here, a check of a request (what it would
   // expose), and registering or removing, streamed like a repo change.
   if (path === "/api/host-runner" && req.method === "GET") return json(res, 200, await hostRunners.status());
-  if (path === "/api/host-runner/check" && req.method === "POST") {
-    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
-    try {
-      return json(res, 200, await hostRunners.check(JSON.parse(await readBody(req))));
-    } catch (e) {
-      return json(res, 400, { error: String(e?.message ?? e) });
+  const hostRoutes = [
+    ["/api/host-runner/check", hostRunnerCheck],
+    ["/api/host-runner/add", (req, res) => hostRunnerChange(req, res, "add")],
+    ["/api/host-runner/remove", (req, res) => hostRunnerChange(req, res, "remove")],
+  ];
+  for (const [p, handler] of hostRoutes)
+    if (path === p && req.method === "POST") {
+      if (!ownPage()) return json(res, 403, { error: "Forbidden" });
+      return handler(req, res);
     }
-  }
-  if ((path === "/api/host-runner/add" || path === "/api/host-runner/remove") && req.method === "POST") {
-    if (!ownPage()) return json(res, 403, { error: "Forbidden" });
-    let body;
-    try {
-      body = JSON.parse(await readBody(req));
-    } catch {
-      return json(res, 400, { error: "Couldn't read that request." });
-    }
-    const op = path.endsWith("/add") ? "add" : "remove";
-    return streamNdjson(res, async (send) => {
-      try {
-        const message =
-          op === "add"
-            ? await hostRunners.add(body, (line) => send({ line }))
-            : await hostRunners.remove(String(body?.name ?? ""), (line) => send({ line }));
-        send({ done: true, ok: true, message });
-        plugins.emit("host-runner", { op, ok: true, message });
-      } catch (e) {
-        send({ done: true, ok: false, error: String(e?.message ?? e) });
-        plugins.emit("host-runner", { op, ok: false, error: String(e?.message ?? e) });
-      } finally {
-        poller.rescan();
-      }
-    });
-  }
 
   if (path === "/api/config" && req.method === "PUT") {
     if (!ownPage()) return json(res, 403, { error: "Forbidden" });
