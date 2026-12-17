@@ -180,6 +180,8 @@ pub struct State {
 pub struct HistoryRecord {
     pub id: u64,
     pub repo: String,
+    /// The page's parser doesn't require it; an old record without one is still history.
+    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub result: Option<String>,
@@ -1269,6 +1271,29 @@ mod tests {
     }
 
     #[test]
+    fn history_parsing_skips_damaged_lines() {
+        let text = [
+            r#"{"id":1,"repo":"acme/app","name":"test"}"#,
+            "",
+            "not json",
+            "{",
+            r#"{"id":"x","repo":"a/b"}"#,    // id isn't a number
+            r#"{"id":2}"#,                   // no repo
+            r#"{"id":3,"repo":7}"#,          // repo isn't text
+            r#"{"id":4,"repo":"acme/web"}"#, // no name: still kept, like the page
+        ]
+        .join("\n");
+        assert_eq!(
+            parse_history(&text)
+                .iter()
+                .map(|r| r.id)
+                .collect::<Vec<_>>(),
+            vec![1, 4]
+        );
+        assert!(parse_history("").is_empty());
+    }
+
+    #[test]
     fn step_names() {
         assert_eq!(
             step_name("Run actions/checkout@3d3c1a2b"),
@@ -1344,6 +1369,12 @@ mod tests {
                          "created_at": "2026-12-07T00:00:00Z", "started_at": "2026-12-07T00:00:00Z", "steps": []});
         let j = map_job(&job, &run, None, Some(12));
         assert_eq!(j.pr, Some(12));
+        assert_eq!(j.started_at, None, "a queued job hasn't started");
+        // Cancelled while queued: completed, no runner, no steps. Never started, whatever
+        // GitHub's started_at says.
+        let killed = json!({"id": 71, "name": "test", "status": "completed", "conclusion": "cancelled",
+                            "started_at": "2026-12-07T00:00:01Z", "steps": []});
+        assert_eq!(map_job(&killed, &run, None, None).started_at, None);
         let j = map_job(&job, &run, Some(9), Some(12));
         assert_eq!(j.pr, Some(9), "a commit names its pull request exactly");
         assert_eq!(j.started_at, None, "a queued job hasn't started");
