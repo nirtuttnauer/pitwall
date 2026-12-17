@@ -1,0 +1,9 @@
+[
+  { "cpuM": 4000, "runnerCpuM": 1200, "slotsPerNode": null, "ready": true, "schedulable": true, "want": 3 },
+  { "cpuM": 8000, "runnerCpuM": 1200, "slotsPerNode": null, "ready": true, "schedulable": true, "want": 6 },
+  { "cpuM": 4000, "runnerCpuM": 1200, "slotsPerNode": 2, "ready": true, "schedulable": true, "want": 2 },
+  { "cpuM": 4000, "runnerCpuM": 0, "slotsPerNode": null, "ready": true, "schedulable": true, "want": 1 },
+  { "cpuM": 0, "runnerCpuM": 1200, "slotsPerNode": null, "ready": true, "schedulable": true, "want": 1 },
+  { "cpuM": 4000, "runnerCpuM": 1200, "slotsPerNode": null, "ready": false, "schedulable": true, "want": 0 },
+  { "cpuM": 4000, "runnerCpuM": 1200, "slotsPerNode": null, "ready": true, "schedulable": false, "want": 0 }
+]

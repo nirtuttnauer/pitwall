@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { buildModel, kind, stepInfo } from "../src/model.js";
+import { buildModel, kind, nodeSlots, stepInfo } from "../src/model.js";
 import { iso, MIN, T0 } from "./helpers.js";
 
 const NOW = T0 + 60 * MIN;
@@ -417,4 +418,15 @@ test("the author filter mutes others' jobs in the bays and timeline, and leaves 
   const none = buildModel(state([t], [job()]), NOW, HOUR6, [], { authors: "bot" });
   assert.equal(none.activeRepos.length, 0);
   assert.equal(none.metrics.jobs, 0);
+});
+
+// The bay math is shared with the Rust core (crates/core/src/model.rs reads the same file).
+test("bays per node match the shared fixture", () => {
+  for (const c of JSON.parse(readFileSync(new URL("./fixtures/bays.json", import.meta.url), "utf8"))) {
+    const got = nodeSlots(
+      { slotsPerNode: c.slotsPerNode, runnerCpuM: c.runnerCpuM },
+      { cpuM: c.cpuM, ready: c.ready, schedulable: c.schedulable },
+    );
+    assert.equal(got, c.want, JSON.stringify(c));
+  }
 });

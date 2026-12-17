@@ -375,7 +375,7 @@ struct Shape {
     at: i64,
 }
 
-fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>) -> TargetState {
+pub(crate) fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>) -> TargetState {
     // Plain runners: the repos come from the config, as there are no scale sets to read.
     let configured = || {
         t.repos

@@ -732,6 +732,42 @@ mod tests {
     }
 
     #[test]
+    fn bay_math_matches_the_page() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../test/fixtures/bays.json")).unwrap();
+        let cfg = crate::config::Target {
+            id: "t".into(),
+            name: "Pi".into(),
+            source: "ssh".into(),
+            hosts: vec![],
+            repos: vec![],
+            label: "pi-k3s".into(),
+            slots_per_node: None,
+            enabled: true,
+        };
+        for c in cases {
+            let mut t = crate::poller::blank_target(&cfg, None);
+            t.runner_cpu_m = c["runnerCpuM"].as_f64().unwrap();
+            t.slots_per_node = c["slotsPerNode"].as_u64().map(|n| n as u32);
+            let n = Node {
+                name: "n".into(),
+                cpu_m: c["cpuM"].as_f64().unwrap(),
+                mem: 0.0,
+                ready: c["ready"].as_bool().unwrap(),
+                control: false,
+                arch: None,
+                schedulable: c["schedulable"].as_bool().unwrap(),
+                usage: None,
+            };
+            assert_eq!(
+                node_slots(&t, &n),
+                c["want"].as_u64().unwrap() as usize,
+                "{c}"
+            );
+        }
+    }
+
+    #[test]
     fn quantiles() {
         assert_eq!(quantile(&[3.0, 1.0, 2.0], 0.5), Some(2.0));
         assert_eq!(quantile(&[], 0.5), None);

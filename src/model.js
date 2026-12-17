@@ -54,7 +54,7 @@ export const waitMs = (j) => t(j.startedAt) - t(j.createdAt);
 export const runMs = (j) => t(j.completedAt) - t(j.startedAt);
 
 /** Bays a node offers: the target's override, else how many runner requests fit in ~95% of its CPU. */
-function nodeSlots(target, node) {
+export function nodeSlots(target, node) {
   if (!node.ready || !node.schedulable) return 0;
   if (node.slotsFixed) return node.slotsFixed; // a plain runner: one job at a time
   if (target.slotsPerNode) return target.slotsPerNode;
