@@ -65,9 +65,22 @@ pub(super) fn home() -> PathBuf {
 }
 
 pub fn records() -> Vec<Record> {
-    std::fs::read_to_string(base_dir().join("runners.json"))
-        .map(|t| parse_records(&t))
-        .unwrap_or_default()
+    let file = base_dir().join("runners.json");
+    let Ok(text) = std::fs::read_to_string(&file) else {
+        return Vec::new();
+    };
+    if !serde_json::from_str::<Value>(&text).is_ok_and(|v| v["runners"].is_array()) {
+        // Set the damaged file aside, so the next save can't overwrite the only copy.
+        let aside = file.with_extension(format!("json.damaged-{}", crate::now_ms() / 1000));
+        let _ = std::fs::rename(&file, &aside);
+        eprintln!(
+            "Couldn't read {}. A copy is at {}; starting with no runners.",
+            file.display(),
+            aside.display()
+        );
+        return Vec::new();
+    }
+    parse_records(&text)
 }
 
 pub(super) fn save_records(list: &[Record]) -> Result<(), String> {

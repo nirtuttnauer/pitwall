@@ -151,6 +151,10 @@ Everything since 0.2.0. The first release published on GitHub.
   does (a `neutral` conclusion counts, a runner pod still picking up its job is busy).
 - Host runners that exit in the background are seen as stopped and restarted; they no longer pile
   up as zombies that `status` calls running forever.
+- A damaged runners.json (this machine's registered runners) is moved aside as
+  runners.json.damaged-… instead of being silently overwritten by the next save.
+- A kubectl warning on a successful snapshot call no longer corrupts the snapshot's JSON, and the
+  JSON is printed with `printf` so a login shell's `echo` can't expand escapes inside it.
 - The app keeps its local network permission on macOS across builds.
 
 ## [0.2.0] - 2026-12-01

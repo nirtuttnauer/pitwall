@@ -64,11 +64,25 @@ export function createHostRunners(deps) {
   }
 
   async function records() {
+    let text;
     try {
-      return parseRecords(await readFile(file, "utf8"));
-    } catch {
+      text = await readFile(file, "utf8");
+    } catch (e) {
+      if (e.code !== "ENOENT") console.error(`Couldn't read ${file}: ${e.message}`);
       return [];
     }
+    let raw = null;
+    try {
+      raw = JSON.parse(text);
+    } catch {}
+    if (!Array.isArray(raw?.runners)) {
+      // Set the damaged file aside, so the next save can't overwrite the only copy.
+      const aside = `${file}.damaged-${Date.now()}`;
+      await rename(file, aside).catch(() => {});
+      console.error(`Couldn't read ${file}. A copy is at ${aside}; starting with no runners.`);
+      return [];
+    }
+    return parseRecords(text);
   }
   async function saveRecords(list) {
     await mkdir(base, { recursive: true });
