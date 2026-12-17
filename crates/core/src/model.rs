@@ -517,54 +517,11 @@ fn metrics(
     (metrics, total_slots)
 }
 
-/// history: finished-job records, which sharpen the run-time estimates.
-pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) -> Model {
-    let all: Vec<JobView> = data
-        .jobs
-        .iter()
-        .flat_map(|(full, js)| views(full, js))
-        .collect();
-
-    // Stored history has more run times than the runs GitHub still lists, so it comes first.
-    let mut times = RunTimes::default();
-    let mut in_history = std::collections::HashSet::new();
-    for r in history {
-        in_history.insert(r.id);
-        if let (Some(s), Some(c)) = (r.started, r.completed) {
-            let ok = matches!(r.result.as_deref(), Some("success" | "failure"));
-            if c > s && ok {
-                times.note(
-                    r.repo.split('/').nth(1).unwrap_or(&r.repo),
-                    &r.name,
-                    (c - s) as f64,
-                );
-            }
-        }
-    }
-    for j in &all {
-        if let Some(d) = j
-            .run_ms()
-            .filter(|d| *d > 0 && j.counted() && !in_history.contains(&j.job.id))
-        {
-            times.note(&j.repo, &j.job.name, d as f64);
-        }
-    }
-    times.finish();
-    let from = now - window_ms;
-
-    // ---- Per target: nodes with bays, and the queue
-    let targets: Vec<TargetView> = data
-        .targets
-        .iter()
-        .map(|t| target_view(t, &all, &times, now))
-        .collect();
-
-    // ---- Metrics for the window, across all targets
-    let (metrics, total_slots) = metrics(&all, &targets, from, window_ms, now);
-
-    // ---- Repos
+/// Per repo: its jobs, the latest one, pass rate and typical waits, split into the active
+/// (some job shown) and the quiet.
+fn repo_views(all: &[JobView], data: &State) -> (Vec<RepoView>, Vec<RepoView>) {
     let mut by_repo: HashMap<&str, Vec<&JobView>> = HashMap::new();
-    for j in &all {
+    for j in all {
         by_repo.entry(j.repo_full.as_str()).or_default().push(j);
     }
     let repos: Vec<RepoView> = data
@@ -620,8 +577,11 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
         ((b.running + b.queued > 0).cmp(&(a.running + a.queued > 0)))
             .then(b.last_at.cmp(&a.last_at))
     });
+    (active_repos, quiet_repos)
+}
 
-    // ---- Recent: everything that got a runner or finished, running first, then newest.
+/// Everything that got a runner or finished, running first, then newest.
+fn recent(all: &[JobView]) -> Vec<JobView> {
     let mut recent: Vec<JobView> = all
         .iter()
         .filter(|j| j.kind != Kind::Queued)
@@ -633,6 +593,59 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
             std::cmp::Reverse(j.job.completed_at.or(j.job.started_at).or(j.job.created_at)),
         )
     });
+    recent
+}
+
+/// history: finished-job records, which sharpen the run-time estimates.
+pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) -> Model {
+    let all: Vec<JobView> = data
+        .jobs
+        .iter()
+        .flat_map(|(full, js)| views(full, js))
+        .collect();
+
+    // Stored history has more run times than the runs GitHub still lists, so it comes first.
+    let mut times = RunTimes::default();
+    let mut in_history = std::collections::HashSet::new();
+    for r in history {
+        in_history.insert(r.id);
+        if let (Some(s), Some(c)) = (r.started, r.completed) {
+            let ok = matches!(r.result.as_deref(), Some("success" | "failure"));
+            if c > s && ok {
+                times.note(
+                    r.repo.split('/').nth(1).unwrap_or(&r.repo),
+                    &r.name,
+                    (c - s) as f64,
+                );
+            }
+        }
+    }
+    for j in &all {
+        if let Some(d) = j
+            .run_ms()
+            .filter(|d| *d > 0 && j.counted() && !in_history.contains(&j.job.id))
+        {
+            times.note(&j.repo, &j.job.name, d as f64);
+        }
+    }
+    times.finish();
+    let from = now - window_ms;
+
+    // ---- Per target: nodes with bays, and the queue
+    let targets: Vec<TargetView> = data
+        .targets
+        .iter()
+        .map(|t| target_view(t, &all, &times, now))
+        .collect();
+
+    // ---- Metrics for the window, across all targets
+    let (metrics, total_slots) = metrics(&all, &targets, from, window_ms, now);
+
+    // ---- Repos
+    let (active_repos, quiet_repos) = repo_views(&all, data);
+
+    // ---- Recent: everything that got a runner or finished, running first, then newest.
+    let recent = recent(&all);
 
     Model {
         loading: data.github.checked_at.is_none(),

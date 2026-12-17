@@ -302,6 +302,51 @@ function windowMetrics(all, targets, { from, windowMs, shown }) {
   return [metrics, totalSlots];
 }
 
+/** Per repo: its jobs, the latest one, pass rate and typical waits, split into the active
+ * (some job shown) and the quiet. */
+function repoViews(all, data, { shown, filter }) {
+  const jobsByRepo = new Map();
+  for (const j of all) {
+    if (!shown(j)) continue;
+    (jobsByRepo.get(j.repoFull) ?? jobsByRepo.set(j.repoFull, []).get(j.repoFull)).push(j);
+  }
+  const repos = data.repos.map(({ owner, name, url }) => {
+    const js = jobsByRepo.get(`${owner}/${name}`) ?? [];
+    const done = js.filter(counted);
+    const pass = done.filter((j) => j.kind === "success").length;
+    // Waiting jobs belong to the queue, not to history. Running ones lead the list.
+    const ran = js.filter((j) => j.kind !== "queued").sort((a, b) => (b.kind === "running") - (a.kind === "running"));
+    const started = ran.filter((j) => j.startedAt); // got a runner: these are the results worth a glance
+    return {
+      owner,
+      name,
+      url,
+      jobs: js,
+      ran,
+      started,
+      running: js.filter((j) => j.kind === "running").length,
+      queued: js.filter((j) => j.kind === "queued").length,
+      oldestQueuedAt: Math.min(...js.filter((j) => j.kind === "queued").map((j) => t(j.createdAt))),
+      last: started[0] ?? ran[0] ?? js[0],
+      passRate: done.length ? pass / done.length : NaN,
+      runP50: median(done.map(runMs).filter((x) => x > 0)),
+      waitP50: median(
+        js
+          .filter((j) => j.startedAt)
+          .map(waitMs)
+          .filter((x) => x >= 0),
+      ),
+      lastAt: js.length ? Math.max(...js.map((j) => t(j.createdAt))) : -Infinity,
+    };
+  });
+  const activeRepos = repos
+    .filter((r) => r.jobs.length)
+    .sort((a, b) => (b.running + b.queued > 0) - (a.running + a.queued > 0) || b.lastAt - a.lastAt);
+  // Under the filter a repo without those authors' jobs isn't quiet, just someone else's.
+  const quietRepos = filter ? [] : repos.filter((r) => !r.jobs.length);
+  return { activeRepos, quietRepos };
+}
+
 export function buildModel(data, now, windowMs, history = [], opts = {}) {
   const filter = opts.authors && opts.authors !== "all" ? opts.authors : null;
   const shown = (j) => authorMatches(j, filter);
@@ -346,45 +391,7 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
   const [metrics, totalSlots] = windowMetrics(all, targets, { from, windowMs, shown });
 
   // ---- Repos: active ones first, then by latest activity; idle ones folded away.
-  const jobsByRepo = new Map();
-  for (const j of all) {
-    if (!shown(j)) continue;
-    (jobsByRepo.get(j.repoFull) ?? jobsByRepo.set(j.repoFull, []).get(j.repoFull)).push(j);
-  }
-  const repos = data.repos.map(({ owner, name, url }) => {
-    const js = jobsByRepo.get(`${owner}/${name}`) ?? [];
-    const done = js.filter(counted);
-    const pass = done.filter((j) => j.kind === "success").length;
-    // Waiting jobs belong to the queue, not to history. Running ones lead the list.
-    const ran = js.filter((j) => j.kind !== "queued").sort((a, b) => (b.kind === "running") - (a.kind === "running"));
-    const started = ran.filter((j) => j.startedAt); // got a runner: these are the results worth a glance
-    return {
-      owner,
-      name,
-      url,
-      jobs: js,
-      ran,
-      started,
-      running: js.filter((j) => j.kind === "running").length,
-      queued: js.filter((j) => j.kind === "queued").length,
-      oldestQueuedAt: Math.min(...js.filter((j) => j.kind === "queued").map((j) => t(j.createdAt))),
-      last: started[0] ?? ran[0] ?? js[0],
-      passRate: done.length ? pass / done.length : NaN,
-      runP50: median(done.map(runMs).filter((x) => x > 0)),
-      waitP50: median(
-        js
-          .filter((j) => j.startedAt)
-          .map(waitMs)
-          .filter((x) => x >= 0),
-      ),
-      lastAt: js.length ? Math.max(...js.map((j) => t(j.createdAt))) : -Infinity,
-    };
-  });
-  const activeRepos = repos
-    .filter((r) => r.jobs.length)
-    .sort((a, b) => (b.running + b.queued > 0) - (a.running + a.queued > 0) || b.lastAt - a.lastAt);
-  // Under the filter a repo without those authors' jobs isn't quiet, just someone else's.
-  const quietRepos = filter ? [] : repos.filter((r) => !r.jobs.length);
+  const { activeRepos, quietRepos } = repoViews(all, data, { shown, filter });
 
   const lastFinished = all
     .filter(counted)
