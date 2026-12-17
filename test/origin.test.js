@@ -5,11 +5,19 @@ import { extraHosts, isOwnHost, isOwnOrigin } from "../src/origin.js";
 test("only this machine's own address by default", () => {
   assert.ok(isOwnHost("localhost:4377", 4377, []));
   assert.ok(isOwnHost("127.0.0.1:4377", 4377, []));
+  assert.ok(isOwnHost("[::1]:4377", 4377, []));
   assert.ok(!isOwnHost("localhost:8080", 4377, []));
   assert.ok(!isOwnHost("evil.example:4377", 4377, []));
   assert.ok(!isOwnHost(undefined, 4377, []));
+  // On the default http port a browser sends no port at all.
+  assert.ok(isOwnHost("localhost", 80, []));
+  assert.ok(isOwnHost("127.0.0.1", 80, []));
+  assert.ok(isOwnHost("[::1]", 80, []));
+  assert.ok(!isOwnHost("localhost", 4377, []), "a portless Host means port 80, not ours");
   assert.ok(isOwnOrigin(undefined, 4377, []));
   assert.ok(isOwnOrigin("http://localhost:4377", 4377, []));
+  assert.ok(isOwnOrigin("http://[::1]:4377", 4377, []));
+  assert.ok(isOwnOrigin("http://localhost", 80, []));
   assert.ok(!isOwnOrigin("https://localhost:4377", 4377, []));
   assert.ok(!isOwnOrigin("http://evil.example", 4377, []));
 });

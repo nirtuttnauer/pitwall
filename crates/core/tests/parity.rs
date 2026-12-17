@@ -87,3 +87,10 @@ fn authors_match_the_page() {
         assert_eq!(serde_json::to_value(a.kind).unwrap(), c["out"], "{c}");
     }
 }
+
+#[test]
+fn invalid_quantities_are_refused() {
+    for q in ["1ki", "1.5.5Gi"] {
+        assert_eq!(poller::bytes(&Value::String(q.into())), None, "bytes({q})");
+    }
+}

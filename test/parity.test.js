@@ -26,3 +26,8 @@ each("time", ([s, want]) => assert.equal(Date.parse(s), want, `Date.parse(${s})`
 each("authors", ({ login, type, branch, message, out }) =>
   assert.equal(authorOf({ login, type, branch, message }).kind, out, `${login} on ${branch}: ${message}`),
 );
+
+test("invalid Kubernetes quantities are refused", () => {
+  assert.ok(Number.isNaN(bytes("1ki")), "binary suffixes are Ki");
+  assert.ok(Number.isNaN(bytes("1.5.5Gi")), "one number, one unit");
+});

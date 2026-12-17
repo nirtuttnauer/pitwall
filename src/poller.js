@@ -29,11 +29,12 @@ export function cpuM(q) {
 }
 export function bytes(q) {
   if (q == null) return NaN;
-  const m = String(q).match(/^([\d.]+)([KMGTE]i?|[kmgte])?$/);
+  // One number, one optional unit: "1.5.5Gi" and "1ki" are not Kubernetes quantities.
+  const m = String(q).match(/^(\d+(?:\.\d+)?)([KMGTE]i?|[kmgte])?$/);
   if (!m) return NaN;
   const pow = { K: 1, M: 2, G: 3, T: 4, E: 5, k: 1, m: 2, g: 3, t: 4, e: 5 };
   const unit = m[2] ?? "";
-  return parseFloat(m[1]) * (unit ? (unit.endsWith("i") ? 1024 : 1000) ** pow[unit[0]] : 1);
+  return Number(m[1]) * (unit ? (unit.endsWith("i") ? 1024 : 1000) ** pow[unit[0]] : 1);
 }
 
 /** CPU readings kept per runner pod for its graph. */

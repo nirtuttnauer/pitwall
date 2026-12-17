@@ -247,7 +247,13 @@ pub fn bytes(q: &Value) -> Option<f64> {
         _ => return None,
     };
     let base: f64 = match unit {
-        u if u.len() == 2 && u.ends_with('i') => 1024.0,
+        // Kubernetes' binary suffixes are "Ki", "Mi"…: "1ki" is not one.
+        u if u.len() == 2
+            && u.ends_with('i')
+            && u.starts_with(|c: char| c.is_ascii_uppercase()) =>
+        {
+            1024.0
+        }
         u if u.len() == 1 => 1000.0,
         _ => return None,
     };
@@ -322,8 +328,13 @@ pub fn step_name(name: &str) -> String {
     if let Some(rest) = name.strip_prefix("Run ") {
         if !rest.contains(' ') {
             if let Some((action, version)) = rest.rsplit_once('@') {
-                let sha = version.len() >= 7 && version.chars().all(|c| c.is_ascii_hexdigit());
+                // Only a lowercase SHA or a vX.Y tag: a branch or an odd ref stays as written.
+                let sha = version.len() >= 7
+                    && version
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c));
                 let tag = version.starts_with('v')
+                    && version.len() > 1
                     && version[1..].chars().all(|c| c.is_ascii_digit() || c == '.');
                 if sha || tag {
                     return action.to_string();

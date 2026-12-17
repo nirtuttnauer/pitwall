@@ -17,7 +17,10 @@ export function extraHosts(env = process.env.PITWALL_HOSTS) {
 /** True when a request's Host header names this server. */
 export function isOwnHost(host, port, extra = extraHosts()) {
   const h = String(host ?? "").toLowerCase();
-  return h === `localhost:${port}` || h === `127.0.0.1:${port}` || extra.includes(h);
+  // A browser leaves the port off for the scheme's default (80 for http), so a portless Host
+  // is this server's when it listens on 80.
+  const mine = (name) => h === `${name}:${port}` || (Number(port) === 80 && h === name);
+  return mine("localhost") || mine("127.0.0.1") || mine("[::1]") || extra.includes(h);
 }
 
 /**
@@ -27,6 +30,7 @@ export function isOwnHost(host, port, extra = extraHosts()) {
 export function isOwnOrigin(origin, port, extra = extraHosts()) {
   if (!origin) return true;
   const o = String(origin).toLowerCase();
-  if (o === `http://localhost:${port}` || o === `http://127.0.0.1:${port}`) return true;
+  const mine = (name) => o === `http://${name}:${port}` || (Number(port) === 80 && o === `http://${name}`);
+  if (mine("localhost") || mine("127.0.0.1") || mine("[::1]")) return true;
   return extra.some((h) => o === `http://${h}` || o === `https://${h}`);
 }
