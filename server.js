@@ -466,6 +466,36 @@ function sendDisplay(req, res, url) {
   return json(res, 200, summary);
 }
 
+/** Job log: text, last part only. The repo must be one a target serves. */
+async function logTail(res, url) {
+  const repo = url.searchParams.get("repo"),
+    job = url.searchParams.get("job");
+  if (!poller.state.repos.some((r) => `${r.owner}/${r.name}` === repo) || !/^\d{1,20}$/.test(job ?? ""))
+    return json(res, 400, { error: "Unknown repo or job." });
+  try {
+    const stdout = await ghLog(`repos/${repo}/actions/jobs/${job}/logs`);
+    return text(res, stdout.slice(-LOG_TAIL));
+  } catch (e) {
+    return json(res, 502, { error: logError(e.stderr || e.message) });
+  }
+}
+
+/** Live log of a running job: read from its runner pod over SSH. */
+async function liveLog(res, url) {
+  try {
+    const { hosts, namespace, pod } = runnerPodFor(poller.state, Number(url.searchParams.get("job")));
+    const host = hosts.find(isValidHost);
+    if (!host) throw new Error("No valid SSH host for that target.");
+    const { stdout } = await run(...onHost(host, liveLogCommand(liveLogScript, namespace, pod)), {
+      timeout: 20_000,
+      maxBuffer: 8 << 20,
+    });
+    return text(res, stdout);
+  } catch (e) {
+    return json(res, 502, { error: e.cmd ? sshError(e) : String(e.message ?? e) });
+  }
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const path = url.pathname;
@@ -570,35 +600,12 @@ const server = createServer(async (req, res) => {
     return updates.checked ? json(res, 200, info(false)) : json(res, 502, { error: "Couldn't reach GitHub." });
   }
 
-  // Job log: text, last part only. The repo must be one a target serves.
-  if (path === "/api/log" && req.method === "GET") {
-    const repo = url.searchParams.get("repo"),
-      job = url.searchParams.get("job");
-    if (!poller.state.repos.some((r) => `${r.owner}/${r.name}` === repo) || !/^\d{1,20}$/.test(job ?? ""))
-      return json(res, 400, { error: "Unknown repo or job." });
-    try {
-      const stdout = await ghLog(`repos/${repo}/actions/jobs/${job}/logs`);
-      return text(res, stdout.slice(-LOG_TAIL));
-    } catch (e) {
-      return json(res, 502, { error: logError(e.stderr || e.message) });
-    }
-  }
-
-  // Live log of a running job: read from its runner pod over SSH.
-  if (path === "/api/live-log" && req.method === "GET") {
-    try {
-      const { hosts, namespace, pod } = runnerPodFor(poller.state, Number(url.searchParams.get("job")));
-      const host = hosts.find(isValidHost);
-      if (!host) throw new Error("No valid SSH host for that target.");
-      const { stdout } = await run(...onHost(host, liveLogCommand(liveLogScript, namespace, pod)), {
-        timeout: 20_000,
-        maxBuffer: 8 << 20,
-      });
-      return text(res, stdout);
-    } catch (e) {
-      return json(res, 502, { error: e.cmd ? sshError(e) : String(e.message ?? e) });
-    }
-  }
+  // The streaming reads, as rows: [path, handler].
+  const streams = [
+    ["/api/log", logTail],
+    ["/api/live-log", liveLog],
+  ];
+  for (const [p, handler] of streams) if (path === p && req.method === "GET") return handler(res, url);
 
   // The GitHub repos that could get runners on a target.
   if (path === "/api/repos/addable" && req.method === "GET") {
