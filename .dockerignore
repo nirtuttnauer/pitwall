@@ -1,4 +1,8 @@
 .git
+.boost
+.boostgraph
+.proof
+.claude
 node_modules
 dist
 src-tauri
