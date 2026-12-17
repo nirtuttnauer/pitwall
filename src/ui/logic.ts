@@ -10,6 +10,7 @@ import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
 import * as rightsize from "../rightsize.js";
+import * as vitals from "../vitals.js";
 import * as whatif from "../whatif.js";
 import type {
   AuthorFilter,
@@ -204,3 +205,16 @@ export const rightSize = rightsize.rightSize as unknown as (
   now: number,
   opts?: { days?: number; minRuns?: number },
 ) => RightSize;
+
+/** The Raspberry Pi throttle bits, decoded once in src/vitals.js. */
+export type PiPower = {
+  under: boolean;
+  capped: boolean;
+  throttled: boolean;
+  soft: boolean;
+  everUnder: boolean;
+  everCapped: boolean;
+  everThrottled: boolean;
+  everSoft: boolean;
+};
+export const piPower = vitals.piPower as unknown as (hex?: string | null) => PiPower | null;

@@ -17,6 +17,7 @@ import { dur, hourLabel, pct, timeLabel } from "../format.js";
 import { bucketHealth, healthSummary, stepFor } from "../machine.js";
 import { Section } from "./bits";
 import { LimitLine } from "./charts";
+import { piPower } from "./logic";
 import { openMachine, readHealth, saved, useStore } from "./store";
 import type { HealthSample, Model, Target, Vitals } from "./types";
 
@@ -46,21 +47,7 @@ const day = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short"
 const when = (ms: number, range: number) => (range > DAY ? `${day(ms)}, ${timeLabel(ms)}` : timeLabel(ms));
 
 /** Throttle bits from `vcgencmd get_throttled`: 0-3 are "now", 16-19 "since boot". */
-function powerFlags(v: Vitals | null) {
-  const f = typeof v?.throttled === "string" ? parseInt(v.throttled, 16) : NaN;
-  if (!Number.isFinite(f)) return null;
-  const bit = (b: number) => (f & (1 << b)) !== 0;
-  return {
-    under: bit(0),
-    capped: bit(1),
-    throttled: bit(2),
-    soft: bit(3),
-    everUnder: bit(16),
-    everCapped: bit(17),
-    everThrottled: bit(18),
-    everSoft: bit(19),
-  };
-}
+const powerFlags = (v: Vitals | null) => piPower(v?.throttled);
 
 /** The target's samples for the range, topped up once a minute while the page is open. */
 function useSamples(range: RangeKey) {
