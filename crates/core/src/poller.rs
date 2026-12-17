@@ -788,6 +788,15 @@ impl Poller {
         }
     }
 
+    /// For tests: a poller whose GitHub is a local server.
+    #[cfg(test)]
+    fn with_github(config: Config, settings: Settings, github: GitHub) -> Self {
+        Poller {
+            github,
+            ..Poller::new(config, settings)
+        }
+    }
+
     fn sync_targets(&self, state: &mut State) {
         let enabled = self.config.targets.iter().filter(|t| t.enabled);
         state.targets = enabled
@@ -1253,16 +1262,31 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A one-shot HTTP server: one answer per request, and the requests it saw.
+    /// A one-shot HTTP server: one answer per request, and the requests it saw. Stops after a
+    /// few seconds without one, so a test expecting too many requests fails instead of hanging.
     type Answer = (u16, Vec<(&'static str, String)>, String);
     fn serve(answers: Vec<Answer>) -> (String, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         let h = std::thread::spawn(move || {
             let mut seen = vec![];
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
             for (status, headers, body) in answers {
-                let (mut s, _) = l.accept().unwrap();
+                let mut s = loop {
+                    match l.accept() {
+                        Ok((s, _)) => break s,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            if std::time::Instant::now() > deadline {
+                                return seen;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                        Err(e) => panic!("{e}"),
+                    }
+                };
+                s.set_nonblocking(false).unwrap();
                 let mut buf = [0u8; 8192];
                 let n = s.read(&mut buf).unwrap();
                 seen.push(String::from_utf8_lossy(&buf[..n]).to_string());
@@ -1280,6 +1304,90 @@ mod tests {
             seen
         });
         (base, h)
+    }
+
+    /// A poller watching one repo through one SSH target with the given label.
+    fn watched(base: &str) -> Poller {
+        let p = Poller::with_github(
+            crate::config::Config::default(),
+            Settings::default(),
+            GitHub::at(base, "t"),
+        );
+        let t = crate::config::Target {
+            id: "t1".into(),
+            name: "Pi".into(),
+            source: "ssh".into(),
+            hosts: vec![],
+            repos: vec![],
+            label: "pi-k3s".into(),
+            slots_per_node: None,
+            enabled: true,
+        };
+        let mut s = p.state.lock().unwrap();
+        s.targets = vec![blank_target(&t, None)];
+        s.repos = vec![Repo {
+            owner: "acme".into(),
+            name: "app".into(),
+            url: "https://github.com/acme/app".into(),
+            target_ids: vec!["t1".into()],
+        }];
+        drop(s);
+        p
+    }
+
+    fn runs_body(attempt: u64) -> String {
+        json!({"workflow_runs": [{"id": 7, "name": "CI", "display_title": "Fix it", "head_branch": "fix",
+            "head_sha": "abc1234", "run_attempt": attempt, "event": "push", "status": "completed",
+            "actor": {"login": "dev"}, "pull_requests": [], "created_at": "2026-12-07T00:00:00Z"}]})
+        .to_string()
+    }
+
+    fn jobs_body() -> String {
+        json!({"jobs": [{"id": 70, "name": "test", "status": "completed", "conclusion": "success",
+            "labels": ["pi-k3s"], "created_at": "2026-12-07T00:00:00Z",
+            "started_at": "2026-12-07T00:01:00Z", "completed_at": "2026-12-07T00:02:00Z", "steps": []}]})
+        .to_string()
+    }
+
+    #[test]
+    fn a_rerun_reopens_a_finished_run() {
+        let (base, server) = serve(vec![
+            (200, vec![], runs_body(1)),
+            (404, vec![], "{}".into()),
+            (200, vec![], jobs_body()),
+            (200, vec![], runs_body(2)),
+            (404, vec![], "{}".into()),
+            (200, vec![], jobs_body()),
+        ]);
+        let mut p = watched(&base);
+        p.poll_github();
+        p.poll_github();
+        let seen = server.join().unwrap();
+        assert_eq!(
+            seen.iter().filter(|r| r.contains("/jobs?")).count(),
+            2,
+            "a re-run asks for its jobs again"
+        );
+        assert_eq!(p.state.lock().unwrap().jobs["acme/app"].len(), 1);
+    }
+
+    #[test]
+    fn a_rate_limit_pauses_polling_until_it_resets() {
+        let (base, server) = serve(vec![(
+            403,
+            vec![
+                ("x-ratelimit-remaining", "0".to_string()),
+                ("x-ratelimit-reset", "9999999999".to_string()),
+            ],
+            "{}".into(),
+        )]);
+        let mut p = watched(&base);
+        p.poll_github();
+        let until = Some(9_999_999_999_000);
+        assert_eq!(p.state.lock().unwrap().github.paused_until, until);
+        p.poll_github(); // paused: no request, nothing changes
+        assert_eq!(p.state.lock().unwrap().github.paused_until, until);
+        server.join().unwrap();
     }
 
     #[test]
