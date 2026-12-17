@@ -42,7 +42,7 @@ const STARVED_LOAD = 3;
  *   broken:  the same job failed at the same step on the commit before, too
  * A failure it can't place is left out, not guessed at.
  * @param {HistoryLine[]} history
- * @param {unknown[]} [samples]
+ * @param {{ t: number, target: string, restarts?: number, load?: number, under?: boolean }[]} [samples]
  * @returns {Map<number, string>}
  */
 export function failureReasons(history, samples = []) {
@@ -63,7 +63,7 @@ export function failureReasons(history, samples = []) {
     const passedOn = new Set(records.filter((r) => r.result === "success" && r.sha).map((r) => r.sha));
     for (const [i, r] of records.entries()) {
       if (!failed(r)) continue;
-      const host = r.started && r.completed ? during(samples, r.target, r.started, r.completed) : null;
+      const host = r.started && r.completed ? during(samples, r.target ?? "", r.started, r.completed) : null;
       if (host && (host.restarted || host.maxLoad > STARVED_LOAD)) {
         reasons.set(r.id, "starved");
         continue;
