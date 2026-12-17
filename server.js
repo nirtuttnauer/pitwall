@@ -526,15 +526,29 @@ const server = createServer(async (req, res) => {
   }
 
   if (DEMO) {
-    if (path === "/api/state") return json(res, 200, demoState(Date.now()));
-    if (path === "/api/history") return json(res, 200, demoHistory(Date.now()));
-    if (path === "/api/health") return json(res, 200, healthSince(demoHealth(Date.now()), since));
-    if (path === "/api/config" && req.method === "GET") return json(res, 200, demoConfig());
-    if (path === "/api/info") return json(res, 200, info(true));
-    if (path === "/api/log" || path === "/api/live-log") return text(res, demoLog());
-    if (path === "/api/repos/addable")
-      return json(res, 400, { error: "This is the demo: there are no GitHub repos to add." });
-    if (path === "/api/host-runner" && req.method === "GET") return json(res, 200, await hostRunners.status());
+    // The demo's answers, as rows: [path, method (null: any), status, kind, handler].
+    const demos = [
+      ["/api/state", null, 200, "json", () => demoState(Date.now())],
+      ["/api/history", null, 200, "json", () => demoHistory(Date.now())],
+      ["/api/health", null, 200, "json", () => healthSince(demoHealth(Date.now()), since)],
+      ["/api/config", "GET", 200, "json", () => demoConfig()],
+      ["/api/info", null, 200, "json", () => info(true)],
+      ["/api/log", null, 200, "text", () => demoLog()],
+      ["/api/live-log", null, 200, "text", () => demoLog()],
+      [
+        "/api/repos/addable",
+        null,
+        400,
+        "json",
+        () => ({ error: "This is the demo: there are no GitHub repos to add." }),
+      ],
+      ["/api/host-runner", "GET", 200, "json", async () => hostRunners.status()],
+    ];
+    for (const [p, method, status, kind, handler] of demos)
+      if (path === p && (method === null || req.method === method)) {
+        const body = await handler();
+        return kind === "text" ? text(res, body) : json(res, status, body);
+      }
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
   }
 
