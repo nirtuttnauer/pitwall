@@ -466,7 +466,7 @@ export interface HistoryRecord {
 }
 
 /** One reading of a target host's vitals (see health.js). */
-export interface HealthSample {
+export type HealthSample = {
   t: number;
   target: string;
   load?: number;
@@ -488,4 +488,4 @@ export interface HealthSample {
   runners?: number;
   runnerCpu?: number;
   runnerMem?: number;
-}
+};
