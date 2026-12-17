@@ -1,7 +1,35 @@
+// @ts-check
 // Why a job failed, as far as the stored history and the host's health can tell.
 // Records are history records (see historyRecord in poller.js); samples are health samples.
 
 import { during } from "./health.js";
+
+/**
+ * A history record (see historyRecord in poller.js), as far as reasons read it.
+ * @typedef {Object} HistoryLine
+ * @property {number} id
+ * @property {string} repo
+ * @property {string} name
+ * @property {string} [result]
+ * @property {string} [sha]
+ * @property {string} [branch]
+ * @property {string} [failed]
+ * @property {string} [target]
+ * @property {number} [started]
+ * @property {number} [completed]
+ */
+
+/**
+ * One ("what to fix first") group while it is built.
+ * @typedef {Object} FixGroup
+ * @property {string} repo
+ * @property {string} name
+ * @property {string | null} step
+ * @property {number} count
+ * @property {number} lostMs
+ * @property {number} lastAt
+ * @property {Record<string, number>} why
+ */
 
 export const REASON_LABEL = { starved: "runner starved", flaky: "flaky", broken: "broken" };
 /** Load per core above this while a job ran means it was fighting for CPU. */
@@ -13,14 +41,22 @@ const STARVED_LOAD = 3;
  *   flaky:   the same job on the same commit also passed
  *   broken:  the same job failed at the same step on the commit before, too
  * A failure it can't place is left out, not guessed at.
+ * @param {HistoryLine[]} history
+ * @param {unknown[]} [samples]
+ * @returns {Map<number, string>}
  */
 export function failureReasons(history, samples = []) {
+  /** @param {HistoryLine} r */
   const failed = (r) => r.result === "failure" || r.result === "timed_out";
+  /** @type {Map<string, HistoryLine[]>} */
   const byJob = new Map(); // repo + job name -> its records, oldest first
   for (const r of history) {
     const key = `${r.repo}::${r.name}`;
-    (byJob.get(key) ?? byJob.set(key, []).get(key)).push(r);
+    const records = byJob.get(key);
+    if (records) records.push(r);
+    else byJob.set(key, [r]);
   }
+  /** @type {Map<number, string>} */
   const reasons = new Map();
   for (const records of byJob.values()) {
     records.sort((a, b) => (a.completed ?? 0) - (b.completed ?? 0));
@@ -50,8 +86,14 @@ export function failureReasons(history, samples = []) {
 /**
  * What to fix first: failures grouped by job and failed step over the last `days`, ranked by
  * the bay time they burned. → [{ repo, name, step, count, lostMs, lastAt, reason }]
+ * @param {HistoryLine[]} history
+ * @param {Map<number, string>} reasons
+ * @param {number} now
+ * @param {number} [days]
+ * @returns {(Omit<FixGroup, "why"> & { reason: string | null })[]}
  */
 export function fixFirst(history, reasons, now, days = 30) {
+  /** @type {Map<string, FixGroup>} */
   const groups = new Map();
   for (const r of history) {
     if (
@@ -67,6 +109,7 @@ export function fixFirst(history, reasons, now, days = 30) {
       groups
         .set(key, { repo: r.repo, name: r.name, step: r.failed ?? null, count: 0, lostMs: 0, lastAt: 0, why: {} })
         .get(key);
+    if (!g) continue;
     g.count++;
     g.lostMs += r.completed - r.started;
     g.lastAt = Math.max(g.lastAt, r.completed);
