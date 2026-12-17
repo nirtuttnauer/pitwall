@@ -521,7 +521,11 @@ function IdleCard({
   now: number;
   blocked: boolean;
 }) {
-  const last = m.lastFinished;
+  // This target's own last finished job, not another target's (which the global one could be).
+  const last = m.activeRepos
+    .flatMap((r) => r.jobs)
+    .filter((j) => j.targetId === T.id && j.completedAt)
+    .sort((a, b) => Date.parse(b.completedAt ?? "") - Date.parse(a.completedAt ?? ""))[0];
   const next = T.queue.length ? T.queue.reduce((a, b) => (b.startsAt < a.startsAt ? b : a)) : null;
   const waitingJobs = next ? T.queue.filter((q) => q.job.runId === next.job.runId).length : 0;
   return (

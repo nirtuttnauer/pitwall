@@ -65,6 +65,8 @@ export interface State {
   log: LogView | null;
   /** Finished-job records, for estimates; refreshed every few minutes. */
   history: HistoryRecord[];
+  /** Why the last history read failed, or null: Replay says so instead of "nothing yet". */
+  historyError: string | null;
   /** The hosts' health samples, refreshed with history. */
   health: HealthSample[];
   /** Why failed jobs failed, where history and health can tell: job id -> "starved" | "flaky" | "broken". */
@@ -122,6 +124,7 @@ export let state: State = {
   notify: ((n) => (n === "failures" || n === "off" ? n : "all"))(saved.get("pitwall:notify", "all")),
   log: null,
   history: [],
+  historyError: null,
   health: [],
   reasons: {},
   prs: { filter: "all", search: "", open: [], focus: null },

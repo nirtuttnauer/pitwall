@@ -260,15 +260,27 @@ pub fn bytes(q: &Value) -> Option<f64> {
     Some(n * base.powi(pow))
 }
 
-/// "2026-12-07T00:29:14Z" (or with fractional seconds or an offset) -> ms since the epoch.
+/// "2026-12-07" or "2026-12-07T00:29:14Z" (fractional seconds or an offset too) -> ms since the epoch.
 pub fn parse_time(s: &str) -> Option<i64> {
     let b = s.as_bytes();
+    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    // A bare date is midnight UTC, as Date.parse reads it (the page's parser).
+    if b.len() == 10 && b[4] == b'-' && b[7] == b'-' {
+        let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
+        if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+            return None;
+        }
+        return Some(days_from_civil(y, mo, d) * 86_400_000);
+    }
     if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
         return None;
     }
-    let num = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
     let (y, mo, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
     let (h, mi, sec) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    // Out-of-range fields are not a date (Date.parse refuses them too).
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
     let mut rest = &s[19..];
     let mut ms = 0;
     if let Some(frac) = rest.strip_prefix('.') {
@@ -304,15 +316,19 @@ pub fn parse_time(s: &str) -> Option<i64> {
         }
         _ => return None,
     };
-    // Days from the civil date (Howard Hinnant's algorithm).
+    let days = days_from_civil(y, mo, d);
+    Some(((days * 86_400 + h * 3600 + mi * 60 + sec) - offset_min * 60) * 1000 + ms)
+}
+
+/// Days from the civil date (Howard Hinnant's algorithm).
+fn days_from_civil(y: i64, mo: i64, d: i64) -> i64 {
     let y2 = if mo <= 2 { y - 1 } else { y };
     let era = y2.div_euclid(400);
     let yoe = y2 - era * 400;
     let mp = (mo + 9) % 12;
     let doy = (153 * mp + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146_097 + doe - 719_468;
-    Some(((days * 86_400 + h * 3600 + mi * 60 + sec) - offset_min * 60) * 1000 + ms)
+    era * 146_097 + doe - 719_468
 }
 
 fn time_of(v: &Value) -> Option<i64> {

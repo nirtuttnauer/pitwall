@@ -52,9 +52,9 @@ export function validateConfig(input) {
       source === "github" ? [...new Set(list(t.repos).map((r) => r.replace(/^https:\/\/github\.com\//, "")))] : [];
     const out = {
       id: /^[A-Za-z0-9_-]{1,40}$/.test(t.id ?? "") && !seen.has(t.id) ? t.id : newTarget().id,
-      name: String(t.name ?? "")
-        .trim()
-        .slice(0, 40),
+      // By code points, not UTF-16 units, so an emoji is one character and never split in half
+      // (the Rust side counts chars too).
+      name: [...String(t.name ?? "").trim()].slice(0, 40).join(""),
       source,
       hosts,
       repos,

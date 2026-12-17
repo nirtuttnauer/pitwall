@@ -57,9 +57,14 @@ export async function start() {
   const loadHistory = () =>
     Promise.all([source.readHistory(), source.readHealth()])
       .then(([history, health]) =>
-        set({ history, health, reasons: Object.fromEntries(failureReasons(history, health)) }),
+        set({
+          history,
+          health,
+          historyError: null,
+          reasons: Object.fromEntries(failureReasons(history, health)),
+        }),
       )
-      .catch(() => {});
+      .catch((e) => set({ historyError: errorText(e) }));
   loadHistory();
   setInterval(loadHistory, 5 * 60_000);
   setupNotifications();

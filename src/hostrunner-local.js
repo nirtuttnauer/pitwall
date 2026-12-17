@@ -129,7 +129,10 @@ export function createHostRunners(deps) {
       hostname,
       defaultName: defaultName(hostname),
       busy,
-      runners: (await records()).map((r) => ({ ...r, running: r.service === "process" ? alive(r.pid) : null })),
+      // The demo has no runners: never list this machine's real ones there.
+      runners: deps.demo
+        ? []
+        : (await records()).map((r) => ({ ...r, running: r.service === "process" ? alive(r.pid) : null })),
     };
   }
 
