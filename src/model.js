@@ -113,7 +113,7 @@ function staleRuns(jobs) {
  * the timeline still hold every job, so the machine looks as busy as it is, but other jobs are
  * marked `muted`; the queue, the numbers and the repos leave them out. Estimates use every job.
  */
-/// One target: its nodes with bays, the queue, and timeline lanes.
+/** One target: its nodes with bays, the queue, and timeline lanes. */
 function targetView(T, { all, now, filter, shown, from, expected, loading, lastDone, passedBy }) {
   const jobs = all.filter((j) => j.targetId === T.id);
   const running = jobs.filter((j) => j.kind === "running").sort((a, b) => t(a.startedAt) - t(b.startedAt));
@@ -267,6 +267,41 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
   };
 }
 
+/** The window's numbers: jobs, pass rate, waits, run times, and the share of bay time used. */
+function windowMetrics(all, targets, { from, windowMs, shown }) {
+  const inWindow = all.filter((j) => t(j.createdAt) >= from && shown(j));
+  const done = inWindow.filter(counted);
+  const passed = done.filter((j) => j.kind === "success").length;
+  const waits = inWindow
+    .filter((j) => j.startedAt)
+    .map(waitMs)
+    .filter((x) => x >= 0)
+    .sort((a, b) => a - b);
+  const runs = done.map(runMs).filter((x) => x > 0);
+  const totalSlots = targets.reduce((sum, T) => sum + T.slots, 0) || 1;
+  const busy = targets
+    .flatMap((T) => [...T.spans, ...T.holding])
+    .filter((s) => !s.muted) // under the filter: the share of bay time those authors used
+    .reduce((sum, s) => sum + Math.max(0, s.end - Math.max(s.start, from)), 0);
+  const metrics = {
+    jobs: inWindow.length,
+    failed: done.length - passed,
+    finished: done.length,
+    cancelled: inWindow.filter((j) => j.kind === "cancelled").length,
+    // Cancelled before a runner ever took them: a sign of a queue nothing is draining.
+    neverStarted: inWindow.filter((j) => j.kind === "cancelled" && !j.startedAt).length,
+    started: inWindow.filter((j) => j.startedAt).length,
+    waiting: inWindow.filter((j) => j.kind === "queued").length,
+    passRate: done.length ? passed / done.length : NaN,
+    waitP50: quantileSorted(waits, 0.5),
+    waitP90: quantileSorted(waits, 0.9),
+    runP50: median(runs),
+    busy: Math.min(1, busy / (windowMs * totalSlots)),
+  };
+
+  return [metrics, totalSlots];
+}
+
 export function buildModel(data, now, windowMs, history = [], opts = {}) {
   const filter = opts.authors && opts.authors !== "all" ? opts.authors : null;
   const shown = (j) => authorMatches(j, filter);
@@ -308,35 +343,7 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
   );
 
   // ---- Metrics for the window, across all targets
-  const inWindow = all.filter((j) => t(j.createdAt) >= from && shown(j));
-  const done = inWindow.filter(counted);
-  const passed = done.filter((j) => j.kind === "success").length;
-  const waits = inWindow
-    .filter((j) => j.startedAt)
-    .map(waitMs)
-    .filter((x) => x >= 0)
-    .sort((a, b) => a - b);
-  const runs = done.map(runMs).filter((x) => x > 0);
-  const totalSlots = targets.reduce((sum, T) => sum + T.slots, 0) || 1;
-  const busy = targets
-    .flatMap((T) => [...T.spans, ...T.holding])
-    .filter((s) => !s.muted) // under the filter: the share of bay time those authors used
-    .reduce((sum, s) => sum + Math.max(0, s.end - Math.max(s.start, from)), 0);
-  const metrics = {
-    jobs: inWindow.length,
-    failed: done.length - passed,
-    finished: done.length,
-    cancelled: inWindow.filter((j) => j.kind === "cancelled").length,
-    // Cancelled before a runner ever took them: a sign of a queue nothing is draining.
-    neverStarted: inWindow.filter((j) => j.kind === "cancelled" && !j.startedAt).length,
-    started: inWindow.filter((j) => j.startedAt).length,
-    waiting: inWindow.filter((j) => j.kind === "queued").length,
-    passRate: done.length ? passed / done.length : NaN,
-    waitP50: quantileSorted(waits, 0.5),
-    waitP90: quantileSorted(waits, 0.9),
-    runP50: median(runs),
-    busy: Math.min(1, busy / (windowMs * totalSlots)),
-  };
+  const [metrics, totalSlots] = windowMetrics(all, targets, { from, windowMs, shown });
 
   // ---- Repos: active ones first, then by latest activity; idle ones folded away.
   const jobsByRepo = new Map();

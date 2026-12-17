@@ -419,9 +419,7 @@ fn target_view(t: &TargetState, all: &[JobView], times: &RunTimes, now: i64) -> 
         let mut free_at: Vec<f64> = if bays.is_empty() {
             vec![now as f64]
         } else {
-            bays.iter()
-                .map(|b| bay_free_at(b, now, times, q))
-                .collect()
+            bays.iter().map(|b| bay_free_at(b, now, times, q)).collect()
         };
         queued
             .iter()
@@ -457,6 +455,66 @@ fn target_view(t: &TargetState, all: &[JobView], times: &RunTimes, now: i64) -> 
         queue,
         slots,
     }
+}
+
+/// The window's numbers: jobs, pass rate, waits, run times, and the share of bay time used.
+fn metrics(
+    all: &[JobView],
+    targets: &[TargetView],
+    from: i64,
+    window_ms: i64,
+    now: i64,
+) -> (Metrics, usize) {
+    let in_window: Vec<&JobView> = all
+        .iter()
+        .filter(|j| j.job.created_at.is_some_and(|c| c >= from))
+        .collect();
+    let done: Vec<&&JobView> = in_window.iter().filter(|j| j.counted()).collect();
+    let passed = done.iter().filter(|j| j.kind == Kind::Success).count();
+    let waits: Vec<f64> = in_window
+        .iter()
+        .filter_map(|j| j.wait_ms())
+        .filter(|w| *w >= 0)
+        .map(|w| w as f64)
+        .collect();
+    let runs: Vec<f64> = done
+        .iter()
+        .filter_map(|j| j.run_ms())
+        .filter(|r| *r > 0)
+        .map(|r| r as f64)
+        .collect();
+    let total_slots: usize = targets.iter().map(|t| t.slots).sum();
+    let busy_ms: f64 = all
+    .iter()
+    .filter_map(|j| {
+        let s = j.job.started_at?;
+        let e = j.job.completed_at.unwrap_or(now);
+        Some((e - s.max(from)).max(0) as f64)
+    })
+    .sum::<f64>()
+    // A runner pod holding a bay before GitHub gives it a job is bay time too: the page counts it.
+    + targets
+        .iter()
+        .flat_map(|t| t.nodes.iter())
+        .flat_map(|n| &n.bays)
+        .filter_map(|b| {
+            let s = b.since?;
+            (b.job.is_none() && b.pod.is_some()).then(|| (now - s.max(from)).max(0) as f64)
+        })
+        .sum::<f64>();
+    let mut waits = waits;
+    waits.sort_by(f64::total_cmp);
+    let metrics = Metrics {
+        jobs: in_window.len(),
+        failed: done.len() - passed,
+        pass_rate: (!done.is_empty()).then(|| passed as f64 / done.len() as f64),
+        wait_p50: quantile_sorted(&waits, 0.5),
+        wait_p90: quantile_sorted(&waits, 0.9),
+        run_p50: quantile(&runs, 0.5),
+        busy: (busy_ms / (window_ms as f64 * total_slots.max(1) as f64)).min(1.0),
+    };
+
+    (metrics, total_slots)
 }
 
 /// history: finished-job records, which sharpen the run-time estimates.
@@ -502,54 +560,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
         .collect();
 
     // ---- Metrics for the window, across all targets
-    let in_window: Vec<&JobView> = all
-        .iter()
-        .filter(|j| j.job.created_at.is_some_and(|c| c >= from))
-        .collect();
-    let done: Vec<&&JobView> = in_window.iter().filter(|j| j.counted()).collect();
-    let passed = done.iter().filter(|j| j.kind == Kind::Success).count();
-    let waits: Vec<f64> = in_window
-        .iter()
-        .filter_map(|j| j.wait_ms())
-        .filter(|w| *w >= 0)
-        .map(|w| w as f64)
-        .collect();
-    let runs: Vec<f64> = done
-        .iter()
-        .filter_map(|j| j.run_ms())
-        .filter(|r| *r > 0)
-        .map(|r| r as f64)
-        .collect();
-    let total_slots: usize = targets.iter().map(|t| t.slots).sum();
-    let busy_ms: f64 = all
-        .iter()
-        .filter_map(|j| {
-            let s = j.job.started_at?;
-            let e = j.job.completed_at.unwrap_or(now);
-            Some((e - s.max(from)).max(0) as f64)
-        })
-        .sum::<f64>()
-        // A runner pod holding a bay before GitHub gives it a job is bay time too: the page counts it.
-        + targets
-            .iter()
-            .flat_map(|t| t.nodes.iter())
-            .flat_map(|n| &n.bays)
-            .filter_map(|b| {
-                let s = b.since?;
-                (b.job.is_none() && b.pod.is_some()).then(|| (now - s.max(from)).max(0) as f64)
-            })
-            .sum::<f64>();
-    let mut waits = waits;
-    waits.sort_by(f64::total_cmp);
-    let metrics = Metrics {
-        jobs: in_window.len(),
-        failed: done.len() - passed,
-        pass_rate: (!done.is_empty()).then(|| passed as f64 / done.len() as f64),
-        wait_p50: quantile_sorted(&waits, 0.5),
-        wait_p90: quantile_sorted(&waits, 0.9),
-        run_p50: quantile(&runs, 0.5),
-        busy: (busy_ms / (window_ms as f64 * total_slots.max(1) as f64)).min(1.0),
-    };
+    let (metrics, total_slots) = metrics(&all, &targets, from, window_ms, now);
 
     // ---- Repos
     let mut by_repo: HashMap<&str, Vec<&JobView>> = HashMap::new();
