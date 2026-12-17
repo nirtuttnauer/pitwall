@@ -465,19 +465,22 @@ export function createPoller({
     });
   }
 
+  /** The headers every GitHub call carries, plus what this one needs. */
+  const ghHeaders = (extra = {}) => ({
+    Authorization: `Bearer ${token}`,
+    Accept: "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    ...headers,
+    ...extra,
+  });
+
   async function gh(path) {
     if (!token) token = (await ghToken()).trim();
     const url = `https://api.github.com${path}`;
     askedUrls.add(url);
     const cached = etags.get(url);
     const res = await withFetchDeadline(url, {
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        ...headers,
-        ...(cached ? { "If-None-Match": cached.etag } : {}),
-      },
+      headers: ghHeaders(cached ? { "If-None-Match": cached.etag } : {}),
       cache: "no-store",
     });
     const remaining = res.headers.get("x-ratelimit-remaining");
@@ -505,12 +508,7 @@ export function createPoller({
     if (!token) token = (await ghToken()).trim();
     const res = await withFetchDeadline(`https://api.github.com${path}`, {
       method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        Accept: "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        ...headers,
-      },
+      headers: ghHeaders(),
     });
     if (res.status === 401) token = null;
     if (!res.ok) {

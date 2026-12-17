@@ -208,6 +208,13 @@ function serverSource(): Source {
     return body;
   };
   const fail = async (res: Response) => new Error((await res.json().catch(() => ({}))).error ?? `server ${res.status}`);
+  // A request whose answer is JSON: the server's message on failure, its body otherwise.
+  const readJson = async (res: Response) => {
+    if (!res.ok) throw await fail(res);
+    return res.json();
+  };
+  const getJson = async (path: string) => readJson(await get(path));
+  const sendJson = async (path: string, method: string, body: unknown) => readJson(await send(path, method, body));
   const text = async (path: string) => {
     const res = await get(path);
     if (!res.ok) throw await fail(res);
@@ -233,18 +240,10 @@ function serverSource(): Source {
     return done.message ?? "";
   };
   return {
-    readState: async () => {
-      const res = await get("/api/state");
-      if (!res.ok) throw new Error(`server ${res.status}`);
-      return res.json();
-    },
+    readState: () => getJson("/api/state"),
     readHistory: () => list("/api/history"),
     readHealth: (since) => list(since ? `/api/health?since=${since}` : "/api/health"),
-    loadConfig: async () => {
-      const res = await get("/api/config");
-      if (!res.ok) throw await fail(res);
-      return res.json();
-    },
+    loadConfig: () => getJson("/api/config"),
     saveConfig: async (next) => {
       const res = await send("/api/config", "PUT", next);
       const body = await res.json();
@@ -259,16 +258,8 @@ function serverSource(): Source {
     fetchLiveLog: (jobId) => text(`/api/live-log?job=${jobId}`),
     addableRepos: (targetId) => list(`/api/repos/addable?target=${encodeURIComponent(targetId)}`),
     changeRepo: (change, onLine) => stream("/api/repos/change", change, onLine),
-    hostRunnerStatus: async () => {
-      const res = await get("/api/host-runner");
-      if (!res.ok) throw await fail(res);
-      return res.json();
-    },
-    checkHostRunner: async (input) => {
-      const res = await send("/api/host-runner/check", "POST", input);
-      if (!res.ok) throw await fail(res);
-      return res.json();
-    },
+    hostRunnerStatus: () => getJson("/api/host-runner"),
+    checkHostRunner: (input) => sendJson("/api/host-runner/check", "POST", input),
     addHostRunner: (input, onLine) => stream("/api/host-runner/add", input, onLine),
     removeHostRunner: (name, onLine) => stream("/api/host-runner/remove", { name }, onLine),
   };
