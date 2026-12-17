@@ -1,38 +1,13 @@
 // Who is behind a run: a person, a bot (Dependabot, Renovate, GitHub Actions…) or an AI coding
 // agent (Claude, Copilot, Codex, Devin…). Agents show up two ways: as their own GitHub App
 // account, or pushing under a person's account from a branch or commit that gives them away.
-// Mirrored in crates/core/src/authors.rs; keep the two lists in step.
+// The tables live in shared/authors.json, embedded by crates/core/src/authors.rs too.
 
-/** GitHub App accounts of coding agents, by login without "[bot]", and the name to show. */
-const AGENT_ACCOUNTS = {
-  claude: "Claude",
-  "anthropic-claude": "Claude",
-  "copilot-swe-agent": "Copilot",
-  copilot: "Copilot",
-  "chatgpt-codex-connector": "Codex",
-  "openai-codex": "Codex",
-  "devin-ai-integration": "Devin",
-  cursor: "Cursor",
-  "cursor-agent": "Cursor",
-  "google-labs-jules": "Jules",
-  "openhands-agent": "OpenHands",
-  openhands: "OpenHands",
-  "amazon-q-developer": "Amazon Q",
-  "sweep-ai": "Sweep",
-  "codegen-sh": "Codegen",
-  "factory-droid": "Factory",
-};
+import tables from "../shared/authors.json" with { type: "json" };
 
-/** Branch prefixes agents push from, even under a person's account. */
-const AGENT_BRANCHES = {
-  "claude/": "Claude",
-  "copilot/": "Copilot",
-  "codex/": "Codex",
-  "cursor/": "Cursor",
-  "devin/": "Devin",
-  "jules/": "Jules",
-  "openhands/": "OpenHands",
-};
+const AGENT_ACCOUNTS = tables.agentAccounts;
+const AGENT_BRANCHES = tables.agentBranches;
+const BOT_NAMES = tables.botNames;
 
 /**
  * Branches work lands on. A commit there that carries an agent's trailer is almost always a
@@ -52,18 +27,6 @@ const AGENT_TRAILERS = [
   [/co-authored-by:\s*jules\b/i, "Jules"],
   [/^aider: /i, "Aider"],
 ];
-
-/** Friendlier names for common bots. Others show their login without "[bot]". */
-const BOT_NAMES = {
-  dependabot: "Dependabot",
-  "dependabot-preview": "Dependabot",
-  renovate: "Renovate",
-  "github-actions": "GitHub Actions",
-  "pre-commit-ci": "pre-commit.ci",
-  "release-please": "release-please",
-  mergify: "Mergify",
-  snyk: "Snyk",
-};
 
 export const AUTHOR_KINDS = ["human", "bot", "agent"];
 export const AUTHOR_LABEL = { human: "People", bot: "Bots", agent: "Agents" };

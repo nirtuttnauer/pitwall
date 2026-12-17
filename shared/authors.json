@@ -1,0 +1,39 @@
+{
+  "agentAccounts": {
+    "claude": "Claude",
+    "anthropic-claude": "Claude",
+    "copilot-swe-agent": "Copilot",
+    "copilot": "Copilot",
+    "chatgpt-codex-connector": "Codex",
+    "openai-codex": "Codex",
+    "devin-ai-integration": "Devin",
+    "cursor": "Cursor",
+    "cursor-agent": "Cursor",
+    "google-labs-jules": "Jules",
+    "openhands-agent": "OpenHands",
+    "openhands": "OpenHands",
+    "amazon-q-developer": "Amazon Q",
+    "sweep-ai": "Sweep",
+    "codegen-sh": "Codegen",
+    "factory-droid": "Factory"
+  },
+  "agentBranches": {
+    "claude/": "Claude",
+    "copilot/": "Copilot",
+    "codex/": "Codex",
+    "cursor/": "Cursor",
+    "devin/": "Devin",
+    "jules/": "Jules",
+    "openhands/": "OpenHands"
+  },
+  "botNames": {
+    "dependabot": "Dependabot",
+    "dependabot-preview": "Dependabot",
+    "renovate": "Renovate",
+    "github-actions": "GitHub Actions",
+    "pre-commit-ci": "pre-commit.ci",
+    "release-please": "release-please",
+    "mergify": "Mergify",
+    "snyk": "Snyk"
+  }
+}

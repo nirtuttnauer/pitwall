@@ -40,37 +40,6 @@ pub struct Author {
     pub login: String,
 }
 
-/// GitHub App accounts of coding agents, by lowercase login without "[bot]".
-const AGENT_ACCOUNTS: &[(&str, &str)] = &[
-    ("claude", "Claude"),
-    ("anthropic-claude", "Claude"),
-    ("copilot-swe-agent", "Copilot"),
-    ("copilot", "Copilot"),
-    ("chatgpt-codex-connector", "Codex"),
-    ("openai-codex", "Codex"),
-    ("devin-ai-integration", "Devin"),
-    ("cursor", "Cursor"),
-    ("cursor-agent", "Cursor"),
-    ("google-labs-jules", "Jules"),
-    ("openhands-agent", "OpenHands"),
-    ("openhands", "OpenHands"),
-    ("amazon-q-developer", "Amazon Q"),
-    ("sweep-ai", "Sweep"),
-    ("codegen-sh", "Codegen"),
-    ("factory-droid", "Factory"),
-];
-
-/// Branch prefixes agents push from, even under a person's account.
-const AGENT_BRANCHES: &[(&str, &str)] = &[
-    ("claude/", "Claude"),
-    ("copilot/", "Copilot"),
-    ("codex/", "Codex"),
-    ("cursor/", "Cursor"),
-    ("devin/", "Devin"),
-    ("jules/", "Jules"),
-    ("openhands/", "OpenHands"),
-];
-
 /// "Co-authored-by: <name>" trailers agents leave, by lowercase name.
 const AGENT_COAUTHORS: &[(&str, &str)] = &[
     ("claude", "Claude"),
@@ -83,19 +52,16 @@ const AGENT_COAUTHORS: &[(&str, &str)] = &[
     ("jules", "Jules"),
 ];
 
-const BOT_NAMES: &[(&str, &str)] = &[
-    ("dependabot", "Dependabot"),
-    ("dependabot-preview", "Dependabot"),
-    ("renovate", "Renovate"),
-    ("github-actions", "GitHub Actions"),
-    ("pre-commit-ci", "pre-commit.ci"),
-    ("release-please", "release-please"),
-    ("mergify", "Mergify"),
-    ("snyk", "Snyk"),
-];
+/// The tables shared with src/authors.js: one JSON file both read.
+fn tables() -> &'static serde_json::Value {
+    static TABLES: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    TABLES.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../shared/authors.json")).unwrap_or_default()
+    })
+}
 
-fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
-    table.iter().find(|(k, _)| *k == key).map(|(_, v)| *v)
+fn lookup_json(table: &str, key: &str) -> Option<&'static str> {
+    tables()[table].get(key)?.as_str()
 }
 
 /// `word` at the start of `s`, not followed by more of a word ("claude" but not "claudette").
@@ -155,11 +121,15 @@ pub fn author_of(
         login: who.to_string(),
     };
     if bot {
-        if let Some(name) = lookup(AGENT_ACCOUNTS, key) {
+        if let Some(name) = lookup_json("agentAccounts", key) {
             return make(AuthorKind::Agent, name);
         }
     }
-    if let Some((_, name)) = AGENT_BRANCHES.iter().find(|(p, _)| branch.starts_with(p)) {
+    if let Some(name) = tables()["agentBranches"]
+        .as_object()
+        .and_then(|t| t.iter().find(|(p, _)| branch.starts_with(p.as_str())))
+        .and_then(|(_, name)| name.as_str())
+    {
         return make(AuthorKind::Agent, name);
     }
     // On the main line a trailer means a person merged what an agent helped write: theirs.
@@ -172,7 +142,7 @@ pub fn author_of(
         return make(AuthorKind::Agent, name);
     }
     if bot {
-        return make(AuthorKind::Bot, lookup(BOT_NAMES, key).unwrap_or(who));
+        return make(AuthorKind::Bot, lookup_json("botNames", key).unwrap_or(who));
     }
     make(
         AuthorKind::Human,
