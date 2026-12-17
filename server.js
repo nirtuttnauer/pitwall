@@ -590,29 +590,29 @@ const server = createServer(async (req, res) => {
   // ?since=<ms>: only the health samples after then, so the machine page can top up its graphs.
   const since = Number(url.searchParams.get("since"));
 
-  // The desk display summary: read-only, and the one route a device on the network may
-  // reach, with the display token. Without a token it is held to the same rule as the rest.
-  if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD") && displayTokenOk(req, url)) {
-    return sendDisplay(req, res, url);
-  }
-
   // The API answers this machine's own page only (and the names in PITWALL_HOSTS). Checking Host
   // stops another site from reaching it through a domain it points at 127.0.0.1; checking
   // Origin stops cross-site reads (src/origin.js). Sec-Fetch-Site stops another site's <img> or
   // <script> tags from making this server call GitHub, gh or ssh for it: those send no Origin,
   // but browsers mark them cross-site.
   const port = server.address().port;
+  // The desk display summary: read-only, and the one route a device on the network may reach
+  // with the display token. Without one it is held to the same rule as the rest of the API.
+  if (
+    path === "/api/display" &&
+    (req.method === "GET" || req.method === "HEAD") &&
+    (displayTokenOk(req, url) || isAllowedClient(req, port))
+  ) {
+    return sendDisplay(req, res, url);
+  }
   // /metrics: read-only. A scraper with the token may read it from anywhere this port reaches;
-  // without one it is held to the API's rule below (this machine, and no other website).
+  // without one it is held to the API's rule (this machine, and no other website).
   if (path === "/metrics") {
     if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
-    if (metricsTokenOk(req)) return sendMetrics(req, res);
-    if (!isAllowedClient(req, port)) return json(res, 403, { error: "Forbidden" });
+    if (!metricsTokenOk(req) && !isAllowedClient(req, port)) return json(res, 403, { error: "Forbidden" });
     return sendMetrics(req, res);
   }
   if (path.startsWith("/api/") && !isAllowedClient(req, port)) return json(res, 403, { error: "Forbidden" });
-
-  if (path === "/api/display" && (req.method === "GET" || req.method === "HEAD")) return sendDisplay(req, res, url);
 
   // Plugins answer the same way in the demo and for real; they decide what the demo means to them.
   if (path === "/api/plugins" && req.method === "GET") return json(res, 200, plugins.list());
