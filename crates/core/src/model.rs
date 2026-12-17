@@ -61,7 +61,10 @@ impl JobView {
     /// Finished with a result worth counting (not skipped or cancelled), as src/model.js counts.
     pub fn counted(&self) -> bool {
         self.job.status == "completed"
-            && !matches!(self.job.conclusion.as_deref(), Some("skipped" | "cancelled"))
+            && !matches!(
+                self.job.conclusion.as_deref(),
+                Some("skipped" | "cancelled")
+            )
     }
     /// (done, total, current step name, failed step name)
     pub fn steps(&self) -> Option<(usize, usize, Option<&str>, Option<&str>)> {

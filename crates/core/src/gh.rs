@@ -98,7 +98,17 @@ mod tests {
         for ok in ["acme", "my-repo", "Repo_1.2", "_x"] {
             assert!(valid_slug(ok), "{ok}");
         }
-        for bad in ["", "-x", ".hidden", "a/b", "a b", "a;b", "../x", "x.git", &"a".repeat(101)] {
+        for bad in [
+            "",
+            "-x",
+            ".hidden",
+            "a/b",
+            "a b",
+            "a;b",
+            "../x",
+            "x.git",
+            &"a".repeat(101),
+        ] {
             assert!(!valid_slug(bad), "{bad:?}");
         }
     }

@@ -55,7 +55,11 @@ fn quantities_and_step_names_match_the_page() {
     }
     for v in c["stepName"].as_array().unwrap() {
         let s = v[0].as_str().unwrap();
-        assert_eq!(poller::step_name(s), v[1].as_str().unwrap(), "step_name({s})");
+        assert_eq!(
+            poller::step_name(s),
+            v[1].as_str().unwrap(),
+            "step_name({s})"
+        );
     }
 }
 
@@ -80,10 +84,6 @@ fn authors_match_the_page() {
             c["branch"].as_str().unwrap_or_default(),
             c["message"].as_str(),
         );
-        assert_eq!(
-            serde_json::to_value(a.kind).unwrap(),
-            c["out"],
-            "{c}"
-        );
+        assert_eq!(serde_json::to_value(a.kind).unwrap(), c["out"], "{c}");
     }
 }

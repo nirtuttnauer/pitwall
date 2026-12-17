@@ -175,7 +175,11 @@ pub fn queue(v: &Value) -> String {
 fn starts(at: &Value, low: &Value, high: &Value) -> String {
     let ms = |v: &Value| v.as_f64().unwrap_or(0.0) * 1000.0;
     let r = pitwall_core::format::approx_range(ms(at), ms(low), ms(high));
-    if r == "now" { r } else { format!("in {r}") }
+    if r == "now" {
+        r
+    } else {
+        format!("in {r}")
+    }
 }
 
 /// "~6m (4m–9m)", or "now".

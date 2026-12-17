@@ -91,10 +91,7 @@ impl App {
         let (state, history) = match &self.source {
             Source::Demo => (demo::state(self.now), &self.demo_history),
             Source::Live { state, history, .. } => (
-                state
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone(),
+                state.lock().unwrap_or_else(|e| e.into_inner()).clone(),
                 &**history,
             ),
         };

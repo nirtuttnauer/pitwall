@@ -1063,8 +1063,7 @@ fn popup(f: &mut Frame, app: &mut App, area: Rect) {
             };
             f.render_widget(Clear, r);
             f.render_widget(
-                Paragraph::new(body)
-                    .block(Block::bordered().title(format!(" Log · {title} "))),
+                Paragraph::new(body).block(Block::bordered().title(format!(" Log · {title} "))),
                 r,
             );
         }
