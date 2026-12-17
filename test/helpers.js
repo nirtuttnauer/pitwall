@@ -11,6 +11,23 @@ export const T0 = Date.parse("2026-01-10T12:00:00Z");
 export const iso = (msFromT0) => new Date(T0 + msFromT0).toISOString();
 export const MIN = 60_000;
 
+/** A finished-job history record: the fields every record has, overridable per test. */
+export const historyRec = (over = {}) => ({
+  id: 1,
+  repo: "acme/app",
+  name: "test",
+  branch: "main",
+  sha: "a",
+  target: "t1",
+  result: "success",
+  failed: null,
+  created: T0 - 10 * MIN,
+  started: T0 - 8 * MIN,
+  completed: T0 - 2 * MIN,
+  steps: [],
+  ...over,
+});
+
 /**
  * Starts server.js on a free port and waits until its output matches `ready` (whose first
  * group is the port to use). Resolves { port, url, proc, stop }. `stop` kills it; a server

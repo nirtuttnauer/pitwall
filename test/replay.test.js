@@ -14,25 +14,13 @@ import {
   replayHash,
   resultKind,
 } from "../src/replay.js";
-import { MIN } from "./helpers.js";
+import { historyRec, MIN } from "./helpers.js";
 
 const DAY0 = new Date(2026, 11, 10).getTime(); // local midnight
 const at = (h, m = 0) => DAY0 + (h * 60 + m) * MIN;
 let id = 1;
-const rec = (created, started, completed, over = {}) => ({
-  id: id++,
-  repo: "acme/app",
-  name: "build",
-  branch: "main",
-  sha: "abc",
-  target: "t1",
-  result: "success",
-  failed: null,
-  created,
-  started,
-  completed,
-  ...over,
-});
+const rec = (created, started, completed, over = {}) =>
+  historyRec({ id: id++, name: "build", sha: "abc", created, started, completed, ...over });
 const T1 = [{ id: "t1", name: "garage", slots: 2 }];
 
 test("jobs go into the first free bay, and a third overlapping job opens an extra lane", () => {

@@ -3,24 +3,20 @@ import { test } from "node:test";
 import { during, healthLines, healthSample, KEEP_MS, parseHealth, pruneHealth } from "../src/health.js";
 import { failureReasons, fixFirst } from "../src/reasons.js";
 import { replay } from "../src/whatif.js";
-import { MIN } from "./helpers.js";
+import { historyRec, MIN } from "./helpers.js";
 
 const T = Date.parse("2026-01-10T12:00:00Z");
 let id = 1;
-const rec = (over = {}) => ({
-  id: id++,
-  repo: "acme/app",
-  name: "test",
-  branch: "main",
-  sha: "a",
-  target: "t1",
-  result: "failure",
-  failed: "Run tests",
-  created: T,
-  started: T + MIN,
-  completed: T + 11 * MIN,
-  ...over,
-});
+const rec = (over = {}) =>
+  historyRec({
+    id: id++,
+    result: "failure",
+    failed: "Run tests",
+    created: T,
+    started: T + MIN,
+    completed: T + 11 * MIN,
+    ...over,
+  });
 
 test("a health sample keeps load per core, memory in use, temperature and power flags", () => {
   const target = {
