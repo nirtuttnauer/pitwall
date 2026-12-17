@@ -574,6 +574,7 @@ pub fn apply_snapshot(
 
 // ---------- GitHub ----------
 
+#[derive(Debug)]
 enum GhError {
     RateLimited(i64),
     Other(String),
@@ -599,6 +600,7 @@ pub fn api_base() -> String {
 /// Shared by the threads that fetch runs' jobs in parallel, so its caches sit behind a lock.
 struct GitHub {
     agent: ureq::Agent,
+    base: String,
     inner: Mutex<GhCache>,
 }
 
@@ -625,8 +627,18 @@ impl GitHub {
             .into();
         GitHub {
             agent,
+            base: api_base(),
             inner: Mutex::new(GhCache::default()),
         }
+    }
+
+    /// For tests: this API base, with the token already known (so `gh` is never run).
+    #[cfg(test)]
+    fn at(base: &str, token: &str) -> Self {
+        let mut gh = GitHub::new();
+        gh.base = base.to_string();
+        gh.lock().token = Some(token.to_string());
+        gh
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, GhCache> {
@@ -643,7 +655,7 @@ impl GitHub {
                 t
             }
         };
-        let url = format!("{}{path}", api_base());
+        let url = format!("{}{path}", self.base);
         let cached_etag = {
             let mut c = self.lock();
             c.asked.insert(url.clone());
@@ -1240,6 +1252,74 @@ fn map_job(j: &Value, r: &Value, pr_by_sha: Option<u64>, pr_by_branch: Option<u6
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A one-shot HTTP server: one answer per request, and the requests it saw.
+    type Answer = (u16, Vec<(&'static str, String)>, String);
+    fn serve(answers: Vec<Answer>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", l.local_addr().unwrap());
+        let h = std::thread::spawn(move || {
+            let mut seen = vec![];
+            for (status, headers, body) in answers {
+                let (mut s, _) = l.accept().unwrap();
+                let mut buf = [0u8; 8192];
+                let n = s.read(&mut buf).unwrap();
+                seen.push(String::from_utf8_lossy(&buf[..n]).to_string());
+                let mut out = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                for (k, v) in headers {
+                    out.push_str(&format!("{k}: {v}\r\n"));
+                }
+                out.push_str("\r\n");
+                out.push_str(&body);
+                s.write_all(out.as_bytes()).unwrap();
+            }
+            seen
+        });
+        (base, h)
+    }
+
+    #[test]
+    fn a_304_reuses_the_cached_body() {
+        let (base, server) = serve(vec![
+            (
+                200,
+                vec![("ETag", "\"v1\"".to_string())],
+                "{\"ok\":true}".into(),
+            ),
+            (304, vec![], String::new()),
+        ]);
+        let gh = GitHub::at(&base, "t");
+        assert_eq!(gh.get("/repos/acme/app").unwrap()["ok"], json!(true));
+        assert_eq!(gh.get("/repos/acme/app").unwrap()["ok"], json!(true));
+        let seen = server.join().unwrap();
+        assert!(
+            seen[1].to_lowercase().contains("if-none-match: \"v1\""),
+            "the second ask is conditional: {}",
+            seen[1]
+        );
+    }
+
+    #[test]
+    fn a_rate_limited_answer_says_when() {
+        let (base, server) = serve(vec![(
+            403,
+            vec![
+                ("x-ratelimit-remaining", "0".to_string()),
+                ("x-ratelimit-reset", "9999999999".to_string()),
+            ],
+            "{}".into(),
+        )]);
+        let gh = GitHub::at(&base, "t");
+        match gh.get("/x") {
+            Err(GhError::RateLimited(until)) => assert_eq!(until, 9_999_999_999_000),
+            _ => panic!("expected a rate-limited error"),
+        }
+        server.join().unwrap();
+    }
 
     #[test]
     fn quantities() {
