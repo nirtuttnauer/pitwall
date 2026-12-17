@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
-import { dur, hourLabel, pct, timeLabel } from "../format.js";
+import { dur, GB, hourLabel, pct, timeLabel } from "../format.js";
 import { bucketHealth, healthSummary, stepFor } from "../machine.js";
 import { Section } from "./bits";
 import { LimitLine } from "./charts";
@@ -31,7 +31,6 @@ const NO_CONFIG: ChartConfig = {};
 type Row = ReturnType<typeof bucketHealth>[number] & Record<string, number | null>;
 type Fmt = (x: number) => string;
 
-const GB = 2 ** 30;
 const percent: Fmt = (x) => pct(x);
 const rate: Fmt = (x) =>
   x >= 1e6

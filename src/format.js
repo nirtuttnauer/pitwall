@@ -50,3 +50,10 @@ export const hourLabel = (ms) =>
     : new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
 export const timeLabel = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 export const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "—");
+/** A short day label: "Dec 7". */
+export const dayLabel = (ms) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
+/** Millicores as cores: two decimals below one core, one above. */
+export const cores = (m) => (m / 1000).toFixed(m < 995 ? 2 : 1);
+/** Bytes as gigabytes. */
+export const GB = 2 ** 30;
+export const gb = (b, digits = 1) => (b / GB).toFixed(digits);

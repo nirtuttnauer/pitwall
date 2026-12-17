@@ -21,7 +21,7 @@ import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn, errorText } from "@/lib/utils";
-import { ago, dur, pct } from "../format.js";
+import { ago, cores, dayLabel, dur, gb as gbNum, pct } from "../format.js";
 import { Section, useCopy } from "./bits";
 import { LimitLine } from "./charts";
 import { StatCard } from "./headline";
@@ -39,12 +39,10 @@ import type {
   Target,
 } from "./types";
 
-const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
 const repoName = (full: string) => full.split("/")[1] ?? full;
 /** A short duration for an axis: 45s, 3m, 1.5h. */
 const minutes = (ms: number) =>
   ms < 60e3 ? `${Math.round(ms / 1000)}s` : ms < 3600e3 ? `${Math.round(ms / 60e3)}m` : `${(ms / 3600e3).toFixed(1)}h`;
-const cores = (m: number) => (m / 1000).toFixed(m < 995 ? 2 : 1);
 // The same blue as every Machine health chart.
 const series: ChartConfig = { v: { label: "Value", color: "var(--series-1)" } };
 type Day = Data["daily"][number];
@@ -638,7 +636,7 @@ function MoreBays({
   );
 }
 
-const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`;
+const gb = (b: number) => `${gbNum(b)} GB`;
 const VALUES = "selectable min-w-0 flex-1 overflow-x-auto rounded-md bg-muted/50 px-3 py-2 font-mono leading-[1.55]";
 const VERDICT: Record<RightSizeVerdict, { text: string; tone: string }> = {
   over: { text: "asks for too much", tone: "text-pass-ink" },
