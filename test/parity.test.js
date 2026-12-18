@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { authorOf } from "../src/authors.js";
+import { validateConfig } from "../src/config.js";
 import { ago, clock, dur, pct } from "../src/format.js";
 import { kind } from "../src/model.js";
 import { bytes, cpuM, stepName } from "../src/poller.js";
@@ -40,3 +41,8 @@ each("sizingMem", ([b, want]) => assert.equal(memQuantity(b), want, `memQuantity
 each("kinds", ([status, conclusion, want]) =>
   assert.equal(kind({ status, conclusion }), want, `${status}/${conclusion}`),
 );
+
+each("configs", ({ target, ok }) => {
+  const { errors } = validateConfig({ targets: [target] });
+  assert.equal(Object.keys(errors).length === 0, ok, JSON.stringify(target));
+});

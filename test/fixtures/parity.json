@@ -141,5 +141,176 @@
     ["completed", "cancelled", "cancelled"],
     ["completed", "neutral", "cancelled"],
     ["completed", null, "cancelled"]
+  ],
+  "configs": [
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "github",
+        "hosts": [],
+        "repos": ["acme/app"],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["a", "b", "c", "d", "e"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["-oProxyCommand=x"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "a b",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": 0,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": 33,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "github",
+        "hosts": [],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "github",
+        "hosts": [],
+        "repos": [
+          "acme/r0",
+          "acme/r1",
+          "acme/r2",
+          "acme/r3",
+          "acme/r4",
+          "acme/r5",
+          "acme/r6",
+          "acme/r7",
+          "acme/r8",
+          "acme/r9",
+          "acme/r10",
+          "acme/r11",
+          "acme/r12",
+          "acme/r13",
+          "acme/r14",
+          "acme/r15",
+          "acme/r16",
+          "acme/r17",
+          "acme/r18",
+          "acme/r19",
+          "acme/r20",
+          "acme/r21",
+          "acme/r22",
+          "acme/r23",
+          "acme/r24",
+          "acme/r25",
+          "acme/r26",
+          "acme/r27",
+          "acme/r28",
+          "acme/r29",
+          "acme/r30",
+          "acme/r31",
+          "acme/r32",
+          "acme/r33",
+          "acme/r34",
+          "acme/r35",
+          "acme/r36",
+          "acme/r37",
+          "acme/r38",
+          "acme/r39",
+          "acme/r40",
+          "acme/r41",
+          "acme/r42",
+          "acme/r43",
+          "acme/r44",
+          "acme/r45",
+          "acme/r46",
+          "acme/r47",
+          "acme/r48",
+          "acme/r49",
+          "acme/r50"
+        ],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    }
   ]
 }

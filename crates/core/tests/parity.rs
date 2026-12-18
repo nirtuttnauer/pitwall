@@ -135,3 +135,20 @@ fn job_kinds_match_the_page() {
         assert_eq!(got, v[2].as_str().unwrap(), "{v}");
     }
 }
+
+#[test]
+fn target_validation_matches_the_page() {
+    for c in cases()["configs"].as_array().unwrap() {
+        let target: pitwall_core::config::Target =
+            serde_json::from_value(c["target"].clone()).unwrap();
+        let cfg = pitwall_core::config::Config {
+            targets: vec![target],
+        };
+        assert_eq!(
+            pitwall_core::config::validate(&cfg).is_ok(),
+            c["ok"].as_bool().unwrap(),
+            "{}",
+            c["target"]
+        );
+    }
+}
