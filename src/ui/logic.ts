@@ -31,14 +31,11 @@ export const buildModel = model.buildModel as unknown as (
   opts?: { authors?: AuthorFilter },
 ) => Model;
 export const buildInsights = insights.buildInsights as unknown as (history: HistoryRecord[], now: number) => Insights;
-export { sections as logSections } from "../log.js";
-export const failureReasons = reasons.failureReasons as unknown as (
-  history: HistoryRecord[],
-  samples?: HealthSample[],
-) => Map<number, Reason>;
 
 /** How long a step took, or has taken so far; null when it hasn't started or GitHub gave no times. */
 export { stepMs } from "../ghost.js";
+export { sections as logSections } from "../log.js";
+export { failureReasons } from "../reasons.js";
 export interface StepLayout {
   total: number;
   segments: { start: number; len: number; took: number | null; ghost: number | null }[];

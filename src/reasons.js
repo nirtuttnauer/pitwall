@@ -10,13 +10,13 @@ import { during } from "./health.js";
  * @property {number} id
  * @property {string} repo
  * @property {string} name
- * @property {string} [result]
- * @property {string} [sha]
- * @property {string} [branch]
- * @property {string} [failed]
+ * @property {string | null} [result]
+ * @property {string | null} [sha]
+ * @property {string | null} [branch]
+ * @property {string | null} [failed]
  * @property {string} [target]
- * @property {number} [started]
- * @property {number} [completed]
+ * @property {number | null} [started]
+ * @property {number | null} [completed]
  */
 
 /**
@@ -43,7 +43,7 @@ const STARVED_LOAD = 3;
  * A failure it can't place is left out, not guessed at.
  * @param {HistoryLine[]} history
  * @param {{ t: number, target: string, restarts?: number, load?: number, under?: boolean }[]} [samples]
- * @returns {Map<number, string>}
+ * @returns {Map<number, "starved" | "flaky" | "broken">}
  */
 export function failureReasons(history, samples = []) {
   /** @param {HistoryLine} r */
@@ -56,7 +56,7 @@ export function failureReasons(history, samples = []) {
     if (records) records.push(r);
     else byJob.set(key, [r]);
   }
-  /** @type {Map<number, string>} */
+  /** @type {Map<number, "starved" | "flaky" | "broken">} */
   const reasons = new Map();
   for (const records of byJob.values()) {
     records.sort((a, b) => (a.completed ?? 0) - (b.completed ?? 0));
