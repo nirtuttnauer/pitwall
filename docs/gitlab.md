@@ -57,8 +57,13 @@ path; it is checked before it reaches a URL or a shell.
 - **The projects' jobs**, from `GET /api/v4/projects/{group%2Fproject}/jobs?per_page=100` for
   each repo and each of the group's projects, under each project's full name. GitLab's fields
   become the dashboard's:
-  - the pipeline's id is the run and the stage is the workflow; the ref is the branch, and
-    the title is the commit's title when the answer carries a commit (the ref otherwise);
+  - the pipeline's id is the run and the stage is the workflow; the ref is the branch (the
+    pipeline's ref when the job has none, else empty), and the title is the commit's title
+    when the answer carries a commit (the ref otherwise);
+  - `created_at` is the created time; without it, `started_at` minus `queued_duration`
+    seconds says when the job left the queue, and without those its pipeline's `created_at`
+    is used. A value GitLab gives is never overridden; `started_at` and `finished_at` stay
+    the started and completed times;
   - a `refs/merge-requests/<n>/head` or `/merge` ref gives pull request `<n>`;
   - `running` is running, `pending` and `created` are queued, and `success`, `failed`,
     `canceled` and `skipped` are completed with that conclusion (another status stays as

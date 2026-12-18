@@ -320,6 +320,12 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Fixed
 
+- **GitLab job times and branches when the answer leaves them out.** A job without
+  `created_at` now takes its created time from `started_at` minus `queued_duration` seconds
+  (the time it waited in the queue), or else from its pipeline's `created_at`, instead of
+  leaving it empty; a value GitLab gives is never overridden. A job without a `ref` takes its
+  pipeline's ref as its branch, or an empty branch when neither is there. The runner-queue
+  jobs map the same way.
 - `pitwall` and `pitwall-tui` no longer crash when their output is piped into something that
   stops reading (`| head`): a closed pipe ends the output quietly. An argument that isn't valid
   UTF-8 is a usage error (exit 2) with a readable message instead of a panic.

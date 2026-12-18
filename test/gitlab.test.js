@@ -627,6 +627,82 @@ test("a GitLab job without commit or user keeps the ref and the branch author", 
   assert.deepEqual(run.author, { kind: "human", name: "someone", login: "" }, "from the branch alone");
 });
 
+test("a GitLab job's created time: its own, else started minus queued, else the pipeline's", async () => {
+  const { poller } = setup({
+    routes: {
+      [runnersPath("https://gitlab.com", "group/proj")]: [],
+      [jobsPath("https://gitlab.com", "group/proj")]: [
+        job(1, {
+          created_at: null,
+          started_at: "2026-01-10T11:01:00Z",
+          queued_duration: 42.5,
+          pipeline: { id: 99, created_at: "2026-01-10T10:00:00Z" },
+        }),
+        job(2, {
+          created_at: null,
+          started_at: null,
+          queued_duration: 30,
+          pipeline: { id: 99, created_at: "2026-01-10T10:00:00Z" },
+        }),
+        job(3, {
+          created_at: "2026-01-10T09:00:00Z",
+          started_at: "2026-01-10T11:01:00Z",
+          queued_duration: 60,
+          pipeline: { id: 99, created_at: "2026-01-10T10:00:00Z" },
+        }),
+      ],
+    },
+  });
+  await poller.pollOnce();
+  const byId = new Map(poller.state.jobs["group/proj"].map((j) => [j.id, j]));
+  assert.equal(
+    byId.get(1).createdAt,
+    "2026-01-10T11:00:17.500Z",
+    "started_at minus queued_duration seconds when created_at is absent",
+  );
+  assert.equal(byId.get(2).createdAt, "2026-01-10T10:00:00Z", "the pipeline's when it never started");
+  assert.equal(byId.get(3).createdAt, "2026-01-10T09:00:00Z", "GitLab's own created_at wins over both");
+});
+
+test("a GitLab job's branch: its ref, else the pipeline's, else empty", async () => {
+  const { poller } = setup({
+    routes: {
+      [runnersPath("https://gitlab.com", "group/proj")]: [],
+      [jobsPath("https://gitlab.com", "group/proj")]: [
+        job(1, { ref: "feature/x", pipeline: { id: 99, ref: "pipeline-ref" } }),
+        job(2, { ref: null, pipeline: { id: 99, ref: "pipeline-ref" } }),
+        job(3, { ref: null, pipeline: { id: 99 } }),
+      ],
+    },
+  });
+  await poller.pollOnce();
+  const branches = Object.fromEntries(poller.state.jobs["group/proj"].map((j) => [j.id, j.branch]));
+  assert.deepEqual(branches, { 1: "feature/x", 2: "pipeline-ref", 3: "" });
+});
+
+test("a runner-queue GitLab job gets the same created time and branch fallbacks", async () => {
+  const { poller } = setup({
+    config: { targets: [target({ repos: [], instance: true })] },
+    routes: {
+      [instanceRunnersPath("https://gitlab.com")]: [runner(3, { description: "linux-3" })],
+      [runnerJobsPath("https://gitlab.com", 3)]: [
+        job(5, {
+          project: { path_with_namespace: "group/proj" },
+          created_at: null,
+          started_at: "2026-01-10T11:01:00Z",
+          queued_duration: 10,
+          ref: null,
+          pipeline: { id: 99, ref: "pipeline-ref", created_at: "2026-01-10T10:00:00Z" },
+        }),
+      ],
+    },
+  });
+  await poller.pollOnce();
+  const [run] = Object.values(poller.state.jobs).flat();
+  assert.equal(run.createdAt, "2026-01-10T11:00:50.000Z", "started_at minus the queue wait");
+  assert.equal(run.branch, "pipeline-ref", "the pipeline's ref when the job has none");
+});
+
 test("a finished GitLab job is completed with its conclusion; canceled and skipped too", async () => {
   const { poller } = setup({
     routes: {

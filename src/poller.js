@@ -867,6 +867,12 @@ export function createPoller({
    */
   const gitlabJob = (j, t) => {
     const ref = String(j.ref ?? "");
+    // GitLab doesn't always send a job's created_at: started_at minus the time it waited in
+    // the queue is when it was created, and its pipeline's created_at is the last resort.
+    const startedMs = j.started_at ? Date.parse(j.started_at) : Number.NaN;
+    const queuedMs = typeof j.queued_duration === "number" ? j.queued_duration * 1000 : Number.NaN;
+    const fromQueue =
+      Number.isFinite(startedMs) && Number.isFinite(queuedMs) ? new Date(startedMs - queuedMs).toISOString() : null;
     const commit = j.commit;
     const user = j.user;
     const raw = String(j.status ?? "");
@@ -901,7 +907,7 @@ export function createPoller({
       workflow: String(j.stage ?? ""),
       title: commit?.title ?? ref,
       pr: mr ? Number(mr[1]) : null,
-      branch: ref,
+      branch: ref || String(j.pipeline?.ref ?? ""),
       sha: commit?.id ?? j.pipeline?.sha ?? null,
       attempt: 1,
       event: "push",
@@ -917,7 +923,7 @@ export function createPoller({
       targetId: t.id,
       status,
       conclusion,
-      createdAt: j.created_at ?? null,
+      createdAt: j.created_at ?? fromQueue ?? j.pipeline?.created_at ?? null,
       startedAt: j.started_at ?? null,
       completedAt: j.finished_at ?? null,
       runner: runnerLabel,

@@ -983,6 +983,16 @@ fn merge_request(ref_name: &str) -> Option<u64> {
 /// without them the title is the ref and the author comes from the ref alone.
 fn map_gitlab_job(j: &Value) -> Job {
     let ref_name = j["ref"].as_str().unwrap_or_default();
+    // GitLab doesn't always send a job's created_at: started_at minus the time it waited in
+    // the queue is when it was created, and its pipeline's created_at is the last resort.
+    let created_at = time_of(&j["created_at"])
+        .or_else(|| {
+            let started = time_of(&j["started_at"])? as f64;
+            let queued = j["queued_duration"].as_f64()?;
+            Some((started - queued * 1000.0) as i64)
+        })
+        .or_else(|| time_of(&j["pipeline"]["created_at"]));
+    let pipeline_ref = j["pipeline"]["ref"].as_str().unwrap_or_default();
     let commit = &j["commit"];
     let user = &j["user"];
     let raw = j["status"].as_str().unwrap_or_default();
@@ -1016,7 +1026,11 @@ fn map_gitlab_job(j: &Value) -> Job {
             .map(String::from)
             .unwrap_or_else(|| ref_name.to_string()),
         pr: merge_request(ref_name),
-        branch: ref_name.to_string(),
+        branch: if ref_name.is_empty() {
+            pipeline_ref.to_string()
+        } else {
+            ref_name.to_string()
+        },
         sha: commit["id"]
             .as_str()
             .or_else(|| j["pipeline"]["sha"].as_str())
@@ -1046,7 +1060,7 @@ fn map_gitlab_job(j: &Value) -> Job {
         target_id: String::new(),
         status: status.to_string(),
         conclusion: conclusion.map(String::from),
-        created_at: time_of(&j["created_at"]),
+        created_at,
         started_at: time_of(&j["started_at"]),
         completed_at: time_of(&j["finished_at"]),
         runner: runner_name,
@@ -3062,6 +3076,117 @@ mod tests {
         assert_eq!(waiting.pr, Some(12), "a merge-request ref names its PR");
         assert_eq!(waiting.started_at, None);
         assert_eq!(waiting.completed_at, None);
+        drop(state);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn gitlab_job_times_and_branch_fall_back_to_the_queue_and_pipeline() {
+        let jobs_body = json!([
+            gitlab_job(
+                1,
+                json!({
+                    "created_at": null,
+                    "started_at": "2026-01-10T11:01:00Z",
+                    "queued_duration": 42.5,
+                    "pipeline": {"id": 99, "created_at": "2026-01-10T10:00:00Z"}
+                })
+            ),
+            gitlab_job(
+                2,
+                json!({
+                    "created_at": null,
+                    "started_at": null,
+                    "queued_duration": 30,
+                    "pipeline": {"id": 99, "created_at": "2026-01-10T10:00:00Z"}
+                })
+            ),
+            gitlab_job(
+                3,
+                json!({
+                    "created_at": "2026-01-10T09:00:00Z",
+                    "started_at": "2026-01-10T11:01:00Z",
+                    "queued_duration": 60,
+                    "pipeline": {"id": 99, "created_at": "2026-01-10T10:00:00Z"}
+                })
+            ),
+            gitlab_job(
+                4,
+                json!({"ref": null, "pipeline": {"id": 99, "ref": "pipeline-ref"}})
+            ),
+            gitlab_job(5, json!({"ref": null, "pipeline": {"id": 99}}))
+        ])
+        .to_string();
+        let (base, server) = serve(vec![
+            (200, vec![], "[]".into()),
+            (200, vec![], jobs_body),
+            (200, vec![], "[]".into()),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app"]),
+            "t",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        let by_id: HashMap<u64, &Job> = state.jobs["group/app"].iter().map(|j| (j.id, j)).collect();
+        assert_eq!(
+            by_id[&1].created_at,
+            parse_time("2026-01-10T11:00:17.500Z"),
+            "started_at minus queued_duration seconds when created_at is absent"
+        );
+        assert_eq!(
+            by_id[&2].created_at,
+            parse_time("2026-01-10T10:00:00Z"),
+            "the pipeline's when it never started"
+        );
+        assert_eq!(
+            by_id[&3].created_at,
+            parse_time("2026-01-10T09:00:00Z"),
+            "GitLab's own created_at wins over both"
+        );
+        assert_eq!(
+            by_id[&4].branch, "pipeline-ref",
+            "the pipeline's ref when the job has none"
+        );
+        assert_eq!(by_id[&5].branch, "");
+        drop(state);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_runner_queue_gitlab_job_gets_the_same_fallbacks() {
+        let runners = json!([{"id": 3, "description": "linux-3", "online": true}]).to_string();
+        let running = json!([gitlab_job(
+            5,
+            json!({
+                "project": {"path_with_namespace": "group/app"},
+                "created_at": null,
+                "started_at": "2026-01-10T11:01:00Z",
+                "queued_duration": 10,
+                "ref": null,
+                "pipeline": {"id": 99, "ref": "pipeline-ref", "created_at": "2026-01-10T10:00:00Z"}
+            })
+        )])
+        .to_string();
+        let (base, server) = serve(vec![(200, vec![], runners), (200, vec![], running)]);
+        let mut t = gitlab_target(&base, &[]);
+        t.instance = true;
+        let mut p = gitlab_poller(t, "t", "http://127.0.0.1:1");
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        let job = state.jobs["group/app"].first().unwrap();
+        assert_eq!(
+            job.created_at,
+            parse_time("2026-01-10T11:00:50Z"),
+            "started_at minus the queue wait"
+        );
+        assert_eq!(
+            job.branch, "pipeline-ref",
+            "the pipeline's ref when the job has none"
+        );
         drop(state);
         server.join().unwrap();
     }
