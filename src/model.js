@@ -1,3 +1,4 @@
+// @ts-check
 // Turns the poller's raw state into what the screen shows: per target, its nodes and
 // their bays, the queue with start estimates and timeline lanes; plus metrics for a time
 // window and per-repo summaries across all targets.
@@ -5,19 +6,295 @@
 import { authorMatches } from "./authors.js";
 import { bestRun } from "./ghost.js";
 
+/**
+ * How a job reads on the wall.
+ * @typedef {"running" | "queued" | "success" | "failure" | "cancelled" | "skipped"} Kind
+ */
+
+/** @typedef {"human" | "bot" | "agent"} AuthorKind */
+/** @typedef {"all" | AuthorKind} AuthorFilter */
+
+/**
+ * Who is behind a run (see authors.js).
+ * @typedef {Object} Author
+ * @property {AuthorKind} [kind]
+ * @property {string} name
+ * @property {string} [login]
+ */
+
+/**
+ * One step of a job.
+ * @typedef {Object} Step
+ * @property {string} name
+ * @property {string} status
+ * @property {string | null} conclusion
+ */
+
+/**
+ * A job as the poller sends it (see Job in src/ui/types.ts).
+ * @typedef {Object} RawJob
+ * @property {number} id
+ * @property {number} runId
+ * @property {string} name
+ * @property {string} status
+ * @property {string | null} conclusion
+ * @property {string} createdAt
+ * @property {string | null} startedAt
+ * @property {string | null} completedAt
+ * @property {string} [branch]
+ * @property {string} [repo]
+ * @property {string} [repoFull]
+ * @property {string} [targetId]
+ * @property {string} [runner]
+ * @property {string} [workflow]
+ * @property {string} [event]
+ * @property {string} [title]
+ * @property {number | null} [pr]
+ * @property {Step[]} [steps]
+ * @property {Author} [author]
+ */
+
+/**
+ * A job the model works on: the poller's job plus its repo names and kind.
+ * @typedef {RawJob & { repo: string, repoFull: string, kind: Kind }} Job
+ */
+
+/**
+ * A stored history record, as far as estimates and ghosts read it (historyRecord in poller.js).
+ * @typedef {Object} HistoryRun
+ * @property {number} id
+ * @property {string} repo
+ * @property {string} name
+ * @property {string} [branch]
+ * @property {string} [result]
+ * @property {number} started
+ * @property {number} completed
+ * @property {[string, number][]} [steps]
+ */
+
+/**
+ * A runner pod as the poller lists it (see Pod in src/ui/types.ts).
+ * @typedef {Object} Pod
+ * @property {string} name
+ * @property {string} [phase]
+ * @property {string} [node]
+ * @property {string} [repo]
+ * @property {string} [startedAt]
+ */
+
+/**
+ * The host's vitals; the model only reads the hostname (see Vitals in src/ui/types.ts).
+ * @typedef {{ hostname?: string, [key: string]: unknown }} Vitals
+ */
+
+/**
+ * A node as the poller sends it (see NodeInfo in src/ui/types.ts).
+ * @typedef {Object} RawNode
+ * @property {string} name
+ * @property {boolean} [ready]
+ * @property {boolean} [schedulable]
+ * @property {number} cpuM
+ * @property {number} [slotsFixed]
+ * @property {boolean} [runner]
+ */
+
+/**
+ * A job or a starting pod in a bay.
+ * @typedef {Object} Occupant
+ * @property {Pod} [pod]
+ * @property {Job} [job]
+ */
+
+/**
+ * A bay on a node: empty, or holding a job or a runner pod still picking one up.
+ * @typedef {Object} Bay
+ * @property {boolean} idle
+ * @property {number} [lastDone]
+ * @property {Job} [job]
+ * @property {Pod} [pod]
+ * @property {string} [repo]
+ * @property {boolean} [muted]
+ * @property {number} [since]
+ * @property {number} [expected]
+ * @property {import("./ghost.js").Ghost | null} [ghost]
+ * @property {boolean} [starting]
+ * @property {boolean} [stuck]
+ */
+
+/**
+ * A node with its bays.
+ * @typedef {RawNode & {
+ *   slots: number,
+ *   occupants: Occupant[],
+ *   vitals: Vitals | null,
+ *   bays?: Bay[],
+ *   busy?: number,
+ * }} Node
+ */
+
+/**
+ * A stretch of timeline: a job, or a runner pod holding a bay without one.
+ * @typedef {Object} Span
+ * @property {Job} [job]
+ * @property {Pod} [pod]
+ * @property {string} [repo]
+ * @property {number} start
+ * @property {number} end
+ * @property {boolean} [starting]
+ * @property {boolean} [stuck]
+ * @property {boolean} [muted]
+ */
+
+/**
+ * A waiting job, the bay expected to take it and when.
+ * @typedef {Object} QueueItem
+ * @property {Job} job
+ * @property {boolean} stalled
+ * @property {number} since
+ * @property {number} lane
+ * @property {number} runMs
+ * @property {number} startsAt
+ * @property {number} startsLow
+ * @property {number} startsHigh
+ */
+
+/**
+ * A run whose commit has been replaced by a newer run of the same workflow.
+ * @typedef {Object} StaleRun
+ * @property {number} runId
+ * @property {string} repo
+ * @property {string} repoFull
+ * @property {string} [branch]
+ * @property {number | null} pr
+ * @property {string} [title]
+ * @property {Job[]} queued
+ * @property {Job[]} running
+ */
+
+/**
+ * A target as the poller sends it (see Target in src/ui/types.ts).
+ * @typedef {Object} Target
+ * @property {string} id
+ * @property {boolean} [ok]
+ * @property {RawNode[]} nodes
+ * @property {Pod[]} pods
+ * @property {Vitals | null} [vitals]
+ * @property {number | null} [slotsPerNode]
+ * @property {number} runnerCpuM
+ */
+
+/**
+ * A target with its view: nodes and bays, the queue and timeline lanes.
+ * @typedef {Target & {
+ *   nodes: Node[],
+ *   waiting: Occupant[],
+ *   queue: QueueItem[],
+ *   lanes: Span[][],
+ *   spans: Span[],
+ *   holding: Span[],
+ *   slots: number,
+ *   runningCount: number,
+ *   stuck: { runners: number, since: number, queued: number } | null,
+ * }} TargetView
+ */
+
+/**
+ * The window's numbers (see Metrics in src/ui/types.ts).
+ * @typedef {Object} Metrics
+ * @property {number} jobs
+ * @property {number} failed
+ * @property {number} finished
+ * @property {number} cancelled
+ * @property {number} neverStarted
+ * @property {number} started
+ * @property {number} waiting
+ * @property {number} passRate
+ * @property {number} waitP50
+ * @property {number} waitP90
+ * @property {number} runP50
+ * @property {number} busy
+ */
+
+/**
+ * One repo's jobs (see Repo in src/ui/types.ts).
+ * @typedef {Object} RepoView
+ * @property {string} owner
+ * @property {string} name
+ * @property {string} url
+ * @property {Job[]} jobs
+ * @property {Job[]} ran
+ * @property {Job[]} started
+ * @property {number} running
+ * @property {number} queued
+ * @property {number} oldestQueuedAt
+ * @property {Job} last
+ * @property {number} passRate
+ * @property {number} runP50
+ * @property {number} waitP50
+ * @property {number} lastAt
+ */
+
+/**
+ * What buildModel returns: the screen's model (see Model in src/ui/types.ts).
+ * @typedef {Object} Model
+ * @property {boolean} loading
+ * @property {AuthorFilter} authorFilter
+ * @property {Record<AuthorKind, number> & { names: { kind: AuthorKind, name: string, jobs: number }[] }} authors
+ * @property {boolean} multi
+ * @property {TargetView[]} targets
+ * @property {number} from
+ * @property {Metrics} metrics
+ * @property {RepoView[]} activeRepos
+ * @property {RepoView[]} quietRepos
+ * @property {(j: Job, q?: number) => number} expected
+ * @property {number} runningCount
+ * @property {number} queueCount
+ * @property {number} totalSlots
+ * @property {Job | null} lastFinished
+ * @property {{ runs: StaleRun[], jobs: number, freesMs: number }} stale
+ */
+
+/**
+ * The poller state buildModel reads (see RawState in src/ui/types.ts).
+ * @typedef {Object} Data
+ * @property {{ checkedAt?: number }} github
+ * @property {Record<string, RawJob[]>} jobs
+ * @property {Target[]} targets
+ * @property {{ owner: string, name: string, url: string }[]} repos
+ */
+
+/** @param {string | null | undefined} s @returns {number} */
 const t = (s) => (s ? Date.parse(s) : NaN);
+/**
+ * @param {number[]} sorted
+ * @param {number} q
+ * @returns {number}
+ */
 export function quantileSorted(sorted, q) {
   if (!sorted.length) return NaN;
   return sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
 }
+/**
+ * @param {number[]} xs
+ * @param {number} q
+ * @returns {number}
+ */
 export function quantile(xs, q) {
   if (!xs.length) return NaN;
   const s = [...xs].sort((a, b) => a - b);
   return quantileSorted(s, q);
 }
+/**
+ * @param {number[]} xs
+ * @returns {number}
+ */
 export const median = (xs) => quantile(xs, 0.5);
 
-/** running | queued | success | failure | cancelled | skipped */
+/**
+ * running | queued | success | failure | cancelled | skipped
+ * @param {{ status: string, conclusion?: string | null }} j
+ * @returns {Kind}
+ */
 export function kind(j) {
   if (j.status === "in_progress") return "running";
   if (["queued", "waiting", "pending", "requested"].includes(j.status)) return "queued";
@@ -25,6 +302,7 @@ export function kind(j) {
   if (j.conclusion === "failure" || j.conclusion === "timed_out") return "failure";
   return j.conclusion === "skipped" ? "skipped" : "cancelled";
 }
+/** @type {Record<Kind, string>} */
 export const KIND_LABEL = {
   running: "Running",
   queued: "Queued",
@@ -34,7 +312,11 @@ export const KIND_LABEL = {
   skipped: "Skipped",
 };
 
-/** Where a job is in its steps: { total, done, current, currentIndex, failed } or null. */
+/**
+ * Where a job is in its steps: { total, done, current, currentIndex, failed } or null.
+ * @param {{ steps?: Step[] }} j
+ * @returns {{ steps: Step[], total: number, done: number, currentIndex: number, current: string | null, failed: string | null } | null}
+ */
 export function stepInfo(j) {
   const steps = j.steps ?? [];
   if (!steps.length) return null;
@@ -49,11 +331,19 @@ export function stepInfo(j) {
   };
 }
 
+/** @param {Job} j @returns {boolean} */
 const counted = (j) => j.status === "completed" && j.conclusion !== "skipped" && j.conclusion !== "cancelled";
+/** @param {{ startedAt?: string | null, createdAt?: string }} j @returns {number} */
 export const waitMs = (j) => t(j.startedAt) - t(j.createdAt);
+/** @param {{ startedAt?: string | null, completedAt?: string | null }} j @returns {number} */
 export const runMs = (j) => t(j.completedAt) - t(j.startedAt);
 
-/** Bays a node offers: the target's override, else how many runner requests fit in ~95% of its CPU. */
+/**
+ * Bays a node offers: the target's override, else how many runner requests fit in ~95% of its CPU.
+ * @param {{ slotsPerNode?: number | null, runnerCpuM: number }} target
+ * @param {{ ready?: boolean, schedulable?: boolean, slotsFixed?: number, cpuM: number }} node
+ * @returns {number}
+ */
 export function nodeSlots(target, node) {
   if (!node.ready || !node.schedulable) return 0;
   if (node.slotsFixed) return node.slotsFixed; // a plain runner: one job at a time
@@ -76,14 +366,18 @@ export const STUCK_MS = 5 * 60e3;
  * Runs still waiting or running although a newer run of the same workflow exists for the
  * same pull request (or branch): their commit has been replaced, so their result won't matter.
  * → [{ runId, repo, repoFull, branch, pr, title, queued, running }], oldest first.
+ * @param {Job[]} jobs
+ * @returns {StaleRun[]}
  */
 function staleRuns(jobs) {
+  /** @type {Map<string, Map<number, Job[]>>} */
   const lines = new Map(); // one line of work -> its runs
   for (const j of jobs) {
     const key = `${j.repoFull}#${j.pr ?? `branch:${j.branch}`}#${j.workflow}#${j.event}`;
-    const runs = lines.get(key) ?? lines.set(key, new Map()).get(key);
-    (runs.get(j.runId) ?? runs.set(j.runId, []).get(j.runId)).push(j);
+    const runs = /** @type {Map<number, Job[]>} */ (lines.get(key) ?? lines.set(key, new Map()).get(key));
+    /** @type {Job[]} */ (runs.get(j.runId) ?? runs.set(j.runId, []).get(j.runId)).push(j);
   }
+  /** @type {StaleRun[]} */
   const stale = [];
   for (const runs of lines.values()) {
     const newest = Math.max(...runs.keys()); // run ids only grow
@@ -113,26 +407,50 @@ function staleRuns(jobs) {
  * the timeline still hold every job, so the machine looks as busy as it is, but other jobs are
  * marked `muted`; the queue, the numbers and the repos leave them out. Estimates use every job.
  */
-/** One target: its nodes with bays, the queue, and timeline lanes. */
+/**
+ * What targetView needs from buildModel.
+ * @typedef {Object} ViewCtx
+ * @property {Job[]} all
+ * @property {number} now
+ * @property {AuthorKind | null} filter
+ * @property {(j: Job) => boolean} shown
+ * @property {number} from
+ * @property {(j: Job, q?: number) => number} expected
+ * @property {boolean} loading
+ * @property {number} lastDone
+ * @property {Map<string, HistoryRun[]>} passedBy
+ */
+
+/**
+ * One target: its nodes with bays, the queue, and timeline lanes.
+ * @param {Target} T
+ * @param {ViewCtx} ctx
+ * @returns {TargetView}
+ */
 function targetView(T, { all, now, filter, shown, from, expected, loading, lastDone, passedBy }) {
   const jobs = all.filter((j) => j.targetId === T.id);
   const running = jobs.filter((j) => j.kind === "running").sort((a, b) => t(a.startedAt) - t(b.startedAt));
+  /** @type {Map<string | undefined, Job>} */
   const byRunner = new Map(running.filter((j) => j.runner).map((j) => [j.runner, j]));
   const live = T.pods.filter((p) => p.phase === "Running" || p.phase === "Pending");
 
+  /** @type {Node[]} */
   const nodes = T.nodes.map((n) => ({
     ...n,
     slots: nodeSlots(T, n),
     occupants: [],
     vitals: T.vitals && (T.vitals.hostname === n.name || T.nodes.length === 1) ? T.vitals : null,
   }));
+  /** @type {Map<string, Node>} */
   const nodeByName = new Map(nodes.map((n) => [n.name, n]));
+  /** @type {Occupant[]} */
   const waiting = []; // runner pods the scheduler hasn't placed yet
+  /** @type {Set<number>} */
   const placedJobs = new Set();
   for (const pod of live) {
     const o = { pod, job: byRunner.get(pod.name) };
     if (pod.node && nodeByName.has(pod.node)) {
-      nodeByName.get(pod.node).occupants.push(o);
+      /** @type {Node} */ (nodeByName.get(pod.node)).occupants.push(o);
       if (o.job) placedJobs.add(o.job.id);
     } else waiting.push(o);
   }
@@ -173,19 +491,26 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
     });
     n.busy = n.occupants.length;
   }
-  const bays = nodes.flatMap((n) => n.bays);
+  const bays = /** @type {Bay[]} */ (nodes.flatMap((n) => n.bays));
   const slots = bays.length; // a target that's down offers none
 
   // Queue, oldest first: each queued job takes the next bay to free up. Played three times,
   // with every job at its quick, typical and slow run time, to give each start a range.
   const queued = jobs.filter((j) => j.kind === "queued").sort((a, b) => t(a.createdAt) - t(b.createdAt));
+  /**
+   * @param {number} q
+   * @returns {{ at: number, lane: number, run: number }[]}
+   */
   const play = (q) => {
+    /** @param {Job} j @returns {number} */
     const run = (j) => {
       const d = expected(j, q);
       return Number.isFinite(d) ? d : UNKNOWN_RUN;
     };
     const freeAt = bays.length
-      ? bays.map((b) => (b.idle ? now : Math.max(now + 30e3, b.since + (b.job ? run(b.job) : UNKNOWN_RUN))))
+      ? bays.map((b) =>
+          b.idle ? now : Math.max(now + 30e3, /** @type {number} */ (b.since) + (b.job ? run(b.job) : UNKNOWN_RUN)),
+        )
       : [now];
     return queued.map((j) => {
       const lane = freeAt.indexOf(Math.min(...freeAt));
@@ -218,28 +543,36 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
   // timestamps can overlap back-to-back jobs by a few seconds, so overlaps never add lanes.
   const spans = jobs
     .filter((j) => j.startedAt)
-    .map((j) => ({
-      job: j,
-      start: t(j.startedAt),
-      end: j.completedAt ? t(j.completedAt) : now,
-      ...(filter && !shown(j) ? { muted: true } : {}),
-    }))
+    .map(
+      (j) =>
+        /** @type {Span} */ ({
+          job: j,
+          start: t(j.startedAt),
+          end: j.completedAt ? t(j.completedAt) : now,
+          ...(filter && !shown(j) ? { muted: true } : {}),
+        }),
+    )
     .filter((s) => s.end >= from && s.end - s.start > 0)
     .sort((a, b) => a.start - b.start);
   // Runner pods holding a bay without a job yet take lane time too: it's why a bay looks busy.
   const holding = bays
     .filter((b) => b.starting && Number.isFinite(b.since))
-    .map((b) => ({
-      pod: b.pod,
-      repo: b.repo,
-      start: b.since,
-      end: now,
-      starting: true,
-      stuck: b.stuck,
-      ...(filter ? { muted: true } : {}),
-    }));
+    .map(
+      (b) =>
+        /** @type {Span} */ ({
+          pod: b.pod,
+          repo: b.repo,
+          start: /** @type {number} */ (b.since),
+          end: now,
+          starting: true,
+          stuck: b.stuck,
+          ...(filter ? { muted: true } : {}),
+        }),
+    );
   const laneCount = Math.max(1, slots);
+  /** @type {number[]} */
   const laneEnds = Array(laneCount).fill(-Infinity);
+  /** @type {Span[][]} */
   const lanes = Array.from({ length: laneCount }, () => []);
   for (const s of [...spans, ...holding].sort((a, b) => a.start - b.start)) {
     const li = laneEnds.indexOf(Math.min(...laneEnds));
@@ -248,7 +581,7 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
   }
 
   // Busy means a bay is taken, so a runner pod still picking up its job counts too.
-  const busyBays = nodes.reduce((sum, n) => sum + n.busy, 0);
+  const busyBays = nodes.reduce((sum, n) => sum + /** @type {number} */ (n.busy), 0);
   const stuck = bays.filter((b) => b.stuck);
   return {
     ...T,
@@ -262,12 +595,22 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
     runningCount: nodes.length ? busyBays : running.length,
     // Runners up for a while with no job, while jobs wait: the runners aren't being given work.
     stuck: stuck.length
-      ? { runners: stuck.length, since: Math.min(...stuck.map((b) => b.since)), queued: queue.length }
+      ? {
+          runners: stuck.length,
+          since: Math.min(...stuck.map((b) => /** @type {number} */ (b.since))),
+          queued: queue.length,
+        }
       : null,
   };
 }
 
-/** The window's numbers: jobs, pass rate, waits, run times, and the share of bay time used. */
+/**
+ * The window's numbers: jobs, pass rate, waits, run times, and the share of bay time used.
+ * @param {Job[]} all
+ * @param {TargetView[]} targets
+ * @param {{ from: number, windowMs: number, shown: (j: Job) => boolean }} ctx
+ * @returns {[Metrics, number]}
+ */
 function windowMetrics(all, targets, { from, windowMs, shown }) {
   const inWindow = all.filter((j) => t(j.createdAt) >= from && shown(j));
   const done = inWindow.filter(counted);
@@ -302,20 +645,29 @@ function windowMetrics(all, targets, { from, windowMs, shown }) {
   return [metrics, totalSlots];
 }
 
-/** Per repo: its jobs, the latest one, pass rate and typical waits, split into the active
- * (some job shown) and the quiet. */
+/**
+ * Per repo: its jobs, the latest one, pass rate and typical waits, split into the active
+ * (some job shown) and the quiet.
+ * @param {Job[]} all
+ * @param {{ repos: { owner: string, name: string, url: string }[] }} data
+ * @param {{ shown: (j: Job) => boolean, filter: AuthorKind | null }} ctx
+ * @returns {{ activeRepos: RepoView[], quietRepos: RepoView[] }}
+ */
 function repoViews(all, data, { shown, filter }) {
+  /** @type {Map<string, Job[]>} */
   const jobsByRepo = new Map();
   for (const j of all) {
     if (!shown(j)) continue;
-    (jobsByRepo.get(j.repoFull) ?? jobsByRepo.set(j.repoFull, []).get(j.repoFull)).push(j);
+    /** @type {Job[]} */ (jobsByRepo.get(j.repoFull) ?? jobsByRepo.set(j.repoFull, []).get(j.repoFull)).push(j);
   }
   const repos = data.repos.map(({ owner, name, url }) => {
     const js = jobsByRepo.get(`${owner}/${name}`) ?? [];
     const done = js.filter(counted);
     const pass = done.filter((j) => j.kind === "success").length;
     // Waiting jobs belong to the queue, not to history. Running ones lead the list.
-    const ran = js.filter((j) => j.kind !== "queued").sort((a, b) => (b.kind === "running") - (a.kind === "running"));
+    const ran = js
+      .filter((j) => j.kind !== "queued")
+      .sort((a, b) => Number(b.kind === "running") - Number(a.kind === "running"));
     const started = ran.filter((j) => j.startedAt); // got a runner: these are the results worth a glance
     return {
       owner,
@@ -341,14 +693,23 @@ function repoViews(all, data, { shown, filter }) {
   });
   const activeRepos = repos
     .filter((r) => r.jobs.length)
-    .sort((a, b) => (b.running + b.queued > 0) - (a.running + a.queued > 0) || b.lastAt - a.lastAt);
+    .sort((a, b) => Number(b.running + b.queued > 0) - Number(a.running + a.queued > 0) || b.lastAt - a.lastAt);
   // Under the filter a repo without those authors' jobs isn't quiet, just someone else's.
   const quietRepos = filter ? [] : repos.filter((r) => !r.jobs.length);
   return { activeRepos, quietRepos };
 }
 
+/**
+ * @param {Data} data
+ * @param {number} now
+ * @param {number} windowMs
+ * @param {HistoryRun[]} [history]
+ * @param {{ authors?: AuthorFilter }} [opts]
+ * @returns {Model}
+ */
 export function buildModel(data, now, windowMs, history = [], opts = {}) {
   const filter = opts.authors && opts.authors !== "all" ? opts.authors : null;
+  /** @param {Job} j @returns {boolean} */
   const shown = (j) => authorMatches(j, filter);
   const all = Object.entries(data.jobs).flatMap(([full, js]) =>
     js.map((j) => ({ ...j, repo: full.split("/")[1], repoFull: full, kind: kind(j) })),
@@ -356,17 +717,24 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
 
   // Run times per job name, falling back to the repo's, for estimates. Stored history has
   // more of them than the runs GitHub still lists, so it comes first.
+  /** @type {Map<string, number[]>} */
   const runsBy = new Map();
+  /** @param {string} repo @param {string} name @param {number} d */
   const note = (repo, name, d) => {
-    for (const k of [`${repo}::${name}`, repo]) (runsBy.get(k) ?? runsBy.set(k, []).get(k)).push(d);
+    for (const k of [`${repo}::${name}`, repo]) {
+      const xs = /** @type {number[]} */ (runsBy.get(k) ?? runsBy.set(k, []).get(k));
+      xs.push(d);
+    }
   };
+  /** @type {Set<number>} */
   const inHistory = new Set();
+  /** @type {Map<string, HistoryRun[]>} */
   const passedBy = new Map(); // passing runs per job, where the ghost cars come from
   for (const r of history) {
     inHistory.add(r.id);
     if (r.result === "success") {
       const k = `${r.repo.split("/")[1]}::${r.name}`;
-      (passedBy.get(k) ?? passedBy.set(k, []).get(k)).push(r);
+      /** @type {HistoryRun[]} */ (passedBy.get(k) ?? passedBy.set(k, []).get(k)).push(r);
     }
     const d = r.completed - r.started;
     if (r.started && d > 0 && (r.result === "success" || r.result === "failure")) note(r.repo.split("/")[1], r.name, d);
@@ -376,7 +744,12 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
     if (counted(j) && d > 0 && !inHistory.has(j.id)) note(j.repo, j.name, d);
   }
   for (const xs of runsBy.values()) xs.sort((a, b) => a - b);
-  /** A job's run time at quantile q of what it has taken before (the median unless asked). */
+  /**
+   * A job's run time at quantile q of what it has taken before (the median unless asked).
+   * @param {Job} j
+   * @param {number} [q]
+   * @returns {number}
+   */
   const expected = (j, q = 0.5) => quantileSorted(runsBy.get(`${j.repo}::${j.name}`) ?? runsBy.get(j.repo) ?? [], q);
   const loading = !data.github.checkedAt;
   const lastDone = all.filter((j) => j.completedAt).reduce((m, j) => Math.max(m, t(j.completedAt)), NaN);
@@ -395,7 +768,10 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
 
   const lastFinished = all
     .filter(counted)
-    .reduce((best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best), null);
+    .reduce(
+      (best, j) => (!best || t(j.completedAt) > t(best.completedAt) ? j : best),
+      /** @type {Job | null} */ (null),
+    );
   // Jobs actually running: a runner still waiting for a job takes a bay but runs nothing.
   const runningCount = all.filter((j) => j.kind === "running" && shown(j)).length;
   const outdated = staleRuns(all);
@@ -413,13 +789,15 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
   const queueCount = targets.reduce((n, T) => n + T.queue.length, 0);
   // Who is behind the jobs on the wall, so the filter only appears when there is something to filter.
   const authors = { human: 0, bot: 0, agent: 0 };
+  /** @type {Map<string, { kind: AuthorKind, name: string, jobs: number }>} */
   const names = new Map();
   for (const j of all) {
     const k = j.author?.kind ?? "human";
     authors[k] += 1;
     if (k === "human") continue;
-    const key = `${k}:${j.author.name}`;
-    names.set(key, { kind: k, name: j.author.name, jobs: (names.get(key)?.jobs ?? 0) + 1 });
+    const author = /** @type {Author} */ (j.author);
+    const key = `${k}:${author.name}`;
+    names.set(key, { kind: k, name: author.name, jobs: (names.get(key)?.jobs ?? 0) + 1 });
   }
   return {
     loading,
