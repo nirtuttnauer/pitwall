@@ -14,7 +14,7 @@ pub struct Vitals {
 }
 
 /// Linux: /proc/stat's first line and /proc/meminfo.
-pub fn parse_linux(stat: &str, meminfo: &str) -> Option<Vitals> {
+pub(super) fn parse_linux(stat: &str, meminfo: &str) -> Option<Vitals> {
     let cpu = stat.lines().find(|l| l.starts_with("cpu "))?;
     let n: Vec<u64> = cpu
         .split_whitespace()
@@ -51,7 +51,7 @@ pub fn parse_linux(stat: &str, meminfo: &str) -> Option<Vitals> {
 }
 
 /// macOS: `sysctl -n hw.ncpu hw.memsize`, the sum of `ps -A -o %cpu`, and `vm_stat`.
-pub fn parse_macos(sysctl: &str, ps: &str, vm_stat: &str) -> Option<Vitals> {
+pub(super) fn parse_macos(sysctl: &str, ps: &str, vm_stat: &str) -> Option<Vitals> {
     let mut it = sysctl.split_whitespace();
     let cores: u32 = it.next()?.parse().ok()?;
     let mem: u64 = it.next()?.parse().ok()?;
@@ -87,7 +87,7 @@ pub fn parse_macos(sysctl: &str, ps: &str, vm_stat: &str) -> Option<Vitals> {
 }
 
 /// Windows: four lines from PowerShell: CPU load %, total and free memory in KB, logical cores.
-pub fn parse_windows(out: &str) -> Option<Vitals> {
+pub(super) fn parse_windows(out: &str) -> Option<Vitals> {
     let n: Vec<f64> = out
         .lines()
         .filter_map(|l| l.trim().replace(',', ".").parse::<f64>().ok())
@@ -138,7 +138,7 @@ pub(super) fn read_vitals() -> Option<Vitals> {
 }
 
 /// CPU busy between two counter readings, or None without an earlier one (or counters went back).
-pub fn busy_between(prev: Option<(u64, u64)>, cur: (u64, u64)) -> Option<f64> {
+pub(super) fn busy_between(prev: Option<(u64, u64)>, cur: (u64, u64)) -> Option<f64> {
     let (pb, pt) = prev?;
     let (cb, ct) = cur;
     if ct <= pt || cb < pb {
