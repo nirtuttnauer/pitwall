@@ -55,8 +55,8 @@ path; it is checked before it reaches a URL or a shell.
 - **The projects' jobs**, from `GET /api/v4/projects/{group%2Fproject}/jobs?per_page=100` for
   each repo and each of the group's projects, under each project's full name. GitLab's fields
   become the dashboard's:
-  - the pipeline's id is the run, the stage is the workflow, and the ref is the title and
-    branch (there is no commit message in this answer);
+  - the pipeline's id is the run and the stage is the workflow; the ref is the branch, and
+    the title is the commit's title when the answer carries a commit (the ref otherwise);
   - a `refs/merge-requests/<n>/head` or `/merge` ref gives pull request `<n>`;
   - `running` is running, `pending` and `created` are queued, and `success`, `failed`,
     `canceled` and `skipped` are completed with that conclusion (another status stays as
@@ -64,8 +64,12 @@ path; it is checked before it reaches a URL or a shell.
   - the runner's description (or `runner-<id>`) is the machine, `web_url` the link, and
     `tag_list` the labels. The job is tagged with the target's own label and id.
 
-  Jobs are listed once each, newest first, and the author comes from the ref alone (GitLab
-  gives no login here): a person, or the agent a `claude/...`-style branch names.
+  Jobs are listed once each, newest first. When the answer carries them, the job's `commit`
+  fills the sha (else the pipeline's), the title and the message the author is read from, and
+  its `user` fills the actor and the login, `bot` saying whether that is a bot. So the author
+  is the person or bot who started the job, or the agent a `claude/...`-style branch or a
+  commit trailer names. Without them the title is the ref and the author comes from the ref
+  alone (no login).
 - **A group's projects**, from
   `GET /api/v4/groups/{group}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true`:
   subgroups included, archived ones left out, newest activity first. Their jobs are read

@@ -58,6 +58,11 @@ Everything since 0.2.0. The first release published on GitHub.
   group is read once; a failing group-projects call is named `group ...` and keeps the other
   jobs, and a failing project keeps the rest and its last good list. A group-only target now
   has a queue; an instance-only one still doesn't. GitLab repos still never reach GitHub's API.
+- **GitLab job details.** When GitLab's job answer carries them, the `commit` fills a job's
+  sha (or the pipeline's sha when it has none), title and author message, and the `user`
+  fills the actor and author login with its `bot` flag: a GitLab job now shows the person,
+  bot or agent behind it (a `claude/...` branch still names Claude). Without them nothing
+  changes: the title is the ref and the author comes from the ref alone.
 - **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
   same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts
   bay-hours: each job that both started and finished holds a bay for

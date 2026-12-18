@@ -845,14 +845,17 @@ export function createPoller({
   // ---------- GitLab runners and jobs ----------
 
   /**
-   * A GitLab job as the poller's Job. GitLab's list answer has no commit message, so the
-   * title is the ref and the author comes from the ref alone (no login).
+   * A GitLab job as the poller's Job. When the answer carries them, the commit fills the
+   * title, sha and the author's message, and the user fills the actor and the author's
+   * login; without them the title is the ref and the author comes from the ref alone.
    * @param {any} j
    * @param {Target} t
    * @returns {Job}
    */
   const gitlabJob = (j, t) => {
     const ref = String(j.ref ?? "");
+    const commit = j.commit;
+    const user = j.user;
     const raw = String(j.status ?? "");
     const status =
       raw === "running"
@@ -883,14 +886,19 @@ export function createPoller({
       runId: j.pipeline?.id ?? 0,
       name: String(j.name ?? ""),
       workflow: String(j.stage ?? ""),
-      title: ref,
+      title: commit?.title ?? ref,
       pr: mr ? Number(mr[1]) : null,
       branch: ref,
-      sha: null,
+      sha: commit?.id ?? j.pipeline?.sha ?? null,
       attempt: 1,
       event: "push",
-      actor: undefined,
-      author: authorOf({ branch: ref }),
+      actor: user?.username ?? undefined,
+      author: authorOf({
+        login: user?.username,
+        type: user?.bot ? "Bot" : "User",
+        branch: ref,
+        message: commit?.message,
+      }),
       labels: Array.isArray(j.tag_list) ? j.tag_list.map(String) : [],
       label: t.label,
       targetId: t.id,

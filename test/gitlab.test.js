@@ -532,6 +532,77 @@ test("GitLab jobs become the poller's jobs: running and pending, target-id'd and
   assert.equal(waiting.completedAt, null);
 });
 
+test("GitLab job details fill sha, title, actor and author: human, bot and agent", async () => {
+  const { poller } = setup({
+    routes: {
+      [runnersPath("https://gitlab.com", "group/proj")]: [runner(1)],
+      [jobsPath("https://gitlab.com", "group/proj")]: [
+        job(1, {
+          ref: "main",
+          commit: { id: "abc123", title: "Fix the widget", message: "Fix the widget" },
+          user: { username: "dev", bot: false },
+        }),
+        job(2, {
+          ref: "main",
+          created_at: "2026-01-10T11:02:00Z",
+          commit: { id: "def456", title: "Bump deps", message: "Bump deps" },
+          user: { username: "renovate", bot: true },
+        }),
+        job(3, {
+          ref: "claude/fix-x",
+          created_at: "2026-01-10T11:03:00Z",
+          commit: { id: "fed789", title: "Agent fix", message: "Agent fix" },
+          user: { username: "nir", bot: false },
+        }),
+        job(4, {
+          ref: "main",
+          created_at: "2026-01-10T11:04:00Z",
+          pipeline: { id: 99, sha: "pipeline-sha" },
+        }),
+      ],
+    },
+  });
+  await poller.pollOnce();
+  const byId = new Map(poller.state.jobs["group/proj"].map((j) => [j.id, j]));
+  const human = byId.get(1);
+  assert.equal(human.sha, "abc123", "the commit's id");
+  assert.equal(human.title, "Fix the widget", "the commit's title, not the ref");
+  assert.equal(human.actor, "dev", "the user who started it");
+  assert.deepEqual(human.author, { kind: "human", name: "dev", login: "dev" });
+  const bot = byId.get(2);
+  assert.equal(bot.actor, "renovate");
+  assert.deepEqual(
+    bot.author,
+    { kind: "bot", name: "Renovate", login: "renovate" },
+    "user.bot is a bot, named by the shared table",
+  );
+  const agent = byId.get(3);
+  assert.deepEqual(
+    agent.author,
+    { kind: "agent", name: "Claude", login: "nir" },
+    "a claude/ branch is Claude, even under a person's login",
+  );
+  const fromPipeline = byId.get(4);
+  assert.equal(fromPipeline.sha, "pipeline-sha", "the pipeline's sha when there is no commit");
+  assert.equal(fromPipeline.title, "main", "the ref when there is no commit");
+  assert.equal(fromPipeline.actor, undefined);
+});
+
+test("a GitLab job without commit or user keeps the ref and the branch author", async () => {
+  const { poller } = setup({
+    routes: {
+      [runnersPath("https://gitlab.com", "group/proj")]: [],
+      [jobsPath("https://gitlab.com", "group/proj")]: [job(1, { ref: "feature/x" })],
+    },
+  });
+  await poller.pollOnce();
+  const [run] = poller.state.jobs["group/proj"];
+  assert.equal(run.title, "feature/x");
+  assert.equal(run.sha, null);
+  assert.equal(run.actor, undefined);
+  assert.deepEqual(run.author, { kind: "human", name: "someone", login: "" }, "from the branch alone");
+});
+
 test("a finished GitLab job is completed with its conclusion; canceled and skipped too", async () => {
   const { poller } = setup({
     routes: {

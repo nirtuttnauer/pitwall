@@ -951,10 +951,13 @@ fn merge_request(ref_name: &str) -> Option<u64> {
     n.parse().ok()
 }
 
-/// One GitLab job as the poller's Job. GitLab's list answer has no commit message, so the
-/// title is the ref and the author comes from the ref alone (no login).
+/// One GitLab job as the poller's Job. When the answer carries them, the commit fills the
+/// title, sha and the author's message, and the user fills the actor and the author's login;
+/// without them the title is the ref and the author comes from the ref alone.
 fn map_gitlab_job(j: &Value) -> Job {
     let ref_name = j["ref"].as_str().unwrap_or_default();
+    let commit = &j["commit"];
+    let user = &j["user"];
     let raw = j["status"].as_str().unwrap_or_default();
     let status = match raw {
         "running" => "in_progress",
@@ -981,14 +984,29 @@ fn map_gitlab_job(j: &Value) -> Job {
         run_id: j["pipeline"]["id"].as_u64().unwrap_or_default(),
         name: str_of(&j["name"]),
         workflow: str_of(&j["stage"]),
-        title: ref_name.to_string(),
+        title: commit["title"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| ref_name.to_string()),
         pr: merge_request(ref_name),
         branch: ref_name.to_string(),
-        sha: None,
+        sha: commit["id"]
+            .as_str()
+            .or_else(|| j["pipeline"]["sha"].as_str())
+            .map(String::from),
         attempt: 1,
         event: "push".into(),
-        actor: None,
-        author: crate::authors::author_of(None, None, ref_name, None),
+        actor: user["username"].as_str().map(String::from),
+        author: crate::authors::author_of(
+            user["username"].as_str(),
+            Some(if user["bot"].as_bool().unwrap_or(false) {
+                "Bot"
+            } else {
+                "User"
+            }),
+            ref_name,
+            commit["message"].as_str(),
+        ),
         labels: j["tag_list"]
             .as_array()
             .map(|ls| {
@@ -2880,6 +2898,102 @@ mod tests {
         assert_eq!(waiting.pr, Some(12), "a merge-request ref names its PR");
         assert_eq!(waiting.started_at, None);
         assert_eq!(waiting.completed_at, None);
+        drop(state);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn gitlab_job_details_fill_sha_title_actor_and_author() {
+        let jobs_body = json!([
+            gitlab_job(1, json!({
+                "ref": "main",
+                "commit": {"id": "abc123", "title": "Fix the widget", "message": "Fix the widget"},
+                "user": {"username": "dev", "bot": false}
+            })),
+            gitlab_job(2, json!({
+                "ref": "main", "created_at": "2026-01-10T11:02:00Z",
+                "commit": {"id": "def456", "title": "Bump deps", "message": "Bump deps"},
+                "user": {"username": "renovate", "bot": true}
+            })),
+            gitlab_job(3, json!({
+                "ref": "claude/fix-x", "created_at": "2026-01-10T11:03:00Z",
+                "commit": {"id": "fed789", "title": "Agent fix", "message": "Agent fix"},
+                "user": {"username": "nir", "bot": false}
+            })),
+            gitlab_job(4, json!({
+                "ref": "main", "created_at": "2026-01-10T11:04:00Z",
+                "pipeline": {"id": 99, "sha": "pipeline-sha"}
+            }))
+        ])
+        .to_string();
+        let (base, server) = serve(vec![
+            (200, vec![], "[]".into()),
+            (200, vec![], jobs_body),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app"]),
+            "t",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        let by_id: HashMap<u64, &Job> = state.jobs["group/app"].iter().map(|j| (j.id, j)).collect();
+        let human = by_id[&1];
+        assert_eq!(human.sha.as_deref(), Some("abc123"), "the commit's id");
+        assert_eq!(human.title, "Fix the widget", "the commit's title, not the ref");
+        assert_eq!(human.actor.as_deref(), Some("dev"), "the user who started it");
+        assert_eq!(human.author.kind, crate::authors::AuthorKind::Human);
+        assert_eq!(human.author.name, "dev");
+        assert_eq!(human.author.login, "dev");
+        let bot = by_id[&2];
+        assert_eq!(bot.actor.as_deref(), Some("renovate"));
+        assert_eq!(bot.author.kind, crate::authors::AuthorKind::Bot);
+        assert_eq!(
+            bot.author.name, "Renovate",
+            "user.bot is a bot, named by the shared table"
+        );
+        let agent = by_id[&3];
+        assert_eq!(agent.author.kind, crate::authors::AuthorKind::Agent);
+        assert_eq!(
+            agent.author.name, "Claude",
+            "a claude/ branch is Claude, even under a person's login"
+        );
+        assert_eq!(agent.author.login, "nir");
+        let from_pipeline = by_id[&4];
+        assert_eq!(
+            from_pipeline.sha.as_deref(),
+            Some("pipeline-sha"),
+            "the pipeline's sha when there is no commit"
+        );
+        assert_eq!(from_pipeline.title, "main", "the ref when there is no commit");
+        assert_eq!(from_pipeline.actor, None);
+        drop(state);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_gitlab_job_without_commit_or_user_keeps_the_ref_and_branch_author() {
+        let jobs_body = json!([gitlab_job(1, json!({"ref": "feature/x"}))]).to_string();
+        let (base, server) = serve(vec![
+            (200, vec![], "[]".into()),
+            (200, vec![], jobs_body),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app"]),
+            "t",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        let j = &state.jobs["group/app"][0];
+        assert_eq!(j.title, "feature/x");
+        assert_eq!(j.sha, None);
+        assert_eq!(j.actor, None);
+        assert_eq!(j.author.kind, crate::authors::AuthorKind::Human);
+        assert_eq!(j.author.name, "someone", "from the branch alone");
+        assert_eq!(j.author.login, "");
         drop(state);
         server.join().unwrap();
     }
