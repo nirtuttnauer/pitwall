@@ -345,6 +345,34 @@
         "name": "GitLab",
         "source": "gitlab",
         "hosts": [],
+        "repos": [],
+        "instance": true,
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "instance": false,
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
         "repos": ["group/app"],
         "group": "platform/team",
         "host": "https://gitlab.example.com",

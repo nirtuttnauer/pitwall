@@ -166,7 +166,7 @@ test("GitLab runners: group/project repos, an optional https host, no SSH hosts"
   assert.ok(bad.errors["0.label"] && bad.errors["0.slotsPerNode"]);
 });
 
-test("GitLab groups: 1-5 path segments, subgroups included, and a repo or a group is needed", () => {
+test("GitLab groups: 1-5 path segments, subgroups included, and a repo, a group or instance runners is needed", () => {
   for (const ok of [
     "platform",
     "platform/team",
@@ -215,9 +215,15 @@ test("GitLab groups: 1-5 path segments, subgroups included, and a repo or a grou
   }
   assert.equal(check({ group: "  platform  " }).config.targets[0].group, "platform");
   assert.deepEqual(check({ repos: ["group/app"] }).config.targets[0].group, undefined, "no group, no field");
-  // Neither repos nor group: the message names both.
+  // Nothing to read: the message names what would do.
   const none = check({ repos: [], group: "" }).errors["0.repos"];
-  assert.match(none, /repo or a group/);
+  assert.match(none, /repo, a group or instance/);
+  // Instance runners alone are enough; false with nothing else is not.
+  const inst = check({ repos: [], group: "", instance: true });
+  assert.deepEqual(inst.errors, {});
+  assert.equal(inst.config.targets[0].instance, true);
+  assert.ok(check({ repos: [], group: "", instance: false }).errors["0.repos"]);
+  assert.equal(check({ repos: ["group/app"] }).config.targets[0].instance, undefined, "off is left out");
   // A group path is checked before it can reach a URL or a shell.
   for (const bad of ["-a", "a/b/c/d/e/f", "a//b", "a;rm -rf /", "a b", "a\nb", "$(id)"])
     assert.ok(check({ group: bad }).errors["0.group"], bad);

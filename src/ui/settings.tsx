@@ -38,11 +38,12 @@ import {
 } from "./store";
 import type { AuditEntry, Config, Model, Notify, TargetConfig, Theme } from "./types";
 
-type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source" | "host" | "group"> & {
+type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source" | "host" | "group" | "instance"> & {
   source: "ssh" | "github" | "gitlab";
   hosts: string;
   repos: string;
   group: string;
+  instance: boolean;
   host: string;
   slotsPerNode: string;
 };
@@ -52,6 +53,7 @@ const toDraft = (t: TargetConfig): Draft => ({
   hosts: t.hosts.join(", "),
   repos: (t.repos ?? []).join(", "),
   group: t.group ?? "",
+  instance: t.instance === true,
   host: t.host ?? "",
   slotsPerNode: t.slotsPerNode == null ? "" : String(t.slotsPerNode),
 });
@@ -60,15 +62,20 @@ const split = (text: string) =>
     .split(",")
     .map((h) => h.trim())
     .filter(Boolean);
-const fromDraft = (d: Draft): TargetConfig => ({
-  ...d,
-  hosts: d.source === "ssh" ? split(d.hosts) : [],
-  repos: d.source === "ssh" ? [] : split(d.repos),
-  group: d.source === "gitlab" ? d.group.trim() : "",
-  host: d.source === "gitlab" ? d.host.trim() : "",
-  label: d.label.trim(),
-  slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
-});
+const fromDraft = (d: Draft): TargetConfig => {
+  // instance is a GitLab-only field: kept when it is on, left out otherwise.
+  const { instance, ...rest } = d;
+  return {
+    ...rest,
+    hosts: d.source === "ssh" ? split(d.hosts) : [],
+    repos: d.source === "ssh" ? [] : split(d.repos),
+    group: d.source === "gitlab" ? d.group.trim() : "",
+    host: d.source === "gitlab" ? d.host.trim() : "",
+    ...(d.source === "gitlab" && instance ? { instance: true } : {}),
+    label: d.label.trim(),
+    slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
+  };
+};
 
 /** Add or edit one target. Saving writes the whole list back with this target in place. */
 function TargetDialog() {
@@ -135,7 +142,7 @@ function TargetDialog() {
             <DialogTitle>{isNew ? "Add a runner target" : `Edit ${draft.name || "target"}`}</DialogTitle>
             <DialogDescription>
               {gitlab
-                ? "GitLab project and group runners, read from GitLab. Pitwall lists each runner as a node and the projects' jobs in the queue."
+                ? "GitLab project, group and instance runners, read from GitLab. Pitwall lists each runner as a node and the projects' jobs in the queue."
                 : remote
                   ? "Self-hosted runners on any machine, without Kubernetes. Pitwall reads them and their jobs from GitHub, so there is nothing to set up on the machines."
                   : "A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos."}
@@ -198,8 +205,25 @@ function TargetDialog() {
                     onChange={(e) => edit({ group: e.target.value })}
                     placeholder="platform, platform/team"
                     error={errors.group}
-                    hint="A GitLab group path (subgroups too): its runners are listed as well. Give at least one repo or a group; a group alone has runners but no jobs."
+                    hint="A GitLab group path (subgroups too): its runners are listed as well. Give at least one repo, a group or instance runners; without repos there are runners but no jobs."
                   />
+                )}
+                {gitlab && (
+                  <label className="flex items-start gap-2.5 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={draft.instance}
+                      onChange={(e) => edit({ instance: e.target.checked })}
+                    />
+                    <span>
+                      Instance runners
+                      <span className="block text-xs leading-snug text-muted-foreground">
+                        Every runner this instance shows your token (GET /api/v4/runners). Listing them may need an
+                        admin token; whatever the token can see is what is shown.
+                      </span>
+                    </span>
+                  </label>
                 )}
                 {gitlab && (
                   <Field
@@ -339,7 +363,11 @@ function TargetRow({
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {(t.source === "github" || t.source === "gitlab"
-              ? [...(t.repos ?? []), ...(t.source === "gitlab" && t.group ? [`group: ${t.group}`] : [])]
+              ? [
+                  ...(t.repos ?? []),
+                  ...(t.source === "gitlab" && t.group ? [`group: ${t.group}`] : []),
+                  ...(t.source === "gitlab" && t.instance ? ["instance: all runners"] : []),
+                ]
               : t.hosts
             ).map((h) => (
               <Badge key={h} variant="outline" className="font-mono font-normal text-muted-foreground">

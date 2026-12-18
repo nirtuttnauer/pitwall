@@ -11,8 +11,9 @@ pub struct Target {
     pub id: String,
     pub name: String,
     /// "ssh": a Kubernetes cluster reached over SSH. "github": plain self-hosted runners, read
-    /// from GitHub for the repos listed (no SSH). "gitlab": GitLab project runners, read from
-    /// GitLab for the repos (group/project) listed. Configs from before them are "ssh".
+    /// from GitHub for the repos listed (no SSH). "gitlab": GitLab runners, read from GitLab
+    /// for the repos (group/project), group and instance listed. Configs from before them are
+    /// "ssh".
     #[serde(default = "ssh")]
     pub source: String,
     #[serde(default)]
@@ -21,9 +22,13 @@ pub struct Target {
     #[serde(default)]
     pub repos: Vec<String>,
     /// A "gitlab" target's group path (subgroups too), whose runners are read as well. Empty
-    /// means no group; at least one of repos and group is needed.
+    /// means no group; at least one of repos, group and instance is needed.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub group: String,
+    /// A "gitlab" target's instance-wide runners (GET /api/v4/runners), beside its projects'
+    /// and group's. Off unless set.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub instance: bool,
     /// A "gitlab" target's instance, like https://gitlab.com. Empty means gitlab.com.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host: String,
@@ -36,13 +41,18 @@ fn ssh() -> String {
     "ssh".into()
 }
 
+/// For serde: leave a false flag out of the saved file, like an empty string.
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
 impl Target {
     /// Plain runners read from GitHub, with no cluster to reach.
     pub fn is_github(&self) -> bool {
         self.source == "github"
     }
 
-    /// GitLab project runners, read from GitLab, with no cluster to reach.
+    /// GitLab runners, read from GitLab, with no cluster to reach.
     pub fn is_gitlab(&self) -> bool {
         self.source == "gitlab"
     }
@@ -140,8 +150,11 @@ pub fn validate(config: &Config) -> Result<(), String> {
                 if t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r)) {
                     return Err(format!("{}: repos must be up to 50 owner/name pairs.", t.name));
                 }
-                if t.repos.is_empty() && group.is_empty() {
-                    return Err(format!("{}: add at least one repo or a group.", t.name));
+                if t.repos.is_empty() && group.is_empty() && !t.instance {
+                    return Err(format!(
+                        "{}: add at least one repo, a group or instance runners.",
+                        t.name
+                    ));
                 }
                 if !group.is_empty() && !valid_gitlab_group(group) {
                     return Err(format!(
@@ -343,6 +356,15 @@ mod tests {
         assert!(validate(&parse(r#","host":"https://gitlab.com/group""#)).is_err());
         assert!(validate(&parse(r#","hosts":["pi"]"#)).is_err());
         assert!(validate(&parse_from(no_repos, r#","repos":[]"#)).is_err());
+        // Instance runners alone are enough; false with nothing else is not.
+        assert!(validate(&parse_from(no_repos, r#","instance":true"#)).is_ok());
+        assert!(validate(&parse_from(no_repos, r#","instance":false"#)).is_err());
+        let c = parse_from(no_repos, r#","instance":true"#);
+        assert!(c.targets[0].instance);
+        assert!(serde_json::to_string(&c).unwrap().contains(r#""instance":true"#));
+        let c = parse_from(no_repos, "");
+        assert!(!c.targets[0].instance, "a missing field is false");
+        assert!(!serde_json::to_string(&c).unwrap().contains(r#""instance""#), "false is left out");
         // A group alone is enough; its path is checked like a repo name.
         assert!(validate(&parse_from(no_repos, r#","group":"platform/team""#)).is_ok());
         assert!(validate(&parse_from(no_repos, ",\"group\":\" platform \"")).is_ok());

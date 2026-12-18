@@ -170,9 +170,10 @@ Host graphs and live logs need a cluster. [docs/plain-runners.md](docs/plain-run
 the details.
 
 **GitLab runners?** Add a target, pick **GitLab**, list `group/project` repos (or a group path,
-subgroups included) and the runners' `runs-on` label, and set `GITLAB_TOKEN` in the environment.
-Pitwall reads each project's and group's runners from GitLab (or your own `host`) as nodes with
-one bay each, and the projects' jobs into the queue and bays. It is read-only.
+subgroups included, or tick **Instance runners** for every runner your token can see), give the
+runners' `runs-on` label, and set `GITLAB_TOKEN` in the environment. Pitwall reads the projects',
+group's and instance's runners from GitLab (or your own `host`) as nodes with one bay each, and
+the projects' jobs into the queue and bays. It is read-only.
 [docs/gitlab.md](docs/gitlab.md) has the details.
 
 **This computer as a runner?** **Settings › This machine as a runner** registers the machine

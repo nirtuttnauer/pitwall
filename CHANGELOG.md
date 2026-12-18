@@ -32,6 +32,15 @@ Everything since 0.2.0. The first release published on GitHub.
   no jobs (jobs come from projects). A failing group keeps the projects' runners and a failing
   project keeps the group's; 401/403 still says to check `GITLAB_TOKEN`. The group is validated
   (1–5 path segments) in both languages, and Settings has a Group field.
+- **GitLab instance runners.** A GitLab target can also set `instance: true` (a checkbox in
+  Settings) to list every runner the instance shows its token, from `GET /api/v4/runners`,
+  beside the projects' and group's runners and de-duplicated by runner id with them. At least
+  one of `repos`, `group` and `instance` is needed; an instance-only target has runners and an
+  empty queue (jobs stay project-only) and asks GitHub for nothing. A failing instance call is
+  named `instance` in the warning and keeps the other runners; 401/403 says to check
+  `GITLAB_TOKEN`, and every runner source failing is a target error. Listing instance-wide may
+  need an admin token: whatever the token can see is what is shown. Validated in both
+  languages, with the same endpoint in the Rust core.
 - **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
   same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts
   bay-hours: each job that both started and finished holds a bay for

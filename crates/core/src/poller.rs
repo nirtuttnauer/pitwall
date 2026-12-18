@@ -769,8 +769,8 @@ fn gitlab_token() -> String {
     std::env::var("GITLAB_TOKEN").unwrap_or_default()
 }
 
-/// GitLab's API for project runners. The host is each target's own (gitlab.com unless the
-/// config says otherwise), and PRIVATE-TOKEN is the only auth it needs.
+/// GitLab's API for runners. The host is each target's own (gitlab.com unless the config says
+/// otherwise), and PRIVATE-TOKEN is the only auth it needs.
 struct GitLab {
     agent: ureq::Agent,
 }
@@ -820,6 +820,16 @@ impl GitLab {
             encode_project(project)
         );
         Ok(runners_from_gitlab(&self.get(&url, project, token)?))
+    }
+
+    /// The instance's runners, as (id, node) pairs: every runner the token can see. Listing
+    /// them instance-wide may need an admin token.
+    fn instance_runners(&self, host: &str, token: &str) -> Result<Vec<(u64, Node)>, String> {
+        let url = format!(
+            "{}/api/v4/runners?per_page=100",
+            host.trim_end_matches('/')
+        );
+        Ok(runners_from_gitlab(&self.get(&url, "instance", token)?))
     }
 
     /// A group's runners, as (id, node) pairs. Subgroups are part of the path, encoded like a
@@ -1183,8 +1193,9 @@ impl Poller {
         state.repos = repos;
     }
 
-    /// GitLab targets: each project's runners become nodes, one bay each, and its jobs feed
-    /// the queue and bays (kept in gitlab_jobs for poll_github to show).
+    /// GitLab targets: the instance's, group's and projects' runners become nodes, one bay
+    /// each, and the projects' jobs feed the queue and bays (kept in gitlab_jobs for
+    /// poll_github to show).
     fn poll_gitlab(&mut self, targets: &mut [TargetState]) {
         let confs: Vec<crate::config::Target> = self
             .config
@@ -1219,9 +1230,21 @@ impl Poller {
                 continue;
             }
             let mut failed: Vec<(String, String)> = vec![];
-            // Runner id -> node: a runner listed by both the group and a project counts once.
+            // Runner id -> node: a runner the instance, a group and a project all list counts
+            // once, and the first answer (the instance's) names it.
             let mut nodes: BTreeMap<u64, Node> = BTreeMap::new();
             let mut sources = t.repos.len();
+            if conf.instance {
+                sources += 1;
+                match self.gitlab.instance_runners(conf.gitlab_host(), &token) {
+                    Ok(ns) => {
+                        for (id, n) in ns {
+                            nodes.entry(id).or_insert(n);
+                        }
+                    }
+                    Err(e) => failed.push(("instance".into(), e)),
+                }
+            }
             let group = conf.group.trim();
             if !group.is_empty() {
                 sources += 1;
@@ -1253,7 +1276,7 @@ impl Poller {
                     failed
                         .first()
                         .map(|f| f.1.clone())
-                        .unwrap_or_else(|| "No GitLab project or group answered.".into()),
+                        .unwrap_or_else(|| "No GitLab runner source answered.".into()),
                 );
                 continue;
             }
@@ -1766,6 +1789,7 @@ mod tests {
             hosts: vec![],
             repos: vec![],
             group: String::new(),
+            instance: false,
             host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: None,
@@ -1968,6 +1992,7 @@ mod tests {
             hosts: vec!["pi".into()],
             repos: vec![],
             group: String::new(),
+            instance: false,
             host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: None,
@@ -2029,6 +2054,7 @@ mod tests {
             hosts: vec![],
             repos: repos.iter().map(|r| r.to_string()).collect(),
             group: String::new(),
+            instance: false,
             host: base.into(),
             label: "gl-runner".into(),
             slots_per_node: None,
@@ -2194,6 +2220,180 @@ mod tests {
             "{}",
             seen[2]
         );
+    }
+
+    #[test]
+    fn gitlab_instance_runners_become_nodes_and_are_deduplicated() {
+        let instance_body = json!([
+            {"id": 1, "description": "shared", "online": true},
+            {"id": 4, "description": "instance-4", "online": false, "status": "offline"}
+        ])
+        .to_string();
+        let group_body = json!([
+            {"id": 1, "description": "shared again", "online": false},
+            {"id": 2, "description": "group-2", "online": true}
+        ])
+        .to_string();
+        let project_body = json!([
+            {"id": 2, "description": "proj-2 again", "online": true},
+            {"id": 3, "description": "proj-3", "online": true}
+        ])
+        .to_string();
+        let (base, server) = serve(vec![
+            (200, vec![], instance_body),
+            (200, vec![], group_body),
+            (200, vec![], project_body),
+            (200, vec![], "[]".into()),
+        ]);
+        let mut t = gitlab_group(&base, "platform", &["group/app"]);
+        t.instance = true;
+        let mut p = gitlab_poller(t, "gl-token", "http://127.0.0.1:1");
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok);
+            assert_eq!(t.error, None);
+            let got: Vec<_> = t.nodes.iter().map(|n| (n.name.as_str(), n.ready)).collect();
+            assert_eq!(
+                got,
+                vec![
+                    ("group-2", true),
+                    ("instance-4", false),
+                    ("proj-3", true),
+                    ("shared", true),
+                ],
+                "each runner id once, and the instance's answer for it comes first"
+            );
+        }
+        let seen = server.join().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert!(
+            seen[0].starts_with("GET /api/v4/runners?per_page=100 "),
+            "{}",
+            seen[0]
+        );
+        assert!(
+            seen[0].to_lowercase().contains("private-token: gl-token"),
+            "{}",
+            seen[0]
+        );
+        assert!(
+            seen[1].starts_with("GET /api/v4/groups/platform/runners?per_page=100 "),
+            "{}",
+            seen[1]
+        );
+    }
+
+    #[test]
+    fn an_instance_only_gitlab_target_has_runners_but_no_jobs_and_no_github_request() {
+        let body = json!([{"id": 1, "description": "instance-1", "online": true}]).to_string();
+        let (gl, gl_server) = serve(vec![(200, vec![], body)]);
+        let (gh, gh_server) = serve_for(
+            vec![(200, vec![], "{}".into())],
+            std::time::Duration::from_millis(300),
+        );
+        let mut t = gitlab_target(&gl, &[]);
+        t.instance = true;
+        let mut p = gitlab_poller(t, "t", &gh);
+        p.poll_targets();
+        p.poll_github();
+        let gl_seen = gl_server.join().unwrap();
+        assert_eq!(gl_seen.len(), 1, "the instance's runners, and no jobs");
+        assert!(
+            gl_seen[0].starts_with("GET /api/v4/runners?per_page=100 "),
+            "{}",
+            gl_seen[0]
+        );
+        let gh_seen = gh_server.join().unwrap();
+        assert!(
+            gh_seen.is_empty(),
+            "no GitHub request for an instance-only GitLab target: {gh_seen:?}"
+        );
+        let state = p.state.lock().unwrap();
+        assert_eq!(state.targets[0].nodes[0].name, "instance-1");
+        assert!(state.jobs.is_empty(), "an instance gives runners, not jobs");
+    }
+
+    #[test]
+    fn a_failing_gitlab_instance_keeps_project_runners() {
+        let (base, server) = serve(vec![
+            (401, vec![], "{}".into()),
+            (
+                200,
+                vec![],
+                json!([{"id": 1, "description": "app-1", "online": true}]).to_string(),
+            ),
+            (200, vec![], "[]".into()),
+        ]);
+        let mut t = gitlab_target(&base, &["group/app"]);
+        t.instance = true;
+        let mut p = gitlab_poller(t, "bad", "http://127.0.0.1:1");
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok);
+            let error = t.error.as_deref().unwrap_or_default();
+            assert!(error.contains("instance"), "{error}");
+            assert!(error.contains("check GITLAB_TOKEN"), "{error}");
+            assert_eq!(t.nodes.len(), 1);
+            assert_eq!(t.nodes[0].name, "app-1");
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_failing_gitlab_project_keeps_instance_runners() {
+        let (base, server) = serve(vec![
+            (
+                200,
+                vec![],
+                json!([{"id": 9, "description": "instance-9", "online": true}]).to_string(),
+            ),
+            (500, vec![], "{}".into()),
+            (500, vec![], "{}".into()),
+        ]);
+        let mut t = gitlab_target(&base, &["group/app"]);
+        t.instance = true;
+        let mut p = gitlab_poller(t, "t", "http://127.0.0.1:1");
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok);
+            assert!(
+                t.error.as_deref().unwrap_or_default().contains("group/app"),
+                "{:?}",
+                t.error
+            );
+            assert_eq!(t.nodes.len(), 1);
+            assert_eq!(t.nodes[0].name, "instance-9");
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn every_gitlab_runner_source_failing_is_an_error() {
+        let (base, server) = serve(vec![
+            (500, vec![], "{}".into()),
+            (500, vec![], "{}".into()),
+        ]);
+        let mut t = gitlab_target(&base, &["group/app"]);
+        t.instance = true;
+        let mut p = gitlab_poller(t, "t", "http://127.0.0.1:1");
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(!t.ok);
+            assert!(
+                t.error.as_deref().unwrap_or_default().contains("instance"),
+                "{:?}",
+                t.error
+            );
+        }
+        server.join().unwrap();
     }
 
     #[test]

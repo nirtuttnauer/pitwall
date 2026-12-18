@@ -6,8 +6,8 @@
 //   { id, name, source: "ssh", hosts: ["ssh-alias", "fallback"], label: "runs-on label", slotsPerNode: null | n, enabled }
 // or plain self-hosted runners (no Kubernetes), read from GitHub's runner list for the repos named:
 //   { id, name, source: "github", repos: ["owner/name"], label, slotsPerNode, enabled }
-// or GitLab project and group runners, read from a GitLab instance (gitlab.com unless host says otherwise):
-//   { id, name, source: "gitlab", host: "https://gitlab.com", repos: ["group/project"], group: "platform/team", label, slotsPerNode, enabled }
+// or GitLab project, group and instance runners, read from a GitLab instance (gitlab.com unless host says otherwise):
+//   { id, name, source: "gitlab", host: "https://gitlab.com", repos: ["group/project"], group: "platform/team", instance: true, label, slotsPerNode, enabled }
 
 // SSH destinations: alias, host name or user@host. Never starts with "-", so it can't be read as an ssh option.
 const HOST = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
@@ -39,6 +39,7 @@ export const GITLAB_HOST = "https://gitlab.com";
  * @property {string[]} hosts
  * @property {string[]} repos
  * @property {string} [group] a "gitlab" target's group path, whose runners are read too
+ * @property {boolean} [instance] a "gitlab" target's instance-wide runners (GET /api/v4/runners)
  * @property {string} [host] a "gitlab" target's instance, like https://gitlab.com
  * @property {string} label
  * @property {number | null} slotsPerNode
@@ -141,6 +142,8 @@ export function validateConfig(input) {
             .replace(/\/+$/, "") || GITLAB_HOST
         : "";
     const group = source === "gitlab" ? String(t.group ?? "").trim() : "";
+    // Instance-wide runners are opt-in; a string "true" is not a yes.
+    const instance = source === "gitlab" && t.instance === true;
     const out = {
       id: /^[A-Za-z0-9_-]{1,40}$/.test(t.id ?? "") && !seen.has(t.id) ? t.id : newTarget().id,
       // By code points, not UTF-16 units, so an emoji is one character and never split in half
@@ -149,7 +152,7 @@ export function validateConfig(input) {
       source,
       hosts,
       repos,
-      ...(source === "gitlab" ? { host, ...(group ? { group } : {}) } : {}),
+      ...(source === "gitlab" ? { host, ...(group ? { group } : {}), ...(instance ? { instance: true } : {}) } : {}),
       label: String(t.label ?? "").trim(),
       slotsPerNode:
         t.slotsPerNode === null || t.slotsPerNode === "" || t.slotsPerNode === undefined
@@ -162,9 +165,11 @@ export function validateConfig(input) {
     // Characters, not bytes (the Rust side counts chars too), and refused rather than cut.
     else if ([...out.name].length > 40) errors[`${i}.name`] = "Up to 40 characters.";
     if (source === "github" || source === "gitlab") {
-      if (!repos.length && !(source === "gitlab" && group))
+      if (!repos.length && !(source === "gitlab" && (group || instance)))
         errors[`${i}.repos`] =
-          source === "gitlab" ? "Add at least one repo or a group." : "Add at least one repo, like octo-org/app.";
+          source === "gitlab"
+            ? "Add at least one repo, a group or instance runners."
+            : "Add at least one repo, like octo-org/app.";
       else if (repos.length > MAX_REPOS) errors[`${i}.repos`] = `Up to ${MAX_REPOS} repos.`;
       else if (!repos.every(isValidRepo))
         errors[`${i}.repos`] =

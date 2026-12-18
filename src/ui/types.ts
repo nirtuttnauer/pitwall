@@ -393,6 +393,8 @@ export interface TargetConfig {
   repos?: string[];
   /** A "gitlab" target's group path (subgroups too); its runners are read as well. */
   group?: string;
+  /** A "gitlab" target's instance-wide runners (GET /api/v4/runners). */
+  instance?: boolean;
   /** A "gitlab" target's instance; empty means https://gitlab.com. */
   host?: string;
   label: string;

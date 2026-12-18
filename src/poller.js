@@ -837,7 +837,7 @@ export function createPoller({
     }
   }
 
-  // ---------- GitLab project runners and jobs ----------
+  // ---------- GitLab runners and jobs ----------
 
   /**
    * A GitLab job as the poller's Job. GitLab's list answer has no commit message, so the
@@ -922,8 +922,9 @@ export function createPoller({
   };
 
   /**
-   * A GitLab target: its group's and projects' runners, each a node with one bay (a runner runs
-   * one job at a time), and its projects' jobs, which the model's queue and bays then use.
+   * A GitLab target: its instance's, group's and projects' runners, each a node with one bay
+   * (a runner runs one job at a time), and its projects' jobs, which the model's queue and bays
+   * then use.
    * @param {Target} t
    * @param {import("./config.js").Target | undefined} conf
    * @returns {Promise<void>}
@@ -938,6 +939,7 @@ export function createPoller({
       }
       const host = (conf?.host || GITLAB_HOST).replace(/\/+$/, "");
       const group = String(conf?.group ?? "").trim();
+      const instance = conf?.instance === true;
       /**
        * @param {string} url
        * @returns {Promise<Response>}
@@ -960,7 +962,7 @@ export function createPoller({
       /** @type {{ name: string, error: string }[]} */
       const failed = [];
       /** @type {Map<number, any>} */
-      const byId = new Map(); // runner id -> runner, once, even if a group and a project both list it
+      const byId = new Map(); // runner id -> runner, once, even if the instance, a group and a project all list it
       /**
        * @param {string} name
        * @param {string} url
@@ -982,7 +984,10 @@ export function createPoller({
           });
         }
       };
-      const sources = t.repos.length + (group ? 1 : 0);
+      const sources = t.repos.length + (group ? 1 : 0) + (instance ? 1 : 0);
+      // The instance's runners first: they are the broadest list, so its answer names a runner
+      // listed by a group or a project too.
+      if (instance) await addRunners("instance", `${host}/api/v4/runners?per_page=100`);
       if (group)
         await addRunners(`group ${group}`, `${host}/api/v4/groups/${encodeURIComponent(group)}/runners?per_page=100`);
       await limit(t.repos, 3, (r) => {
@@ -992,7 +997,7 @@ export function createPoller({
       if (failed.length === sources) {
         Object.assign(t, {
           ok: false,
-          error: failed[0]?.error ?? "No GitLab project or group answered.",
+          error: failed[0]?.error ?? "No GitLab runner source answered.",
           checkedAt: now(),
         });
         return;
