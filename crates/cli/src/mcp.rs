@@ -53,6 +53,11 @@ fn graph_args() -> Value {
         "target": { "type": "string", "description": "Only this target: its id or name (from `status`)." },
     }, "additionalProperties": false })
 }
+fn fleet_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "file": { "type": "string", "description": "Path to a fleet file: {\"targets\":[{\"id\":\"pi\",\"repos\":[\"acme/web\"]}]}." },
+    }, "required": ["file"], "additionalProperties": false })
+}
 fn log_args() -> Value {
     json!({ "type": "object", "properties": {
         "job_id": { "type": "integer", "description": "From `jobs`, `queue` or `pull_requests`." },
@@ -88,6 +93,8 @@ const TOOLS: &[Tool] = &[
         description: "Each target's nodes with CPU and memory use, and their runner bays: which are busy, with which repo and job, for how long, and how long that job usually takes." },
     Tool { name: "runner_graph", title: "Runner graph", write: false, schema: graph_args,
         description: "One graph of every runner Pitwall knows about: each target (up or down, with its error), its nodes and bays, and on each bay the job it runs (id, repo, name, branch, status, start) or the runner pod starting, or nothing (free). A stable document (v, at, targets) for agents; `target` limits it to one target." },
+    Tool { name: "fleet_plan", title: "Plan a fleet file", write: false, schema: fleet_args,
+        description: "Compare a desired-state fleet file (each target's repos) with what the targets serve now: per target the repos to add and to remove, and the ones already there. Read-only; nothing is applied." },
     Tool { name: "repos", title: "Repos with runners", write: false, schema: no_args,
         description: "The repos the targets serve: recent job counts, pass rate, typical wait and run time, and their latest job." },
     Tool { name: "pull_requests", title: "Pull request runs", write: false, schema: no_args,
@@ -270,6 +277,10 @@ impl Server {
             }
             "runners" => return Ok(ops::runners(&p.snapshot())),
             "runner_graph" => return ops::graph(&p.snapshot(), args["target"].as_str()),
+            "fleet_plan" => {
+                let file = args["file"].as_str().ok_or("file is required.")?;
+                return p.fleet_plan(std::path::Path::new(file));
+            }
             "repos" => return Ok(ops::repos(&p.snapshot())),
             "pull_requests" => return Ok(ops::prs(&p.snapshot())),
             "machine_health" => return Ok(ops::health(&p.snapshot())),
@@ -392,7 +403,11 @@ mod tests {
     #[test]
     fn every_read_tool_answers_on_the_demo() {
         let mut s = server(true);
-        for t in TOOLS.iter().filter(|t| !t.write && t.name != "job_log") {
+        // fleet_plan needs a file on disk; it has its own test below.
+        for t in TOOLS
+            .iter()
+            .filter(|t| !t.write && !matches!(t.name, "job_log" | "fleet_plan"))
+        {
             let args = if t.name == "push_eta" {
                 json!({ "repo": "webshop" })
             } else {
@@ -434,6 +449,38 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("nope"));
+    }
+
+    #[test]
+    fn the_fleet_plan_tool_reads_a_file() {
+        let mut s = server(false);
+        let dir = std::env::temp_dir().join(format!("pitwall-mcp-fleet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fleet.json");
+        std::fs::write(
+            &file,
+            r#"{"targets":[{"id":"garage","repos":["acme/api","acme/new"]}]}"#,
+        )
+        .unwrap();
+        let r = call(
+            &mut s,
+            "fleet_plan",
+            json!({ "file": file.display().to_string() }),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let plan = &r["result"]["structuredContent"];
+        assert_eq!(plan["v"], 1);
+        assert_eq!(plan["targets"][0]["id"], "demo");
+        assert_eq!(plan["targets"][0]["name"], "garage");
+        assert_eq!(plan["targets"][0]["add"], json!(["acme/new"]));
+        assert_eq!(plan["add"], 1);
+        let r = call(
+            &mut s,
+            "fleet_plan",
+            json!({ "file": dir.join("nope.json").display().to_string() }),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -19,6 +19,12 @@ Everything since 0.2.0. The first release published on GitHub.
   runner pod or free - across ARC over SSH, plain GitHub runners and this machine.
   `--target <id>` limits it to one target, and `--json` (and the MCP `runner_graph` tool)
   returns the stable document `{ v: 1, at, targets: [...] }` that agents and plugins query.
+- **A fleet plan, from one file.** `pitwall fleet plan <file>` reads a desired-state file
+  (`{"targets":[{"id":"pi","repos":["acme/web"]}]}`), compares each target's repos with what
+  it serves now, and shows what would be added (`+`) or removed (`-`) per target, plus the
+  unchanged ones. Targets not in the file are left alone; an unknown target or a bad repo is
+  an error. `--json` is the plan document (`{ v: 1, at, targets, add, remove }`), also as the
+  MCP `fleet_plan` tool. Nothing is applied yet.
 - **This machine as a runner, in one step.** **Settings › This machine as a runner** registers
   the computer Pitwall runs on as a self-hosted GitHub Actions runner: it downloads GitHub's
   runner for this OS and CPU, checks it against GitHub's published SHA-256, registers it with

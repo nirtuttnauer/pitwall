@@ -48,6 +48,8 @@ PLAN
       --brief               one line, for scripts and git hooks
       --install-hook        add a git pre-push hook here that prints that line on each push
                             (it never blocks a push)
+  fleet plan <file>         Compare a desired-state file with your targets: the repos to
+                            add and remove on each (nothing is changed)
 
 CHANGE (asks first; --yes to skip, needed when not at a terminal)
   rerun <job-id>            Rerun a finished job
@@ -320,6 +322,24 @@ fn run(args: Args) -> Result<(), String> {
             )?,
             text::log,
         ),
+        "fleet" => {
+            let file = match cmd.get(1) {
+                Some(&"plan") => cmd
+                    .get(2)
+                    .ok_or("fleet plan needs a file: pitwall fleet plan <file>")?,
+                Some(other) => {
+                    return Err(format!(
+                        "Unknown fleet command {other:?}: for now it's `fleet plan <file>`."
+                    ))
+                }
+                None => {
+                    return Err(
+                        "fleet plan <file>: compare a desired-state file with your targets".into(),
+                    )
+                }
+            };
+            (p.fleet_plan(std::path::Path::new(file))?, text::fleet_plan)
+        }
         "rerun" | "rerun-failed" | "cancel" | "repo" => {
             let change = match first {
                 "rerun" => p.check_rerun_job(id_arg(args.command.get(1), "job id")?)?,

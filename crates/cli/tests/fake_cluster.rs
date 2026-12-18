@@ -262,6 +262,44 @@ fn reads_the_cluster_and_github() {
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("No target"));
 
+    // A fleet file: what the target should serve, against what it does.
+    let fleet = f.dir.join("fleet.json");
+    std::fs::write(
+        &fleet,
+        json!({ "targets": [{ "id": "Pi", "repos": ["acme/app", "acme/web"] }] }).to_string(),
+    )
+    .unwrap();
+    let fleet = fleet.to_str().unwrap();
+    let plan = f.json(&["fleet", "plan", fleet]);
+    assert_eq!(plan["v"], 1);
+    assert_eq!(plan["targets"][0]["id"], "pi");
+    assert_eq!(plan["targets"][0]["name"], "Pi");
+    assert_eq!(plan["targets"][0]["add"], json!(["acme/web"]));
+    assert_eq!(plan["targets"][0]["remove"], json!([]));
+    assert_eq!(plan["targets"][0]["same"], json!(["acme/app"]));
+    assert_eq!(plan["add"], 1);
+    assert_eq!(plan["remove"], 0);
+    let plan_text = String::from_utf8(f.run(&["fleet", "plan", fleet]).stdout).unwrap();
+    assert!(
+        plan_text.contains("pi (Pi)")
+            && plan_text.contains("+ acme/web")
+            && plan_text.contains("= 1 unchanged")
+            && plan_text.contains("1 target, 1 to add, 0 to remove"),
+        "{plan_text}"
+    );
+    let bad_fleet = f.dir.join("bad-fleet.json");
+    std::fs::write(
+        &bad_fleet,
+        r#"{"targets":[{"id":"nope","repos":["acme/app"]}]}"#,
+    )
+    .unwrap();
+    let bad = f.run(&["fleet", "plan", bad_fleet.to_str().unwrap()]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("No target"));
+    let bad = f.run(&["fleet", "plan", "no-such-file.json"]);
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("Couldn't read the fleet file"));
+
     let text = String::from_utf8(f.run(&["status"]).stdout).unwrap();
     assert!(text.contains("Pi") && text.contains("1 queued"), "{text}");
     let tree = String::from_utf8(f.run(&["graph"]).stdout).unwrap();
@@ -387,7 +425,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "pitwall");
-    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 10);
+    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 11);
     assert_eq!(
         r[2]["result"]["structuredContent"]["targets"][0]["ok"],
         true
@@ -407,7 +445,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 15);
+    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 16);
     assert_eq!(by_id(2)["result"]["isError"], false, "{}", by_id(2));
     assert_eq!(f.posts(), "POST repos/acme/app/actions/jobs/1001/rerun\n");
     assert_eq!(by_id(3)["result"]["isError"], false, "{}", by_id(3));

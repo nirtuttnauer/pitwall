@@ -406,6 +406,39 @@ fn bay_tree(b: &Value, at: i64) -> String {
     "· free".into()
 }
 
+/// A fleet plan: each target, the repos to add (+) and remove (-), and how many stay.
+pub fn fleet_plan(v: &Value) -> String {
+    if n(&v["add"]) == 0 && n(&v["remove"]) == 0 {
+        return "Nothing to do.\n".into();
+    }
+    let mut out = String::new();
+    for t in v["targets"].as_array().into_iter().flatten() {
+        let _ = writeln!(out, "{} ({})", s(&t["id"]), s(&t["name"]));
+        let add = t["add"].as_array().cloned().unwrap_or_default();
+        let remove = t["remove"].as_array().cloned().unwrap_or_default();
+        for r in &add {
+            let _ = writeln!(out, "  + {}", s(r));
+        }
+        for r in &remove {
+            let _ = writeln!(out, "  - {}", s(r));
+        }
+        // A target with nothing to change stays at its header.
+        let same = t["same"].as_array().map_or(0, Vec::len);
+        if (!add.is_empty() || !remove.is_empty()) && same > 0 {
+            let _ = writeln!(out, "  = {same} unchanged");
+        }
+    }
+    let targets = v["targets"].as_array().map_or(0, Vec::len);
+    let _ = writeln!(
+        out,
+        "{targets} target{}, {} to add, {} to remove",
+        if targets == 1 { "" } else { "s" },
+        n(&v["add"]),
+        n(&v["remove"])
+    );
+    out
+}
+
 pub fn repos(v: &Value) -> String {
     let mut rows = vec![vec![
         "REPO".into(),

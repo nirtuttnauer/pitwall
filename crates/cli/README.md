@@ -28,6 +28,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall jobs [--status S] [--repo R] [--author A] [--limit N]` | Recent jobs, running and queued first. `S` is `all`, `active`, `running`, `queued`, `failed`, `passed` or `cancelled`; `A` is `all`, `human`, `bot` or `agent` (AI coding agents). Each job says who is behind it |
 | `pitwall runners` | Each node's CPU and memory, and its bays: which repo and job, for how long, and how long that job usually takes |
 | `pitwall graph [--target <id>]` | Every runner as one tree: each target (up or down), its nodes, and each bay's job (repo, name, for how long), starting runner pod or free. `--json` is the stable document (`v`, `at`, `targets`) agents query |
+| `pitwall fleet plan <file>` | Compare a desired-state file (`{"targets":[{"id":"pi","repos":["acme/web"]}]}`) with what each target serves now: the repos to add (`+`) and remove (`-`), and the unchanged ones. Nothing is changed; `--json` is the plan document |
 | `pitwall repos` | The repos with runners: pass rate, typical wait and run time, latest job |
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
@@ -57,6 +58,20 @@ $ pitwall --demo status
 
 Last 6 hours: 28 jobs, 5 failed, 77% passed · wait p50 2m 48s (p90 3m 52s) · run p50 9m 34s · bays busy 7%
 ```
+
+### How `fleet plan` reads a file
+
+A fleet file is the desired state, one entry per target:
+
+```json
+{ "targets": [ { "id": "pi", "repos": ["acme/web", "acme/api"] } ] }
+```
+
+`id` is a target's id or name, and `repos` is owner/name. Each target's served repos come
+from the last poll (the same ones `repos` lists), so the plan is what would be added and
+removed if this were applied. Targets not in the file are left alone, and an unknown target
+is an error listing the known ones. Nothing is applied; `--json` is
+`{ v, at, targets, add, remove }`.
 
 ### How `eta` predicts a push
 
@@ -116,6 +131,7 @@ config isn't the desktop app's, add `"env": { "PITWALL_CONFIG": "/path/to/config
 | `jobs` | | Recent jobs; filter by `status`, `repo`, `limit` |
 | `runners` | | Nodes and their bays |
 | `runner_graph` | | Every runner as one stable document (`v`, `at`, `targets`), or one target's (`target`) |
+| `fleet_plan` | | A fleet file's plan: per target, the repos to add and remove, and the unchanged ones (`file`) |
 | `repos` | | Repos with runners and how they're doing |
 | `pull_requests` | | PRs' runs, with failing jobs and steps |
 | `machine_health` | | The hosts' vitals and nodes' use |

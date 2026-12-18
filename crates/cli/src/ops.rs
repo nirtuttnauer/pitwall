@@ -11,6 +11,7 @@ use pitwall_core::poller::{HistoryRecord, Poller, Settings, State};
 use pitwall_core::{demo, gh, logs, now_ms, repos};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -571,6 +572,172 @@ fn graph_bay(b: &model::Bay) -> Value {
         "job": job,
         "pod": b.pod.as_ref().map(|p| p.name.clone()),
     })
+}
+
+// ---------------------------------------------------------------------------------------
+// Planning: what a desired-state file would change, without changing anything.
+
+/// One target from a fleet file: which target (id or name), and the repos it should serve.
+struct FleetTarget {
+    id: String,
+    repos: Vec<String>,
+}
+
+/// Read a fleet file: `{"targets":[{"id":"pi","repos":["acme/web","acme/api"]}]}`. Each id is
+/// a target's id or name; each repo is owner/name.
+fn read_fleet(file: &Path) -> Result<Vec<FleetTarget>, String> {
+    let text = std::fs::read_to_string(file)
+        .map_err(|e| format!("Couldn't read the fleet file {}: {e}", file.display()))?;
+    let doc: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("The fleet file {} isn't valid JSON: {e}", file.display()))?;
+    let targets = doc
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            format!(
+                "The fleet file {} needs a \"targets\" list: {{\"targets\":[{{\"id\":\"pi\",\"repos\":[\"acme/web\"]}}]}}.",
+                file.display()
+            )
+        })?;
+    let mut out = Vec::new();
+    for (i, t) in targets.iter().enumerate() {
+        let id = t
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "Target {} in {} needs an id: the target's id or name.",
+                    i + 1,
+                    file.display()
+                )
+            })?;
+        let repos = t.get("repos").and_then(Value::as_array).ok_or_else(|| {
+            format!(
+                "Target {id:?} in {} needs a \"repos\" list of owner/name.",
+                file.display()
+            )
+        })?;
+        let mut wanted = Vec::new();
+        for r in repos {
+            let r = r.as_str().ok_or_else(|| {
+                format!("Target {id:?}: each repo is a string, like \"acme/web\".")
+            })?;
+            if !valid_repo(r) {
+                return Err(format!(
+                    "Target {id:?}: {r:?} isn't a repo. Give it as owner/name, like acme/web."
+                ));
+            }
+            wanted.push(r.to_string());
+        }
+        out.push(FleetTarget {
+            id: id.to_string(),
+            repos: wanted,
+        });
+    }
+    Ok(out)
+}
+
+/// Repos as a set keyed by lowercase (GitHub names ignore case), keeping the first spelling.
+fn repo_set(repos: impl IntoIterator<Item = String>) -> BTreeMap<String, String> {
+    let mut set = BTreeMap::new();
+    for r in repos {
+        set.entry(r.to_lowercase()).or_insert(r);
+    }
+    set
+}
+
+/// The repos one target serves, from the last poll: the state's repo entries whose target
+/// ids include it.
+fn served_repos(s: &Snapshot, target_id: &str) -> Vec<String> {
+    s.state
+        .repos
+        .iter()
+        .filter(|r| r.target_ids.iter().any(|id| id == target_id))
+        .map(|r| r.full())
+        .collect()
+}
+
+/// The plan a fleet file implies against what the targets serve now: per target the repos to
+/// add and remove, and the ones already there. Targets not in the file are left alone.
+fn plan_fleet(s: &Snapshot, config: &Config, file: &Path) -> Result<Value, String> {
+    let wanted = read_fleet(file)?;
+    // Everything we know as a target: the config's (enabled or not) and what was polled
+    // (the demo has no config, only state).
+    let mut known: Vec<(String, String)> = config
+        .targets
+        .iter()
+        .map(|t| (t.id.clone(), t.name.clone()))
+        .collect();
+    for t in &s.state.targets {
+        if !known.iter().any(|(id, _)| *id == t.id) {
+            known.push((t.id.clone(), t.name.clone()));
+        }
+    }
+    let known_text = || {
+        let names: Vec<String> = known
+            .iter()
+            .map(|(id, name)| format!("{id} ({name})"))
+            .collect();
+        if names.is_empty() {
+            "none".to_string()
+        } else {
+            names.join(", ")
+        }
+    };
+    let mut planned: Vec<(&str, &str, BTreeMap<String, String>)> = Vec::new();
+    for t in &wanted {
+        let (id, name) = known
+            .iter()
+            .find(|(id, name)| *id == t.id || *name == t.id)
+            .map(|(id, name)| (id.as_str(), name.as_str()))
+            .ok_or_else(|| format!("No target {:?}. Known targets: {}.", t.id, known_text()))?;
+        if planned.iter().any(|(other, _, _)| *other == id) {
+            return Err(format!(
+                "Target {id:?} is in the fleet file more than once."
+            ));
+        }
+        planned.push((id, name, repo_set(t.repos.clone())));
+    }
+    let mut targets = Vec::new();
+    let (mut adds, mut removes) = (0, 0);
+    for (id, name, wanted) in planned {
+        let served = repo_set(served_repos(s, id));
+        let add: Vec<String> = wanted
+            .iter()
+            .filter(|(k, _)| !served.contains_key(*k))
+            .map(|(_, r)| r.clone())
+            .collect();
+        let remove: Vec<String> = served
+            .iter()
+            .filter(|(k, _)| !wanted.contains_key(*k))
+            .map(|(_, r)| r.clone())
+            .collect();
+        let same: Vec<String> = wanted
+            .iter()
+            .filter(|(k, _)| served.contains_key(*k))
+            .map(|(_, r)| r.clone())
+            .collect();
+        adds += add.len();
+        removes += remove.len();
+        targets.push(json!({
+            "id": id,
+            "name": name,
+            "add": add,
+            "remove": remove,
+            "same": same,
+        }));
+    }
+    Ok(json!({ "v": 1, "at": s.now, "targets": targets, "add": adds, "remove": removes }))
+}
+
+impl Pitwall {
+    /// The plan a fleet file implies, against what the targets serve now. Nothing is applied.
+    pub fn fleet_plan(&mut self, file: &Path) -> Result<Value, String> {
+        let snap = self.snapshot();
+        plan_fleet(&snap, &self.config, file)
+    }
 }
 
 /// The repos the targets serve, with their latest job and how they've been doing.
@@ -1241,5 +1408,110 @@ mod tests {
         assert_eq!(log["lines"], 3);
         assert_eq!(log["log"].as_str().unwrap().lines().count(), 3);
         assert!(p.log(1, 3).is_err());
+    }
+
+    fn fleet_file(name: &str, body: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pitwall-fleet-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("fleet.json");
+        std::fs::write(&path, body).unwrap();
+        path
+    }
+
+    fn cleanup(path: &std::path::Path) {
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn the_demo_fleet_plan_adds_and_removes() {
+        let mut p = Pitwall::demo();
+        let path = fleet_file(
+            "plan",
+            r#"{"targets":[{"id":"garage","repos":["acme/api","acme/new"]}]}"#,
+        );
+        let plan = p.fleet_plan(&path).unwrap();
+        assert_eq!(plan["v"], 1);
+        assert!(plan["at"].is_i64());
+        let t = &plan["targets"][0];
+        assert_eq!(t["id"], "demo");
+        assert_eq!(t["name"], "garage");
+        assert_eq!(t["add"], json!(["acme/new"]));
+        assert_eq!(t["remove"], json!(["acme/docs", "acme/webshop"]));
+        assert_eq!(t["same"], json!(["acme/api"]));
+        assert_eq!(plan["add"], 1);
+        assert_eq!(plan["remove"], 2);
+        assert_eq!(
+            crate::text::fleet_plan(&plan),
+            "demo (garage)\n  + acme/new\n  - acme/docs\n  - acme/webshop\n  = 1 unchanged\n\
+             1 target, 1 to add, 2 to remove\n"
+        );
+        cleanup(&path);
+        // By id too, and an empty list means the target should serve nothing.
+        let path = fleet_file("by-id", r#"{"targets":[{"id":"demo","repos":[]}]}"#);
+        let plan = p.fleet_plan(&path).unwrap();
+        assert_eq!(plan["add"], 0);
+        assert_eq!(plan["remove"], 3);
+        assert!(crate::text::fleet_plan(&plan).contains("0 to add, 3 to remove"));
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_fleet_plan_with_no_changes_says_nothing_to_do() {
+        let mut p = Pitwall::demo();
+        let path = fleet_file(
+            "same",
+            r#"{"targets":[{"id":"demo","repos":["acme/webshop","acme/api","acme/docs"]}]}"#,
+        );
+        let plan = p.fleet_plan(&path).unwrap();
+        assert_eq!(plan["add"], 0);
+        assert_eq!(plan["remove"], 0);
+        assert_eq!(plan["targets"][0]["same"].as_array().unwrap().len(), 3);
+        assert_eq!(crate::text::fleet_plan(&plan), "Nothing to do.\n");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn a_bad_fleet_file_says_why() {
+        let mut p = Pitwall::demo();
+        let missing = std::env::temp_dir().join("pitwall-fleet-missing/nope.json");
+        let e = p.fleet_plan(&missing).unwrap_err();
+        assert!(e.contains("Couldn't read the fleet file"), "{e}");
+
+        for (name, body, why) in [
+            ("bad-json", "{nope", "isn't valid JSON"),
+            (
+                "unknown",
+                r#"{"targets":[{"id":"nope","repos":["acme/web"]}]}"#,
+                "No target \"nope\"",
+            ),
+            (
+                "bad-repo",
+                r#"{"targets":[{"id":"demo","repos":["acme"]}]}"#,
+                "owner/name",
+            ),
+            (
+                "twice",
+                r#"{"targets":[{"id":"demo","repos":[]},{"id":"garage","repos":[]}]}"#,
+                "more than once",
+            ),
+            ("shape", r#"{"targets":[{"repos":[]}]}"#, "needs an id"),
+            (
+                "no-repos",
+                r#"{"targets":[{"id":"demo"}]}"#,
+                "needs a \"repos\" list",
+            ),
+        ] {
+            let path = fleet_file(name, body);
+            let e = p.fleet_plan(&path).unwrap_err();
+            assert!(e.contains(why), "{name}: {e}");
+            cleanup(&path);
+        }
+        let path = fleet_file(
+            "known",
+            r#"{"targets":[{"id":"nope","repos":["acme/web"]}]}"#,
+        );
+        let e = p.fleet_plan(&path).unwrap_err();
+        assert!(e.contains("demo (garage)"), "{e}");
+        cleanup(&path);
     }
 }
