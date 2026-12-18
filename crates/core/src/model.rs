@@ -1614,6 +1614,18 @@ mod tests {
                 assert!((got - want).abs() < 1e-6, "{key}: {got} vs {want}");
             }
         }
+        let queue_job: Vec<u64> = m
+            .targets
+            .iter()
+            .flat_map(|t| t.queue.iter().map(|q| q.job.job.id))
+            .collect();
+        let want_job: Vec<u64> = e["queueJob"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_u64().unwrap())
+            .collect();
+        assert_eq!(queue_job, want_job);
         let queue_since: Vec<Option<i64>> = m
             .targets
             .iter()

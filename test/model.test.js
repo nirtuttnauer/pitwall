@@ -524,6 +524,7 @@ test("the model summary matches the shared fixture", () => {
         started: m.metrics.started,
         waiting: m.metrics.waiting,
       },
+      queueJob: m.targets.flatMap((T) => T.queue.map((q) => q.job.id)),
       queueRun: m.targets.flatMap((T) => T.queue.map((q) => q.runMs)),
       queueSince: m.targets.flatMap((T) => T.queue.map((q) => q.since ?? null)),
       queue: m.targets.flatMap((T) =>

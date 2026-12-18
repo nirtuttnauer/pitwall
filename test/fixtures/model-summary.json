@@ -234,7 +234,8 @@
     "queueSince": [1796990280000],
     "holdingFlags": [[true, true]],
     "waitingContents": [["r-3", "web", 1796989800000]],
-    "lastInfo": [["test", "running"]]
+    "lastInfo": [["test", "running"]],
+    "queueJob": [4]
   },
   "jobs": {
     "acme/web": [
