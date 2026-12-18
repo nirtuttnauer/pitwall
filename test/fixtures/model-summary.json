@@ -254,7 +254,8 @@
     "lastInfo": [["test", "running"]],
     "queueJob": [4],
     "targetCpu": [[1200, null], [null, null]],
-    "targetRequests": [[["acme/web", 1200, 2147483648]], []]
+    "targetRequests": [[["acme/web", 1200, 2147483648]], []],
+    "targetPods": [[["r-1", "Running", "n1"], ["r-2", "Running", "n2"], ["r-3", "Pending", null]], []]
   },
   "jobs": {
     "acme/web": [

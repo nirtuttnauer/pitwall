@@ -1297,6 +1297,36 @@ mod tests {
             })
             .collect();
         assert_eq!(reqs, want_reqs);
+        let pods: Vec<Vec<(String, String, Option<String>)>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.target
+                    .pods
+                    .iter()
+                    .map(|p| (p.name.clone(), p.phase.clone(), p.node.clone()))
+                    .collect()
+            })
+            .collect();
+        let want_pods: Vec<Vec<(String, String, Option<String>)>> = e["targetPods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| {
+                        (
+                            p[0].as_str().unwrap().to_string(),
+                            p[1].as_str().unwrap().to_string(),
+                            p[2].as_str().map(String::from),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(pods, want_pods);
         assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
             e["targetSlots"]
