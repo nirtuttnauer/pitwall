@@ -175,7 +175,16 @@ import { bestRun } from "./ghost.js";
  * A target as the poller sends it (see Target in src/ui/types.ts).
  * @typedef {Object} Target
  * @property {string} id
+ * @property {string} name
+ * @property {string} [source]
+ * @property {string} [label]
+ * @property {string[]} [hosts]
  * @property {boolean} [ok]
+ * @property {string | null} [error]
+ * @property {number} [checkedAt]
+ * @property {number | null} [lastOkAt]
+ * @property {number | null} [askedAt]
+ * @property {string | null} [host]
  * @property {RawNode[]} nodes
  * @property {Pod[]} pods
  * @property {Vitals | null} [vitals]
