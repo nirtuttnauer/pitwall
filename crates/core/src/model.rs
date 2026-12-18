@@ -1201,6 +1201,36 @@ mod tests {
             vec![e["targetRunning"][0].as_u64().unwrap() as usize]
         );
         assert_eq!(m.active_repos.len(), want("activeRepos"));
+        let nodes: Vec<Vec<(String, usize, usize, bool)>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.nodes
+                    .iter()
+                    .map(|n| (n.node.name.clone(), n.slots, n.busy, n.node.ready))
+                    .collect()
+            })
+            .collect();
+        let want_nodes: Vec<Vec<(String, usize, usize, bool)>> = e["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| {
+                        (
+                            n[0].as_str().unwrap().to_string(),
+                            n[1].as_u64().unwrap() as usize,
+                            n[2].as_u64().unwrap() as usize,
+                            n[3].as_bool().unwrap(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(nodes, want_nodes);
         assert_eq!(
             m.quiet_repos
                 .iter()

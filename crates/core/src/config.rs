@@ -142,13 +142,20 @@ pub fn validate(config: &Config) -> Result<(), String> {
             if !t.hosts.is_empty() {
                 return Err(format!("{}: a {kind} target has no SSH hosts.", t.name));
             }
-            if t.is_github() && (t.repos.is_empty() || t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r))) {
+            if t.is_github()
+                && (t.repos.is_empty()
+                    || t.repos.len() > 50
+                    || !t.repos.iter().all(|r| valid_repo(r)))
+            {
                 return Err(format!("{}: repos must be 1–50 owner/name pairs.", t.name));
             }
             if t.is_gitlab() {
                 let group = t.group.trim();
                 if t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r)) {
-                    return Err(format!("{}: repos must be up to 50 owner/name pairs.", t.name));
+                    return Err(format!(
+                        "{}: repos must be up to 50 owner/name pairs.",
+                        t.name
+                    ));
                 }
                 if t.repos.is_empty() && group.is_empty() && !t.instance {
                     return Err(format!(
@@ -361,10 +368,15 @@ mod tests {
         assert!(validate(&parse_from(no_repos, r#","instance":false"#)).is_err());
         let c = parse_from(no_repos, r#","instance":true"#);
         assert!(c.targets[0].instance);
-        assert!(serde_json::to_string(&c).unwrap().contains(r#""instance":true"#));
+        assert!(serde_json::to_string(&c)
+            .unwrap()
+            .contains(r#""instance":true"#));
         let c = parse_from(no_repos, "");
         assert!(!c.targets[0].instance, "a missing field is false");
-        assert!(!serde_json::to_string(&c).unwrap().contains(r#""instance""#), "false is left out");
+        assert!(
+            !serde_json::to_string(&c).unwrap().contains(r#""instance""#),
+            "false is left out"
+        );
         // A group alone is enough; its path is checked like a repo name.
         assert!(validate(&parse_from(no_repos, r#","group":"platform/team""#)).is_ok());
         assert!(validate(&parse_from(no_repos, ",\"group\":\" platform \"")).is_ok());
@@ -383,13 +395,11 @@ mod tests {
             );
         }
         // The host rules are the same with a group.
-        assert!(
-            validate(&parse_from(
-                no_repos,
-                r#","group":"platform","host":"http://gitlab.com""#
-            ))
-            .is_err()
-        );
+        assert!(validate(&parse_from(
+            no_repos,
+            r#","group":"platform","host":"http://gitlab.com""#
+        ))
+        .is_err());
         // Subgroups are not supported as projects yet: one slash, group/project.
         assert!(validate(&parse_from(no_repos, r#","repos":["group/sub/project"]"#)).is_err());
         let many = format!(

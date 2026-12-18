@@ -828,24 +828,28 @@ impl GitLab {
     /// The instance's runners, as (id, node) pairs: every runner the token can see. Listing
     /// them instance-wide may need an admin token.
     fn instance_runners(&self, host: &str, token: &str) -> Result<Vec<(u64, Node)>, String> {
-        let url = format!(
-            "{}/api/v4/runners?per_page=100",
-            host.trim_end_matches('/')
-        );
+        let url = format!("{}/api/v4/runners?per_page=100", host.trim_end_matches('/'));
         Ok(runners_from_gitlab(&self.get(&url, "instance", token)?))
     }
 
     /// A group's runners, as (id, node) pairs. Subgroups are part of the path, encoded like a
     /// project's.
-    fn group_runners(&self, host: &str, group: &str, token: &str) -> Result<Vec<(u64, Node)>, String> {
+    fn group_runners(
+        &self,
+        host: &str,
+        group: &str,
+        token: &str,
+    ) -> Result<Vec<(u64, Node)>, String> {
         let url = format!(
             "{}/api/v4/groups/{}/runners?per_page=100",
             host.trim_end_matches('/'),
             encode_project(group)
         );
-        Ok(runners_from_gitlab(
-            &self.get(&url, &format!("group {group}"), token)?,
-        ))
+        Ok(runners_from_gitlab(&self.get(
+            &url,
+            &format!("group {group}"),
+            token,
+        )?))
     }
 
     /// A project's jobs, newest first.
@@ -2489,10 +2493,7 @@ mod tests {
 
     #[test]
     fn every_gitlab_runner_source_failing_is_an_error() {
-        let (base, server) = serve(vec![
-            (500, vec![], "{}".into()),
-            (500, vec![], "{}".into()),
-        ]);
+        let (base, server) = serve(vec![(500, vec![], "{}".into()), (500, vec![], "{}".into())]);
         let mut t = gitlab_target(&base, &["group/app"]);
         t.instance = true;
         let mut p = gitlab_poller(t, "t", "http://127.0.0.1:1");
@@ -2519,7 +2520,8 @@ mod tests {
         ])
         .to_string();
         let app_jobs = json!([gitlab_job(1, json!({}))]).to_string();
-        let web_jobs = json!([gitlab_job(2, json!({"created_at": "2026-01-10T12:00:00Z"}))]).to_string();
+        let web_jobs =
+            json!([gitlab_job(2, json!({"created_at": "2026-01-10T12:00:00Z"}))]).to_string();
         let (gl, gl_server) = serve(vec![
             (200, vec![], group_body),
             (200, vec![], projects_body),
@@ -2534,7 +2536,11 @@ mod tests {
         p.poll_targets();
         p.poll_github();
         let gl_seen = gl_server.join().unwrap();
-        assert_eq!(gl_seen.len(), 4, "the group's runners and projects, then two projects' jobs");
+        assert_eq!(
+            gl_seen.len(),
+            4,
+            "the group's runners and projects, then two projects' jobs"
+        );
         assert!(
             gl_seen[1].starts_with(
                 "GET /api/v4/groups/platform%2Fteam/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true "
@@ -2577,7 +2583,11 @@ mod tests {
             answers.push((200, vec![], json!([gitlab_job(i, json!({}))]).to_string()));
         }
         let (gl, server) = serve(answers);
-        let mut p = gitlab_poller(gitlab_group(&gl, "platform", &[]), "t", "http://127.0.0.1:1");
+        let mut p = gitlab_poller(
+            gitlab_group(&gl, "platform", &[]),
+            "t",
+            "http://127.0.0.1:1",
+        );
         p.poll_targets();
         p.poll_github();
         let state = p.state.lock().unwrap();
@@ -2637,7 +2647,8 @@ mod tests {
 
     #[test]
     fn a_failing_gitlab_group_projects_call_keeps_the_projects_jobs() {
-        let group_runners = json!([{"id": 9, "description": "group-9", "online": true}]).to_string();
+        let group_runners =
+            json!([{"id": 9, "description": "group-9", "online": true}]).to_string();
         let project_runners =
             json!([{"id": 1, "description": "app-1", "online": true}]).to_string();
         let jobs_body = json!([gitlab_job(1, json!({}))]).to_string();
@@ -2682,7 +2693,11 @@ mod tests {
             (500, vec![], "{}".into()),
             (500, vec![], "{}".into()),
         ]);
-        let mut p = gitlab_poller(gitlab_group(&gl, "platform", &[]), "t", "http://127.0.0.1:1");
+        let mut p = gitlab_poller(
+            gitlab_group(&gl, "platform", &[]),
+            "t",
+            "http://127.0.0.1:1",
+        );
         p.poll_targets();
         p.poll_github();
         assert_eq!(p.state.lock().unwrap().jobs["platform/app"].len(), 1);
@@ -2721,7 +2736,11 @@ mod tests {
             (200, vec![], app_jobs),
             (500, vec![], "{}".into()),
         ]);
-        let mut p = gitlab_poller(gitlab_group(&gl, "platform", &[]), "t", "http://127.0.0.1:1");
+        let mut p = gitlab_poller(
+            gitlab_group(&gl, "platform", &[]),
+            "t",
+            "http://127.0.0.1:1",
+        );
         p.poll_targets();
         p.poll_github();
         let state = p.state.lock().unwrap();
@@ -2845,15 +2864,18 @@ mod tests {
     #[test]
     fn gitlab_jobs_become_the_pollers_jobs() {
         let jobs_body = json!([
-            gitlab_job(1, json!({"status": "running", "name": "rspec", "stage": "test", "ref": "feature/x"})),
-            gitlab_job(2, json!({"status": "pending", "ref": "refs/merge-requests/12/head",
-                "created_at": "2026-01-10T11:05:00Z", "started_at": null}))
+            gitlab_job(
+                1,
+                json!({"status": "running", "name": "rspec", "stage": "test", "ref": "feature/x"})
+            ),
+            gitlab_job(
+                2,
+                json!({"status": "pending", "ref": "refs/merge-requests/12/head",
+                "created_at": "2026-01-10T11:05:00Z", "started_at": null})
+            )
         ])
         .to_string();
-        let (base, server) = serve(vec![
-            (200, vec![], "[]".into()),
-            (200, vec![], jobs_body),
-        ]);
+        let (base, server) = serve(vec![(200, vec![], "[]".into()), (200, vec![], jobs_body)]);
         let mut p = gitlab_poller(
             gitlab_target(&base, &["group/app"]),
             "gl-token",
@@ -2926,10 +2948,7 @@ mod tests {
             }))
         ])
         .to_string();
-        let (base, server) = serve(vec![
-            (200, vec![], "[]".into()),
-            (200, vec![], jobs_body),
-        ]);
+        let (base, server) = serve(vec![(200, vec![], "[]".into()), (200, vec![], jobs_body)]);
         let mut p = gitlab_poller(
             gitlab_target(&base, &["group/app"]),
             "t",
@@ -2941,8 +2960,15 @@ mod tests {
         let by_id: HashMap<u64, &Job> = state.jobs["group/app"].iter().map(|j| (j.id, j)).collect();
         let human = by_id[&1];
         assert_eq!(human.sha.as_deref(), Some("abc123"), "the commit's id");
-        assert_eq!(human.title, "Fix the widget", "the commit's title, not the ref");
-        assert_eq!(human.actor.as_deref(), Some("dev"), "the user who started it");
+        assert_eq!(
+            human.title, "Fix the widget",
+            "the commit's title, not the ref"
+        );
+        assert_eq!(
+            human.actor.as_deref(),
+            Some("dev"),
+            "the user who started it"
+        );
         assert_eq!(human.author.kind, crate::authors::AuthorKind::Human);
         assert_eq!(human.author.name, "dev");
         assert_eq!(human.author.login, "dev");
@@ -2966,7 +2992,10 @@ mod tests {
             Some("pipeline-sha"),
             "the pipeline's sha when there is no commit"
         );
-        assert_eq!(from_pipeline.title, "main", "the ref when there is no commit");
+        assert_eq!(
+            from_pipeline.title, "main",
+            "the ref when there is no commit"
+        );
         assert_eq!(from_pipeline.actor, None);
         drop(state);
         server.join().unwrap();
@@ -2975,10 +3004,7 @@ mod tests {
     #[test]
     fn a_gitlab_job_without_commit_or_user_keeps_the_ref_and_branch_author() {
         let jobs_body = json!([gitlab_job(1, json!({"ref": "feature/x"}))]).to_string();
-        let (base, server) = serve(vec![
-            (200, vec![], "[]".into()),
-            (200, vec![], jobs_body),
-        ]);
+        let (base, server) = serve(vec![(200, vec![], "[]".into()), (200, vec![], jobs_body)]);
         let mut p = gitlab_poller(
             gitlab_target(&base, &["group/app"]),
             "t",
@@ -3001,22 +3027,40 @@ mod tests {
     #[test]
     fn gitlab_finished_jobs_and_merge_requests() {
         let jobs_body = json!([
-            gitlab_job(1, json!({"status": "success", "created_at": "2026-01-10T11:00:00Z",
-                "finished_at": "2026-01-10T11:10:00Z"})),
-            gitlab_job(2, json!({"status": "failed", "created_at": "2026-01-10T10:00:00Z"})),
-            gitlab_job(3, json!({"status": "canceled", "created_at": "2026-01-10T09:00:00Z"})),
-            gitlab_job(4, json!({"status": "skipped", "created_at": "2026-01-10T08:00:00Z"})),
-            gitlab_job(5, json!({"status": "manual", "created_at": "2026-01-10T07:00:00Z",
-                "started_at": null})),
-            gitlab_job(6, json!({"ref": "refs/merge-requests/7/merge",
-                "created_at": "2026-01-10T12:00:00Z"})),
-            gitlab_job(1, json!({"name": "again", "created_at": "2026-01-10T13:00:00Z"})),
+            gitlab_job(
+                1,
+                json!({"status": "success", "created_at": "2026-01-10T11:00:00Z",
+                "finished_at": "2026-01-10T11:10:00Z"})
+            ),
+            gitlab_job(
+                2,
+                json!({"status": "failed", "created_at": "2026-01-10T10:00:00Z"})
+            ),
+            gitlab_job(
+                3,
+                json!({"status": "canceled", "created_at": "2026-01-10T09:00:00Z"})
+            ),
+            gitlab_job(
+                4,
+                json!({"status": "skipped", "created_at": "2026-01-10T08:00:00Z"})
+            ),
+            gitlab_job(
+                5,
+                json!({"status": "manual", "created_at": "2026-01-10T07:00:00Z",
+                "started_at": null})
+            ),
+            gitlab_job(
+                6,
+                json!({"ref": "refs/merge-requests/7/merge",
+                "created_at": "2026-01-10T12:00:00Z"})
+            ),
+            gitlab_job(
+                1,
+                json!({"name": "again", "created_at": "2026-01-10T13:00:00Z"})
+            ),
         ])
         .to_string();
-        let (base, server) = serve(vec![
-            (200, vec![], "[]".into()),
-            (200, vec![], jobs_body),
-        ]);
+        let (base, server) = serve(vec![(200, vec![], "[]".into()), (200, vec![], jobs_body)]);
         let mut p = gitlab_poller(
             gitlab_target(&base, &["group/app"]),
             "t",
@@ -3032,22 +3076,21 @@ mod tests {
             "de-duplicated by id, newest first"
         );
         let by_id: HashMap<u64, &Job> = jobs.iter().map(|j| (j.id, j)).collect();
-        let brief = |id: u64| {
-            (
-                by_id[&id].status.as_str(),
-                by_id[&id].conclusion.as_deref(),
-            )
-        };
-        assert_eq!(by_id[&1].name, "job-1", "the first answer for an id is kept");
+        let brief = |id: u64| (by_id[&id].status.as_str(), by_id[&id].conclusion.as_deref());
+        assert_eq!(
+            by_id[&1].name, "job-1",
+            "the first answer for an id is kept"
+        );
         assert_eq!(brief(1), ("completed", Some("success")));
         assert_eq!(brief(2), ("completed", Some("failure")));
         assert_eq!(brief(3), ("completed", Some("cancelled")));
         assert_eq!(brief(4), ("completed", Some("skipped")));
-        assert_eq!(brief(5), ("manual", None), "another status stays as GitLab wrote it");
         assert_eq!(
-            by_id[&1].completed_at,
-            parse_time("2026-01-10T11:10:00Z")
+            brief(5),
+            ("manual", None),
+            "another status stays as GitLab wrote it"
         );
+        assert_eq!(by_id[&1].completed_at, parse_time("2026-01-10T11:10:00Z"));
         assert_eq!(by_id[&6].pr, Some(7));
         drop(state);
         server.join().unwrap();
@@ -3093,10 +3136,7 @@ mod tests {
     #[test]
     fn gitlab_repos_never_reach_github() {
         let gl_jobs = json!([gitlab_job(7, json!({}))]).to_string();
-        let (gl, gl_server) = serve(vec![
-            (200, vec![], "[]".into()),
-            (200, vec![], gl_jobs),
-        ]);
+        let (gl, gl_server) = serve(vec![(200, vec![], "[]".into()), (200, vec![], gl_jobs)]);
         let (gh, gh_server) = serve_for(
             vec![(200, vec![], "{}".into())],
             std::time::Duration::from_millis(300),
@@ -3121,6 +3161,10 @@ mod tests {
             state.repos.iter().any(|r| r.full() == "group/app"),
             "still shown"
         );
-        assert_eq!(state.jobs["group/app"].len(), 1, "GitLab's own jobs are kept");
+        assert_eq!(
+            state.jobs["group/app"].len(),
+            1,
+            "GitLab's own jobs are kept"
+        );
     }
 }
