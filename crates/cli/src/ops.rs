@@ -153,7 +153,7 @@ fn ratio(x: Option<f64>) -> Value {
         })
 }
 
-pub fn kind_name(k: Kind) -> &'static str {
+fn kind_name(k: Kind) -> &'static str {
     match k {
         Kind::Running => "running",
         Kind::Queued => "queued",
