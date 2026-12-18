@@ -1162,7 +1162,7 @@ mod tests {
             id: "t1".into(),
             name: "Pi".into(),
             source: "ssh".into(),
-            hosts: vec![],
+            hosts: vec!["pi".into()],
             repos: vec![],
             group: String::new(),
             instance: false,
@@ -1450,6 +1450,23 @@ mod tests {
             })
             .collect();
         assert_eq!(target_vitals, want_target_vitals);
+        assert_eq!(
+            m.targets
+                .iter()
+                .map(|t| t.target.hosts.clone())
+                .collect::<Vec<_>>(),
+            e["targetHosts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| h
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_str().unwrap().to_string())
+                    .collect::<Vec<_>>())
+                .collect::<Vec<_>>()
+        );
         assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
             e["targetSlots"]

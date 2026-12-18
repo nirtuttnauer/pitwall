@@ -280,7 +280,8 @@
     "spanNames": ["test", "test", "test"],
     "targetRepos": [[["acme", "web", "https://github.com/acme/web"]], []],
     "queueInfo": [["test", "queued"]],
-    "targetVitals": [["n1", 1.5, 4], null]
+    "targetVitals": [["n1", 1.5, 4], null],
+    "targetHosts": [["pi"], []]
   },
   "jobs": {
     "acme/web": [
