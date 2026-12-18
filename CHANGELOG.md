@@ -37,10 +37,10 @@ Everything since 0.2.0. The first release published on GitHub.
 - **GitLab group runners.** A GitLab target can also name a `group` (a GitLab group path,
   subgroups included) instead of or beside `repos`. Pitwall reads
   `GET /api/v4/groups/{group}/runners` with the same token and shows them as one-bay nodes,
-  de-duplicated by runner id with the projects' runners. A group-only target has runners but
-  no jobs (jobs come from projects). A failing group keeps the projects' runners and a failing
-  project keeps the group's; 401/403 still says to check `GITLAB_TOKEN`. The group is validated
-  (1–5 path segments) in both languages, and Settings has a Group field.
+  de-duplicated by runner id with the projects' runners. Jobs come from projects. A failing
+  group keeps the projects' runners and a failing project keeps the group's; 401/403 still
+  says to check `GITLAB_TOKEN`. The group is validated (1–5 path segments) in both languages,
+  and Settings has a Group field.
 - **GitLab instance runners.** A GitLab target can also set `instance: true` (a checkbox in
   Settings) to list every runner the instance shows its token, from `GET /api/v4/runners`,
   beside the projects' and group's runners and de-duplicated by runner id with them. At least
@@ -50,6 +50,14 @@ Everything since 0.2.0. The first release published on GitHub.
   `GITLAB_TOKEN`, and every runner source failing is a target error. Listing instance-wide may
   need an admin token: whatever the token can see is what is shown. Validated in both
   languages, with the same endpoint in the Rust core.
+- **GitLab group projects' jobs.** A GitLab target's `group` now gives jobs as well as runners:
+  Pitwall lists the group's projects from `GET /api/v4/groups/{group}/projects` (subgroups
+  included, archived projects left out, newest activity first) and reads each one's jobs like a
+  repo's, with the same mapping, target id and label. At most 50 projects are read (the first
+  API page of 100), so a huge group is bounded. A project listed both in `repos` and by the
+  group is read once; a failing group-projects call is named `group ...` and keeps the other
+  jobs, and a failing project keeps the rest and its last good list. A group-only target now
+  has a queue; an instance-only one still doesn't. GitLab repos still never reach GitHub's API.
 - **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
   same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts
   bay-hours: each job that both started and finished holds a bay for

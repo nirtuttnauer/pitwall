@@ -10,6 +10,8 @@ const runnersPath = (host, full) => `${host}/api/v4/projects/${encodeURIComponen
 const groupRunnersPath = (host, group) => `${host}/api/v4/groups/${encodeURIComponent(group)}/runners?per_page=100`;
 const instanceRunnersPath = (host) => `${host}/api/v4/runners?per_page=100`;
 const jobsPath = (host, full) => `${host}/api/v4/projects/${encodeURIComponent(full)}/jobs?per_page=100`;
+const groupProjectsPath = (host, group) =>
+  `${host}/api/v4/groups/${encodeURIComponent(group)}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true`;
 
 const target = (over = {}) => ({
   id: "gl1",
@@ -117,6 +119,7 @@ test("GitLab group runners become nodes too: subgroup path encoded, one per id w
         runner(1, { description: "shared", online: true }),
         runner(3, { description: "group-3", online: false, status: "offline" }),
       ],
+      [groupProjectsPath("https://gitlab.com", "platform/team")]: [],
       [runnersPath("https://gitlab.com", "group/proj")]: [
         runner(1, { description: "shared again", online: false }),
         runner(2, { description: "proj-2", online: true }),
@@ -158,6 +161,7 @@ test("GitLab instance runners become nodes too: one per id with the group's and 
         runner(1, { description: "shared again", online: false }),
         runner(2, { description: "group-2", online: true }),
       ],
+      [groupProjectsPath("https://gitlab.com", "platform")]: [],
       [runnersPath("https://gitlab.com", "group/proj")]: [
         runner(2, { description: "proj-2 again", online: true }),
         runner(3, { description: "proj-3", online: true }),
@@ -258,26 +262,170 @@ test("every GitLab runner source failing is an error", async () => {
   assert.match(t.error, /instance/);
 });
 
-test("a group-only GitLab target has runners but no jobs", async () => {
+test("a group-only GitLab target gets its group's projects' jobs, a subgroup encoded", async () => {
   const { poller, gl } = setup({
-    config: { targets: [target({ repos: [], group: "platform" })] },
+    config: { targets: [target({ repos: [], group: "platform/team" })] },
     routes: {
-      [groupRunnersPath("https://gitlab.com", "platform")]: [runner(1, { description: "group-1" })],
+      [groupRunnersPath("https://gitlab.com", "platform/team")]: [runner(1, { description: "group-1" })],
+      [groupProjectsPath("https://gitlab.com", "platform/team")]: [
+        { id: 1, path_with_namespace: "platform/team/app" },
+        { id: 2, namespace: { full_path: "platform/team" }, path: "web" },
+      ],
+      [jobsPath("https://gitlab.com", "platform/team/app")]: [job(1)],
+      [jobsPath("https://gitlab.com", "platform/team/web")]: [job(2, { created_at: "2026-01-10T12:00:00Z" })],
     },
   });
   await poller.pollOnce();
   const [t] = poller.state.targets;
   assert.equal(t.ok, true);
+  assert.equal(t.error, null);
   assert.deepEqual(
     t.nodes.map((n) => n.name),
     ["group-1"],
   );
-  assert.deepEqual(poller.state.jobs, {});
-  assert.deepEqual(
-    gl.calls.map((c) => c.url),
-    ["https://gitlab.com/api/v4/groups/platform/runners?per_page=100"],
-    "no jobs to ask for, and never GitHub's API",
+  assert.deepEqual(Object.keys(poller.state.jobs).sort(), ["platform/team/app", "platform/team/web"]);
+  const app = poller.state.jobs["platform/team/app"][0];
+  assert.equal(app.id, 1);
+  assert.equal(app.label, "gl-runner", "the target's label");
+  assert.equal(app.targetId, "gl1", "the target's id");
+  assert.equal(
+    poller.state.jobs["platform/team/web"][0].id,
+    2,
+    "the namespace and path when path_with_namespace is absent",
   );
+  const projectsCall = gl.calls.find((c) => c.url.includes("/projects?"));
+  assert.equal(
+    projectsCall.url,
+    "https://gitlab.com/api/v4/groups/platform%2Fteam/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true",
+    "a subgroup is one encoded path; the query bounds archived and huge answers",
+  );
+  assert.equal(projectsCall.headers["PRIVATE-TOKEN"], "gl-token");
+  assert.ok(!gl.calls.some((c) => c.url.includes("api.github.com")), "never GitHub's API");
+});
+
+test("a GitLab group is read for at most 50 projects, newest activity first", async () => {
+  const projects = Array.from({ length: 60 }, (_, i) => ({
+    path_with_namespace: `platform/p${i + 1}`,
+  }));
+  /** @type {Record<string, any>} */
+  const routes = {
+    [groupRunnersPath("https://gitlab.com", "platform")]: [],
+    [groupProjectsPath("https://gitlab.com", "platform")]: projects,
+  };
+  for (let i = 1; i <= 50; i++) routes[jobsPath("https://gitlab.com", `platform/p${i}`)] = [job(i)];
+  const { poller, gl } = setup({
+    config: { targets: [target({ repos: [], group: "platform" })] },
+    routes,
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.equal(t.error, null, "the 51st project was not asked");
+  assert.equal(Object.keys(poller.state.jobs).length, 50);
+  assert.equal(poller.state.jobs["platform/p1"][0].id, 1);
+  assert.equal(poller.state.jobs["platform/p51"], undefined);
+  assert.equal(gl.calls.filter((c) => c.url.includes("/jobs?")).length, 50, "only the first 50 of the page are read");
+});
+
+test("a project listed by repos and group yields one copy of each job", async () => {
+  const { poller, gl } = setup({
+    config: { targets: [target({ group: "platform" })] },
+    routes: {
+      [groupRunnersPath("https://gitlab.com", "platform")]: [],
+      [groupProjectsPath("https://gitlab.com", "platform")]: [
+        { path_with_namespace: "group/proj" },
+        { path_with_namespace: "platform/other" },
+      ],
+      [runnersPath("https://gitlab.com", "group/proj")]: [],
+      [jobsPath("https://gitlab.com", "group/proj")]: [job(1), job(2, { created_at: "2026-01-10T12:00:00Z" })],
+      [jobsPath("https://gitlab.com", "platform/other")]: [],
+    },
+  });
+  await poller.pollOnce();
+  assert.deepEqual(
+    poller.state.jobs["group/proj"].map((j) => j.id),
+    [2, 1],
+    "newest first, one copy each",
+  );
+  assert.equal(
+    gl.calls.filter((c) => c.url === jobsPath("https://gitlab.com", "group/proj")).length,
+    1,
+    "the project's jobs were asked for once",
+  );
+});
+
+test("a failing GitLab group projects call keeps the projects' runners and jobs", async () => {
+  const { poller } = setup({
+    config: { targets: [target({ group: "platform" })] },
+    routes: {
+      [groupRunnersPath("https://gitlab.com", "platform")]: [runner(9, { description: "group-9" })],
+      [runnersPath("https://gitlab.com", "group/proj")]: [runner(1, { description: "proj-1" })],
+      [groupProjectsPath("https://gitlab.com", "platform")]: (res) => res(500, {}),
+      [jobsPath("https://gitlab.com", "group/proj")]: [job(1)],
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.match(t.error, /group platform/);
+  assert.deepEqual(
+    t.nodes.map((n) => n.name),
+    ["group-9", "proj-1"],
+  );
+  assert.deepEqual(
+    poller.state.jobs["group/proj"].map((j) => j.id),
+    [1],
+    "the repo's jobs are kept",
+  );
+});
+
+test("a failing GitLab group projects call keeps the group's last good jobs", async () => {
+  const routes = {
+    [groupRunnersPath("https://gitlab.com", "platform")]: [],
+    [groupProjectsPath("https://gitlab.com", "platform")]: [{ path_with_namespace: "platform/app" }],
+    [jobsPath("https://gitlab.com", "platform/app")]: [job(1)],
+  };
+  const { poller } = setup({
+    config: { targets: [target({ repos: [], group: "platform" })] },
+    routes,
+  });
+  await poller.pollOnce();
+  assert.deepEqual(
+    poller.state.jobs["platform/app"].map((j) => j.id),
+    [1],
+  );
+  routes[groupProjectsPath("https://gitlab.com", "platform")] = (res) => res(500, {});
+  routes[jobsPath("https://gitlab.com", "platform/app")] = (res) => res(500, {});
+  await poller.pollOnce();
+  assert.deepEqual(
+    poller.state.jobs["platform/app"].map((j) => j.id),
+    [1],
+    "the last good list is kept when the group and the project both fail",
+  );
+});
+
+test("one failing GitLab group project keeps the others", async () => {
+  const { poller } = setup({
+    config: { targets: [target({ repos: [], group: "platform" })] },
+    routes: {
+      [groupRunnersPath("https://gitlab.com", "platform")]: [],
+      [groupProjectsPath("https://gitlab.com", "platform")]: [
+        { path_with_namespace: "platform/app" },
+        { path_with_namespace: "platform/web" },
+      ],
+      [jobsPath("https://gitlab.com", "platform/app")]: [job(1)],
+      [jobsPath("https://gitlab.com", "platform/web")]: (res) => res(500, {}),
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.match(t.error, /platform\/web/);
+  assert.deepEqual(
+    poller.state.jobs["platform/app"].map((j) => j.id),
+    [1],
+  );
+  assert.equal(poller.state.jobs["platform/web"], undefined);
 });
 
 test("a failing GitLab group keeps the projects' runners", async () => {

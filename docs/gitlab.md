@@ -1,9 +1,9 @@
 # GitLab instance, group and project runners and jobs
 
 Pitwall can watch GitLab projects, groups and whole instances as well as GitHub runners. A
-GitLab target is **read-only**: Pitwall reads its **runners** and its projects' **jobs**. Each
-runner is shown as a node with one bay, because a runner runs one job at a time, and the
-projects' jobs fill the queue and those bays.
+GitLab target is **read-only**: Pitwall reads its **runners** and its projects' **jobs** (from
+the repos, and from a group's projects). Each runner is shown as a node with one bay, because a
+runner runs one job at a time, and the projects' jobs fill the queue and those bays.
 
 ## Set it up
 
@@ -13,15 +13,15 @@ In **Settings**, add a target and pick **GitLab**:
 | --- | --- |
 | Name | What the dashboard calls it |
 | Repos | `group/project` of each project to watch, separated by commas (up to 50). Optional when a group or instance runners are given |
-| Group | A GitLab group path whose runners to watch too, like `platform` or `platform/team`. Optional when repos or instance runners are given |
+| Group | A GitLab group path whose runners and projects' jobs to watch too, like `platform` or `platform/team`. Optional when repos or instance runners are given |
 | Instance runners | A checkbox: list every runner the instance shows your token, from `GET /api/v4/runners`. Optional when repos or a group are given |
 | GitLab host | Leave empty for `https://gitlab.com`, or give your instance's https URL with no path |
 | Runner label | The label these runners have, like `gitlab-runner` |
 | Bays | Leave empty: one per runner GitLab lists |
 
-At least one of **Repos**, **Group** and **Instance runners** is needed. A group or instance
-alone gives runners but no jobs (jobs come from projects), so list a repo too if you want its
-queue.
+At least one of **Repos**, **Group** and **Instance runners** is needed. A group also reads
+its projects' jobs (up to 50 projects, newest activity first); an instance alone gives runners
+but no jobs, so list a repo or a group too if you want a queue.
 
 Pitwall needs a GitLab token in `GITLAB_TOKEN` with access to each project's and group's
 runners, the instance's runners and the projects' jobs (a personal, group or project access
@@ -52,8 +52,9 @@ path; it is checked before it reaches a URL or a shell.
   `GET /api/v4/groups/{group}/runners` and `GET /api/v4/runners`, is a node named from its
   description (or `runner-<id>` when it has none). A runner listed by more than one of them
   counts once, by its id. An offline runner shows as offline and offers no bay.
-- **The projects' jobs**, from `GET /api/v4/projects/{group%2Fproject}/jobs?per_page=100`,
-  under each project's full name. GitLab's fields become the dashboard's:
+- **The projects' jobs**, from `GET /api/v4/projects/{group%2Fproject}/jobs?per_page=100` for
+  each repo and each of the group's projects, under each project's full name. GitLab's fields
+  become the dashboard's:
   - the pipeline's id is the run, the stage is the workflow, and the ref is the title and
     branch (there is no commit message in this answer);
   - a `refs/merge-requests/<n>/head` or `/merge` ref gives pull request `<n>`;
@@ -65,13 +66,17 @@ path; it is checked before it reaches a URL or a shell.
 
   Jobs are listed once each, newest first, and the author comes from the ref alone (GitLab
   gives no login here): a person, or the agent a `claude/...`-style branch names.
-- **A group or an instance has no jobs here.** Their runners are listed, but jobs are read only
-  from the projects in `repos`: a group-only or instance-only target has runners and an empty
-  queue. An instance-only target asks GitHub for nothing.
+- **A group's projects**, from
+  `GET /api/v4/groups/{group}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true`:
+  subgroups included, archived ones left out, newest activity first. Their jobs are read
+  like a repo's, from at most **50 projects** (the first API page of 100 is looked at), so a
+  huge group stays bounded. A project listed both in `repos` and by the group is read once.
+- **An instance has no jobs here.** Its runners are listed, but jobs come from projects: an
+  instance-only target has runners and an empty queue. It asks GitHub for nothing.
 - **One failing instance, project or group keeps the others.** Its runners or jobs are missing
   and the target names it (`instance`, `group ...` or `group/project`) in a warning; the rest
-  still update, and a failed project keeps its last good jobs. A 401 or 403 says to check
-  `GITLAB_TOKEN`, and when every runner source fails the target is an error.
+  still update, and a failed project or group keeps its last good jobs. A 401 or 403 says to
+  check `GITLAB_TOKEN`, and when every runner source fails the target is an error.
 - **The page and the terminal UI** show the target like any other: its runner nodes, their
   bays, the queue GitLab's jobs make, and the targets' union of repos.
 

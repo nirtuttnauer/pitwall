@@ -764,6 +764,9 @@ impl GitHub {
 
 // ---------- GitLab ----------
 
+/// At most this many projects' jobs are read from a group's list (one API page holds 100).
+const MAX_GROUP_PROJECTS: usize = 50;
+
 /// The GitLab token, from GITLAB_TOKEN. Empty when unset: the target says so.
 fn gitlab_token() -> String {
     std::env::var("GITLAB_TOKEN").unwrap_or_default()
@@ -853,6 +856,35 @@ impl GitLab {
             encode_project(project)
         );
         Ok(jobs_from_gitlab(&self.get(&url, project, token)?))
+    }
+
+    /// A group's projects, newest activity first, at most MAX_GROUP_PROJECTS of them: the
+    /// first API page only, so a huge group is bounded.
+    fn group_projects(&self, host: &str, group: &str, token: &str) -> Result<Vec<String>, String> {
+        let url = format!(
+            "{}/api/v4/groups/{}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true",
+            host.trim_end_matches('/'),
+            encode_project(group)
+        );
+        let body = self.get(&url, &format!("group {group}"), token)?;
+        Ok(body
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let full = p["path_with_namespace"].as_str().unwrap_or_default().trim();
+                if !full.is_empty() {
+                    return Some(full.to_string());
+                }
+                let ns = p["namespace"]["full_path"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim();
+                let name = p["path"].as_str().unwrap_or_default().trim();
+                (!ns.is_empty() && !name.is_empty()).then(|| format!("{ns}/{name}"))
+            })
+            .take(MAX_GROUP_PROJECTS)
+            .collect())
     }
 }
 
@@ -1038,6 +1070,8 @@ pub struct Poller {
     gitlab: GitLab,
     /// GitLab targets' jobs, "group/project" -> its jobs, merged into State::jobs by poll_github.
     gitlab_jobs: BTreeMap<String, Vec<Job>>,
+    /// GitLab groups' projects, target id -> the last good list in API order, kept when the call fails.
+    gitlab_group_projects: BTreeMap<String, Vec<String>>,
     /// For tests: the GitLab token, so no test has to touch the environment.
     gitlab_token: Option<String>,
     job_cache: HashMap<u64, CachedRun>,
@@ -1059,6 +1093,7 @@ impl Poller {
             github: GitHub::new(),
             gitlab: GitLab::new(),
             gitlab_jobs: BTreeMap::new(),
+            gitlab_group_projects: BTreeMap::new(),
             gitlab_token: None,
             job_cache: HashMap::new(),
         }
@@ -1206,16 +1241,29 @@ impl Poller {
             .collect();
         if confs.is_empty() {
             self.gitlab_jobs.clear();
+            self.gitlab_group_projects.clear();
             return;
         }
         // The projects every GitLab target serves: a removed one's jobs don't linger.
-        let served: HashSet<String> = self
+        let gitlab_ids: HashSet<&str> = self
+            .config
+            .targets
+            .iter()
+            .filter(|t| t.is_gitlab())
+            .map(|t| t.id.as_str())
+            .collect();
+        self.gitlab_group_projects
+            .retain(|id, _| gitlab_ids.contains(id.as_str()));
+        let mut served: HashSet<String> = self
             .config
             .targets
             .iter()
             .filter(|t| t.is_gitlab())
             .flat_map(|t| t.repos.iter().cloned())
             .collect();
+        for projects in self.gitlab_group_projects.values() {
+            served.extend(projects.iter().cloned());
+        }
         self.gitlab_jobs.retain(|k, _| served.contains(k));
         let token = self.gitlab_token.clone().unwrap_or_else(gitlab_token);
         for conf in confs {
@@ -1280,11 +1328,35 @@ impl Poller {
                 );
                 continue;
             }
-            // The projects' jobs, under their full names. A failed project keeps its last
-            // good list, and the others still update.
-            for r in &t.repos {
-                let full = r.full();
-                match self.gitlab.jobs(conf.gitlab_host(), &full, &token) {
+            // The group's projects, newest activity first: their jobs are read like a
+            // repo's, at most MAX_GROUP_PROJECTS of them. A failure keeps the last good list.
+            if !group.is_empty() {
+                match self
+                    .gitlab
+                    .group_projects(conf.gitlab_host(), group, &token)
+                {
+                    Ok(ps) => {
+                        self.gitlab_group_projects.insert(t.id.clone(), ps);
+                    }
+                    Err(e) => failed.push((format!("group {group}"), e)),
+                }
+            }
+            // The projects' jobs, under their full names: the target's repos, then its
+            // group's projects, each once. A failed project keeps its last good list, and
+            // the others still update.
+            let group_projects: Vec<String> = self
+                .gitlab_group_projects
+                .get(&t.id)
+                .cloned()
+                .unwrap_or_default();
+            let mut projects: Vec<String> = t.repos.iter().map(Repo::full).collect();
+            for full in group_projects {
+                if !projects.contains(&full) {
+                    projects.push(full);
+                }
+            }
+            for full in &projects {
+                match self.gitlab.jobs(conf.gitlab_host(), full, &token) {
                     Ok(js) => {
                         let js: Vec<Job> = js
                             .into_iter()
@@ -1295,15 +1367,15 @@ impl Poller {
                             })
                             .collect();
                         if js.is_empty() {
-                            self.gitlab_jobs.remove(&full);
+                            self.gitlab_jobs.remove(full);
                         } else {
-                            self.gitlab_jobs.insert(full, js);
+                            self.gitlab_jobs.insert(full.clone(), js);
                         }
                     }
                     Err(e) => {
                         failed.push((full.clone(), e));
-                        if let Some(old) = self.gitlab_jobs.get(&full).cloned() {
-                            self.gitlab_jobs.insert(full, old);
+                        if let Some(old) = self.gitlab_jobs.get(full).cloned() {
+                            self.gitlab_jobs.insert(full.clone(), old);
                         }
                     }
                 }
@@ -1452,10 +1524,19 @@ impl Poller {
             .map(|t| t.id.as_str())
             .collect();
         // Repos only GitLab serves: their jobs come from gitlab_jobs, not from GitHub.
+        let all_repos: HashSet<String> = repos.iter().map(Repo::full).collect();
         let gitlab_repos: HashSet<String> = repos
             .iter()
             .filter(|r| r.target_ids.iter().all(|id| gitlab.contains(id.as_str())))
             .map(Repo::full)
+            .collect();
+        // A group's projects need not be in the union at all: theirs are GitLab's jobs too,
+        // unless another target serves the same repo from GitHub, which keeps its own list.
+        let gitlab_keys: HashSet<String> = self
+            .gitlab_jobs
+            .keys()
+            .filter(|k| gitlab_repos.contains(*k) || !all_repos.contains(*k))
+            .cloned()
             .collect();
         let repos: Vec<Repo> = repos
             .into_iter()
@@ -1467,7 +1548,7 @@ impl Poller {
             state.jobs = self
                 .gitlab_jobs
                 .iter()
-                .filter(|(k, _)| gitlab_repos.contains(*k))
+                .filter(|(k, _)| gitlab_keys.contains(*k))
                 .map(|(k, v)| (k.clone(), v.clone()))
                 .collect();
             return;
@@ -1476,7 +1557,7 @@ impl Poller {
             // Still rate limited: GitHub keeps its last list, and GitLab (another API) updates.
             let mut state = self.state.lock().unwrap();
             for (k, v) in &self.gitlab_jobs {
-                if gitlab_repos.contains(k) {
+                if gitlab_keys.contains(k) {
                     state.jobs.insert(k.clone(), v.clone());
                 }
             }
@@ -1535,7 +1616,7 @@ impl Poller {
         }
         // GitLab's own jobs, beside GitHub's: a repo served by both keeps GitHub's list.
         for (key, list) in &self.gitlab_jobs {
-            if gitlab_repos.contains(key) {
+            if gitlab_keys.contains(key) {
                 jobs.entry(key.clone()).or_insert_with(|| list.clone());
             }
         }
@@ -2183,6 +2264,7 @@ mod tests {
             (200, vec![], group_body),
             (200, vec![], project_body),
             (200, vec![], "[]".into()),
+            (200, vec![], "[]".into()),
         ]);
         let mut p = gitlab_poller(
             gitlab_group(&base, "platform/team", &["group/app"]),
@@ -2203,7 +2285,11 @@ mod tests {
             );
         }
         let seen = server.join().unwrap();
-        assert_eq!(seen.len(), 3);
+        assert_eq!(
+            seen.len(),
+            4,
+            "the group's runners, the project's runners, the group's projects and its jobs"
+        );
         assert!(
             seen[0].starts_with("GET /api/v4/groups/platform%2Fteam/runners?per_page=100 "),
             "a subgroup is one encoded path: {}",
@@ -2216,9 +2302,14 @@ mod tests {
             seen[1]
         );
         assert!(
-            seen[2].starts_with("GET /api/v4/projects/group%2Fapp/jobs?per_page=100 "),
+            seen[2].starts_with("GET /api/v4/groups/platform%2Fteam/projects?per_page=100"),
             "{}",
             seen[2]
+        );
+        assert!(
+            seen[3].starts_with("GET /api/v4/projects/group%2Fapp/jobs?per_page=100 "),
+            "{}",
+            seen[3]
         );
     }
 
@@ -2244,6 +2335,7 @@ mod tests {
             (200, vec![], group_body),
             (200, vec![], project_body),
             (200, vec![], "[]".into()),
+            (200, vec![], "[]".into()),
         ]);
         let mut t = gitlab_group(&base, "platform", &["group/app"]);
         t.instance = true;
@@ -2267,7 +2359,11 @@ mod tests {
             );
         }
         let seen = server.join().unwrap();
-        assert_eq!(seen.len(), 4);
+        assert_eq!(
+            seen.len(),
+            5,
+            "instance, group and project runners, the group's projects and its jobs"
+        );
         assert!(
             seen[0].starts_with("GET /api/v4/runners?per_page=100 "),
             "{}",
@@ -2397,22 +2493,41 @@ mod tests {
     }
 
     #[test]
-    fn a_gitlab_group_only_target_has_runners_but_no_jobs() {
+    fn a_gitlab_group_only_target_gets_its_projects_jobs() {
         let group_body = json!([{"id": 1, "description": "group-1", "online": true}]).to_string();
-        let (gl, gl_server) = serve(vec![(200, vec![], group_body)]);
+        let projects_body = json!([
+            {"path_with_namespace": "platform/team/app"},
+            {"namespace": {"full_path": "platform/team"}, "path": "web"}
+        ])
+        .to_string();
+        let app_jobs = json!([gitlab_job(1, json!({}))]).to_string();
+        let web_jobs = json!([gitlab_job(2, json!({"created_at": "2026-01-10T12:00:00Z"}))]).to_string();
+        let (gl, gl_server) = serve(vec![
+            (200, vec![], group_body),
+            (200, vec![], projects_body),
+            (200, vec![], app_jobs),
+            (200, vec![], web_jobs),
+        ]);
         let (gh, gh_server) = serve_for(
             vec![(200, vec![], "{}".into())],
             std::time::Duration::from_millis(300),
         );
-        let mut p = gitlab_poller(gitlab_group(&gl, "platform", &[]), "t", &gh);
+        let mut p = gitlab_poller(gitlab_group(&gl, "platform/team", &[]), "t", &gh);
         p.poll_targets();
         p.poll_github();
         let gl_seen = gl_server.join().unwrap();
-        assert_eq!(gl_seen.len(), 1, "the group's runners, and no jobs");
+        assert_eq!(gl_seen.len(), 4, "the group's runners and projects, then two projects' jobs");
         assert!(
-            gl_seen[0].starts_with("GET /api/v4/groups/platform/runners?per_page=100 "),
+            gl_seen[1].starts_with(
+                "GET /api/v4/groups/platform%2Fteam/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true "
+            ),
+            "the subgroup is one encoded path and the query bounds the answer: {}",
+            gl_seen[1]
+        );
+        assert!(
+            gl_seen[1].to_lowercase().contains("private-token: t"),
             "{}",
-            gl_seen[0]
+            gl_seen[1]
         );
         let gh_seen = gh_server.join().unwrap();
         assert!(
@@ -2421,7 +2536,191 @@ mod tests {
         );
         let state = p.state.lock().unwrap();
         assert_eq!(state.targets[0].nodes.len(), 1);
-        assert!(state.jobs.is_empty(), "a group gives runners, not jobs");
+        let app = &state.jobs["platform/team/app"][0];
+        assert_eq!(app.id, 1);
+        assert_eq!(app.label, "gl-runner");
+        assert_eq!(app.target_id, "g1");
+        assert_eq!(
+            state.jobs["platform/team/web"][0].id, 2,
+            "the namespace and path when path_with_namespace is absent"
+        );
+    }
+
+    #[test]
+    fn a_gitlab_group_is_read_for_at_most_fifty_projects() {
+        let projects: Vec<Value> = (1..=60)
+            .map(|i| json!({"path_with_namespace": format!("platform/p{i}")}))
+            .collect();
+        let mut answers: Vec<Answer> = vec![
+            (200, vec![], "[]".into()),
+            (200, vec![], json!(projects).to_string()),
+        ];
+        for i in 1..=50 {
+            answers.push((200, vec![], json!([gitlab_job(i, json!({}))]).to_string()));
+        }
+        let (gl, server) = serve(answers);
+        let mut p = gitlab_poller(gitlab_group(&gl, "platform", &[]), "t", "http://127.0.0.1:1");
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        let t = &state.targets[0];
+        assert_eq!(t.error, None, "the 51st project was not asked");
+        assert_eq!(state.jobs.len(), 50);
+        for i in 1..=50 {
+            assert!(
+                state.jobs.contains_key(&format!("platform/p{i}")),
+                "p{i} is one of the first 50, newest activity first"
+            );
+        }
+        assert!(!state.jobs.contains_key("platform/p51"));
+        drop(state);
+        assert_eq!(server.join().unwrap().len(), 52);
+    }
+
+    #[test]
+    fn a_gitlab_project_listed_by_repos_and_group_yields_one_copy() {
+        let jobs_body = json!([
+            gitlab_job(1, json!({})),
+            gitlab_job(2, json!({"created_at": "2026-01-10T12:00:00Z"}))
+        ])
+        .to_string();
+        let (gl, server) = serve(vec![
+            (200, vec![], "[]".into()),
+            (200, vec![], "[]".into()),
+            (
+                200,
+                vec![],
+                json!([{"path_with_namespace": "group/app"}]).to_string(),
+            ),
+            (200, vec![], jobs_body),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_group(&gl, "platform", &["group/app"]),
+            "t",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        assert_eq!(state.targets[0].error, None);
+        let jobs = &state.jobs["group/app"];
+        assert_eq!(
+            jobs.iter().map(|j| j.id).collect::<Vec<_>>(),
+            vec![2, 1],
+            "newest first, one copy each"
+        );
+        drop(state);
+        assert_eq!(
+            server.join().unwrap().len(),
+            4,
+            "the project's jobs were asked for once"
+        );
+    }
+
+    #[test]
+    fn a_failing_gitlab_group_projects_call_keeps_the_projects_jobs() {
+        let group_runners = json!([{"id": 9, "description": "group-9", "online": true}]).to_string();
+        let project_runners =
+            json!([{"id": 1, "description": "app-1", "online": true}]).to_string();
+        let jobs_body = json!([gitlab_job(1, json!({}))]).to_string();
+        let (gl, server) = serve(vec![
+            (200, vec![], group_runners),
+            (200, vec![], project_runners),
+            (500, vec![], "{}".into()),
+            (200, vec![], jobs_body),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_group(&gl, "platform", &["group/app"]),
+            "t",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        let t = &state.targets[0];
+        assert!(t.ok);
+        let error = t.error.as_deref().unwrap_or_default();
+        assert!(error.contains("group platform"), "{error}");
+        assert_eq!(t.nodes.len(), 2, "the group's and the project's runners");
+        assert_eq!(state.jobs["group/app"].len(), 1, "the repo's jobs are kept");
+        drop(state);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_failing_gitlab_group_projects_call_keeps_the_last_good_jobs() {
+        let jobs_body = json!([gitlab_job(1, json!({}))]).to_string();
+        let (gl, server) = serve(vec![
+            // First pass: the group lists one project and its jobs come back.
+            (200, vec![], "[]".into()),
+            (
+                200,
+                vec![],
+                json!([{"path_with_namespace": "platform/app"}]).to_string(),
+            ),
+            (200, vec![], jobs_body),
+            // Second pass: the group and the project both fail.
+            (200, vec![], "[]".into()),
+            (500, vec![], "{}".into()),
+            (500, vec![], "{}".into()),
+        ]);
+        let mut p = gitlab_poller(gitlab_group(&gl, "platform", &[]), "t", "http://127.0.0.1:1");
+        p.poll_targets();
+        p.poll_github();
+        assert_eq!(p.state.lock().unwrap().jobs["platform/app"].len(), 1);
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        assert_eq!(
+            state.jobs["platform/app"].len(),
+            1,
+            "the last good list is kept when the group and the project both fail"
+        );
+        assert!(
+            state.targets[0]
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("group platform"),
+            "{:?}",
+            state.targets[0].error
+        );
+        drop(state);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_failing_gitlab_group_project_keeps_the_others() {
+        let projects = json!([
+            {"path_with_namespace": "platform/app"},
+            {"path_with_namespace": "platform/web"}
+        ])
+        .to_string();
+        let app_jobs = json!([gitlab_job(1, json!({}))]).to_string();
+        let (gl, server) = serve(vec![
+            (200, vec![], "[]".into()),
+            (200, vec![], projects),
+            (200, vec![], app_jobs),
+            (500, vec![], "{}".into()),
+        ]);
+        let mut p = gitlab_poller(gitlab_group(&gl, "platform", &[]), "t", "http://127.0.0.1:1");
+        p.poll_targets();
+        p.poll_github();
+        let state = p.state.lock().unwrap();
+        let t = &state.targets[0];
+        assert!(t.ok);
+        assert!(
+            t.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("platform/web"),
+            "{:?}",
+            t.error
+        );
+        assert_eq!(state.jobs["platform/app"].len(), 1);
+        assert!(!state.jobs.contains_key("platform/web"));
+        drop(state);
+        server.join().unwrap();
     }
 
     #[test]
@@ -2433,6 +2732,7 @@ mod tests {
                 vec![],
                 json!([{"id": 1, "description": "app-1", "online": true}]).to_string(),
             ),
+            (200, vec![], "[]".into()),
             (200, vec![], "[]".into()),
         ]);
         let mut p = gitlab_poller(
@@ -2465,6 +2765,7 @@ mod tests {
                 json!([{"id": 9, "description": "group-9", "online": true}]).to_string(),
             ),
             (500, vec![], "{}".into()),
+            (200, vec![], "[]".into()),
             (500, vec![], "{}".into()),
         ]);
         let mut p = gitlab_poller(

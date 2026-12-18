@@ -18,6 +18,9 @@ import { historyRecord as record } from "./history.js";
 import { withLocal } from "./hostrunner.js";
 import { buildModel } from "./model.js";
 
+// A group's project list comes one API page at a time; read at most this many projects' jobs.
+const MAX_GROUP_PROJECTS = 50;
+
 // ---------- Types ----------
 
 /**
@@ -626,6 +629,8 @@ export function createPoller({
   const cache = { ...repoCache }; // targetId -> repos, so GitHub can start before the first SSH returns
   /** @type {Map<string, Job[]>} */
   const glJobs = new Map(); // GitLab project "group/name" -> its jobs, merged into state.jobs
+  /** @type {Map<string, Set<string>>} */
+  const glGroupProjects = new Map(); // targetId -> its group's projects from the last good list, kept when a call fails
   /** @type {Map<string, RunnerUsage>} */
   const usageByRunner = new Map(); // runner pod name -> CPU/memory samples while it ran
   const inHistory = new Set(recorded); // job ids already written to history
@@ -1016,12 +1021,46 @@ export function createPoller({
           runner: true,
         }))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-      // The projects' jobs, under each project's full name. A failed project keeps its last
-      // good list, and the others still update.
+      // The group's projects, newest activity first. Their jobs are read like a repo's, at
+      // most MAX_GROUP_PROJECTS of them (the API page is 100, but a group can be huge).
+      if (group) {
+        try {
+          const res = await ask(
+            `${host}/api/v4/groups/${encodeURIComponent(group)}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true`,
+          );
+          if (res.status === 401 || res.status === 403)
+            throw new Error(`GitLab ${res.status} on group ${group}: check GITLAB_TOKEN.`);
+          if (!res.ok) throw new Error(`GitLab ${res.status} on group ${group}`);
+          const list = await res.json();
+          const paths = (Array.isArray(list) ? list : [])
+            .map((p) => {
+              const full = String(p?.path_with_namespace ?? "").trim();
+              if (full) return full;
+              const ns = String(p?.namespace?.full_path ?? "").trim();
+              const name = String(p?.path ?? "").trim();
+              return ns && name ? `${ns}/${name}` : "";
+            })
+            .filter(Boolean)
+            .slice(0, MAX_GROUP_PROJECTS);
+          glGroupProjects.set(t.id, new Set(paths));
+        } catch (e) {
+          failed.push({
+            name: `group ${group}`,
+            error: String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e),
+          });
+        }
+      }
+      // The projects' jobs, under each project's full name: the target's repos, then the
+      // group's projects, each once. A failed project keeps its last good list, and the
+      // others still update.
       /** @type {Map<string, Job[]>} */
       const jobs = new Map();
-      await limit(t.repos, 3, async (r) => {
-        const full = `${r.owner}/${r.name}`;
+      /** @type {string[]} */
+      const projects = [];
+      for (const full of [...t.repos.map((r) => `${r.owner}/${r.name}`), ...(glGroupProjects.get(t.id) ?? [])]) {
+        if (!projects.includes(full)) projects.push(full);
+      }
+      await limit(projects, 3, async (full) => {
         try {
           const res = await ask(`${host}/api/v4/projects/${encodeURIComponent(full)}/jobs?per_page=100`);
           if (res.status === 401 || res.status === 403)
@@ -1039,9 +1078,11 @@ export function createPoller({
         }
       });
       // Forget projects no GitLab target serves any more; take the fresh lists.
-      const served = new Set(
-        state.targets.filter((x) => x.source === "gitlab").flatMap((x) => x.repos.map((r) => `${r.owner}/${r.name}`)),
-      );
+      const gitlabTargets = state.targets.filter((x) => x.source === "gitlab");
+      for (const id of [...glGroupProjects.keys()])
+        if (!gitlabTargets.some((x) => x.id === id)) glGroupProjects.delete(id);
+      const served = new Set(gitlabTargets.flatMap((x) => x.repos.map((r) => `${r.owner}/${r.name}`)));
+      for (const list of glGroupProjects.values()) for (const full of list) served.add(full);
       for (const key of [...glJobs.keys()]) if (!served.has(key)) glJobs.delete(key);
       for (const [key, list] of jobs) {
         if (list.length) glJobs.set(key, list);
@@ -1326,6 +1367,11 @@ export function createPoller({
     const gitlabRepos = new Set(
       state.repos.filter((r) => r.targetIds.every((id) => gitlab.has(id))).map((r) => `${r.owner}/${r.name}`),
     );
+    // A group's projects need not be in the union at all: theirs are GitLab's jobs too,
+    // unless another target serves the same repo from GitHub, which keeps its own list.
+    const unionRepos = new Set(state.repos.map((r) => `${r.owner}/${r.name}`));
+    /** @param {string} key @returns {boolean} */
+    const keepGitLab = (key) => gitlabRepos.has(key) || (!unionRepos.has(key) && glJobs.has(key));
     /**
      * Keep GitLab's own jobs: its API is separate from GitHub's, so they stay under their
      * project even when GitHub has nothing to poll, is paused, or a repo fails.
@@ -1333,8 +1379,8 @@ export function createPoller({
      * @returns {Record<string, Job[]>}
      */
     const withGitLab = (jobs) => {
-      for (const key of Object.keys(jobs)) if (gitlabRepos.has(key) && !glJobs.has(key)) delete jobs[key];
-      for (const [key, list] of glJobs) if (gitlabRepos.has(key)) jobs[key] = list;
+      for (const key of Object.keys(jobs)) if (keepGitLab(key) && !glJobs.has(key)) delete jobs[key];
+      for (const [key, list] of glJobs) if (keepGitLab(key)) jobs[key] = list;
       return jobs;
     };
     const repos = state.repos.filter((r) => r.targetIds.some((id) => !gitlab.has(id)));
