@@ -127,6 +127,21 @@ pub struct Queued {
 /// given work.
 pub const STUCK_MS: i64 = 5 * 60_000;
 
+/// One item on a target's timeline: a job that ran or is running, or a runner pod holding a
+/// bay. Mirrors the page's spans/holding entries (the page also marks muted ones under a
+/// filter, which the core model doesn't have).
+#[derive(Clone, Debug, Default)]
+pub struct Span {
+    pub job: Option<JobView>,
+    pub pod: Option<Pod>,
+    pub repo: Option<String>,
+    pub start: i64,
+    pub end: i64,
+    pub starting: bool,
+    pub stuck: bool,
+    pub muted: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stuck {
     pub runners: usize,
@@ -145,6 +160,12 @@ pub struct TargetView {
     pub running_count: usize,
     /// Runners up for a while with no job, while jobs wait, or None.
     pub stuck: Option<Stuck>,
+    /// Jobs that started, as timeline items.
+    pub spans: Vec<Span>,
+    /// Runner pods holding a bay before they get a job.
+    pub holding: Vec<Span>,
+    /// spans + holding, one lane per bay, each lane in start order.
+    pub lanes: Vec<Vec<Span>>,
 }
 
 #[derive(Clone, Debug)]
@@ -342,6 +363,7 @@ fn target_view(
     all: &[JobView],
     times: &RunTimes,
     now: i64,
+    from: i64,
     loading: bool,
 ) -> TargetView {
     let jobs: Vec<&JobView> = all.iter().filter(|j| j.job.target_id == t.id).collect();
@@ -474,6 +496,46 @@ fn target_view(
                 && b.since.is_some_and(|s| now - s > STUCK_MS)
         })
         .collect();
+    // Timeline lanes, one per bay. Each item goes to the lane that freed up first.
+    let mut spans: Vec<Span> = jobs
+        .iter()
+        .filter(|j| j.job.started_at.is_some())
+        .map(|j| Span {
+            job: Some((*j).clone()),
+            start: j.job.started_at.unwrap_or_default(),
+            end: j.job.completed_at.unwrap_or(now),
+            ..Span::default()
+        })
+        .filter(|s| s.end >= from && s.end - s.start > 0)
+        .collect();
+    spans.sort_by_key(|s| s.start);
+    let holding: Vec<Span> = bays
+        .iter()
+        .copied()
+        .filter(|b| b.job.is_none() && b.pod.is_some() && b.since.is_some())
+        .map(|b| {
+            let start = b.since.unwrap_or_default();
+            Span {
+                pod: b.pod.clone(),
+                repo: b.repo.clone(),
+                start,
+                end: now,
+                starting: true,
+                stuck: !loading && t.ok && now - start > STUCK_MS,
+                ..Span::default()
+            }
+        })
+        .collect();
+    let lane_count = slots.max(1);
+    let mut lane_ends = vec![i64::MIN; lane_count];
+    let mut lanes: Vec<Vec<Span>> = vec![vec![]; lane_count];
+    let mut ordered: Vec<Span> = spans.iter().chain(holding.iter()).cloned().collect();
+    ordered.sort_by_key(|s| s.start);
+    for span in ordered {
+        let lane = (0..lane_count).min_by_key(|&i| lane_ends[i]).unwrap_or(0);
+        lane_ends[lane] = lane_ends[lane].max(span.end);
+        lanes[lane].push(span);
+    }
     let stuck = stuck_bays.first().map(|_| Stuck {
         runners: stuck_bays.len(),
         since: stuck_bays
@@ -495,6 +557,9 @@ fn target_view(
         queue,
         slots,
         stuck,
+        spans,
+        holding,
+        lanes,
     }
 }
 
@@ -676,7 +741,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
     let targets: Vec<TargetView> = data
         .targets
         .iter()
-        .map(|t| target_view(t, &all, &times, now, data.github.checked_at.is_none()))
+        .map(|t| target_view(t, &all, &times, now, from, data.github.checked_at.is_none()))
         .collect();
 
     // ---- Metrics for the window, across all targets
@@ -884,6 +949,41 @@ mod tests {
             stuck.queued,
             want_stuck["queued"].as_u64().unwrap() as usize
         );
+        let spans: Vec<&Span> = m.targets.iter().flat_map(|t| &t.spans).collect();
+        let want_spans = e["spans"].as_array().unwrap();
+        assert_eq!(spans.len(), want_spans.len());
+        for (s, w) in spans.iter().zip(want_spans) {
+            assert_eq!(s.start, w[0].as_i64().unwrap());
+            assert_eq!(s.end, w[1].as_i64().unwrap());
+            assert_eq!(s.job.as_ref().unwrap().job.id, w[2].as_u64().unwrap());
+        }
+        let holding: Vec<&Span> = m.targets.iter().flat_map(|t| &t.holding).collect();
+        let want_holding = e["holding"].as_array().unwrap();
+        assert_eq!(holding.len(), want_holding.len());
+        for (s, w) in holding.iter().zip(want_holding) {
+            assert_eq!(s.start, w[0].as_i64().unwrap());
+            assert_eq!(s.end, w[1].as_i64().unwrap());
+            assert_eq!(s.pod.as_ref().unwrap().name, w[2].as_str().unwrap());
+            assert_eq!(s.repo.as_deref(), w[3].as_str());
+        }
+        let lanes: Vec<Vec<usize>> = m
+            .targets
+            .iter()
+            .map(|t| t.lanes.iter().map(|l| l.len()).collect())
+            .collect();
+        let want_lanes: Vec<Vec<usize>> = e["laneCounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_u64().unwrap() as usize)
+                    .collect()
+            })
+            .collect();
+        assert_eq!(lanes, want_lanes);
         let bays: Vec<&Bay> = m
             .targets
             .iter()

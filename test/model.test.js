@@ -476,6 +476,9 @@ test("the model summary matches the shared fixture", () => {
       ),
       staleJobs: m.stale.jobs,
       stuck: m.targets.map((T) => T.stuck),
+      spans: m.targets.flatMap((T) => T.spans.map((s) => [s.start, s.end, s.job.id])),
+      holding: m.targets.flatMap((T) => T.holding.map((s) => [s.start, s.end, s.pod.name, s.repo])),
+      laneCounts: m.targets.map((T) => T.lanes.map((l) => l.length)),
       activeRepos: m.activeRepos.length,
       metrics: {
         jobs: m.metrics.jobs,
