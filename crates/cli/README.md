@@ -27,6 +27,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall queue` | Waiting jobs, oldest first, with when each should start |
 | `pitwall jobs [--status S] [--repo R] [--author A] [--limit N]` | Recent jobs, running and queued first. `S` is `all`, `active`, `running`, `queued`, `failed`, `passed` or `cancelled`; `A` is `all`, `human`, `bot` or `agent` (AI coding agents). Each job says who is behind it |
 | `pitwall runners` | Each node's CPU and memory, and its bays: which repo and job, for how long, and how long that job usually takes |
+| `pitwall graph [--target <id>]` | Every runner as one tree: each target (up or down), its nodes, and each bay's job (repo, name, for how long), starting runner pod or free. `--json` is the stable document (`v`, `at`, `targets`) agents query |
 | `pitwall repos` | The repos with runners: pass rate, typical wait and run time, latest job |
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
@@ -114,6 +115,7 @@ config isn't the desktop app's, add `"env": { "PITWALL_CONFIG": "/path/to/config
 | `queue` | | Waiting jobs with start estimates |
 | `jobs` | | Recent jobs; filter by `status`, `repo`, `limit` |
 | `runners` | | Nodes and their bays |
+| `runner_graph` | | Every runner as one stable document (`v`, `at`, `targets`), or one target's (`target`) |
 | `repos` | | Repos with runners and how they're doing |
 | `pull_requests` | | PRs' runs, with failing jobs and steps |
 | `machine_health` | | The hosts' vitals and nodes' use |

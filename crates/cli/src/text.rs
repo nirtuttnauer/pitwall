@@ -345,6 +345,67 @@ fn bay_row(b: &Value) -> Vec<String> {
     vec!["    ▪".into(), what, time]
 }
 
+/// The runner graph as a tree: each target, its nodes, and each bay's job, starting pod or free.
+pub fn graph(v: &Value) -> String {
+    let mut out = String::new();
+    let at = v["at"].as_i64().unwrap_or(0);
+    for t in v["targets"].as_array().into_iter().flatten() {
+        let state = if t["ok"] == true {
+            format!(
+                "up · {}/{} bays busy · {} queued",
+                n(&t["running"]),
+                n(&t["slots"]),
+                n(&t["queued"])
+            )
+        } else {
+            format!(
+                "DOWN · {}",
+                t["error"].as_str().unwrap_or("not checked yet")
+            )
+        };
+        let _ = writeln!(out, "{} · {state}", s(&t["name"]));
+        for node in t["nodes"].as_array().into_iter().flatten() {
+            let _ = writeln!(
+                out,
+                "  {} · {}",
+                s(&node["name"]),
+                if node["ready"] == true {
+                    "ready"
+                } else {
+                    "NOT READY"
+                }
+            );
+            for b in node["bays"].as_array().into_iter().flatten() {
+                let _ = writeln!(out, "    {}", bay_tree(b, at));
+            }
+        }
+    }
+    out
+}
+
+/// One bay in the graph's tree: its job (repo, name, status, for how long), a runner pod
+/// starting, or free.
+fn bay_tree(b: &Value, at: i64) -> String {
+    let held = b["since"]
+        .as_i64()
+        .map(|since| d(&Value::from((at - since).max(0) / 1000)));
+    if b["job"].is_object() {
+        let j = &b["job"];
+        let state = match held {
+            Some(h) => format!("{} · {h}", s(&j["status"])),
+            None => s(&j["status"]).into(),
+        };
+        return format!("▪ {} · {} · {state}", s(&j["repo"]), s(&j["name"]));
+    }
+    if let Some(pod) = b["pod"].as_str() {
+        return match held {
+            Some(h) => format!("▪ runner pod {pod} starting · {h}"),
+            None => format!("▪ runner pod {pod} starting"),
+        };
+    }
+    "· free".into()
+}
+
 pub fn repos(v: &Value) -> String {
     let mut rows = vec![vec![
         "REPO".into(),
@@ -528,8 +589,29 @@ mod tests {
         assert!(queue(&ops::queue(&snap)).contains("STARTS IN"));
         assert!(jobs(&ops::jobs(&snap, "all", None, None, 5).unwrap()).contains("more (--limit)"));
         assert!(runners(&ops::runners(&snap)).contains("bays busy"));
+        let g = graph(&ops::graph(&snap, None).unwrap());
+        assert!(g.contains("garage · up"), "{g}");
+        assert!(g.contains("garage-pi · ready"), "{g}");
+        assert!(g.contains("· free"), "{g}");
+        assert!(g.contains('▪'), "{g}");
         assert!(repos(&ops::repos(&snap)).contains("acme/webshop"));
         assert!(health(&ops::health(&snap)).contains("CPUs"));
         let _ = prs(&ops::prs(&snap));
+    }
+
+    #[test]
+    fn a_bay_says_what_it_holds() {
+        let at = 600_000;
+        let busy = serde_json::json!({ "since": 540_000, "pod": "runner-1",
+            "job": { "id": 7, "repo": "acme/api", "name": "Build", "branch": "main",
+                     "status": "running", "startedAt": 540_000 } });
+        assert_eq!(bay_tree(&busy, at), "▪ acme/api · Build · running · 1m 00s");
+        let starting = serde_json::json!({ "since": 540_000, "pod": "runner-2", "job": null });
+        assert_eq!(
+            bay_tree(&starting, at),
+            "▪ runner pod runner-2 starting · 1m 00s"
+        );
+        let free = serde_json::json!({ "since": null, "pod": null, "job": null });
+        assert_eq!(bay_tree(&free, at), "· free");
     }
 }

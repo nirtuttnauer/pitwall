@@ -33,6 +33,8 @@ LOOK
       --author <a>          all, human, bot or agent (AI coding agents)
       --limit <n>           at most n jobs (default 25)
   runners                   Each node's bays: what runs where, for how long
+  graph                     Every runner as one tree: targets, their nodes and bays
+      --target <id>         only this target (id or name)
   repos                     The repos with runners, their pass rate and latest job
   prs                       Pull requests' runs: passing, failing or running
   health                    The hosts' vitals and each node's CPU and memory use
@@ -284,6 +286,10 @@ fn run(args: Args) -> Result<(), String> {
             text::jobs,
         ),
         "runners" => (ops::runners(&p.snapshot()), text::runners),
+        "graph" => (
+            ops::graph(&p.snapshot(), args.target.as_deref())?,
+            text::graph,
+        ),
         "repos" => (ops::repos(&p.snapshot()), text::repos),
         "prs" => (ops::prs(&p.snapshot()), text::prs),
         "health" => (ops::health(&p.snapshot()), text::health),

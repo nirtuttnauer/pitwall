@@ -14,6 +14,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **The runner graph.** `pitwall graph` shows every runner Pitwall knows about as one tree -
+  each target (up or down), its nodes, and each bay's job (repo, name, how long), starting
+  runner pod or free - across ARC over SSH, plain GitHub runners and this machine.
+  `--target <id>` limits it to one target, and `--json` (and the MCP `runner_graph` tool)
+  returns the stable document `{ v: 1, at, targets: [...] }` that agents and plugins query.
 - **This machine as a runner, in one step.** **Settings › This machine as a runner** registers
   the computer Pitwall runs on as a self-hosted GitHub Actions runner: it downloads GitHub's
   runner for this OS and CPU, checks it against GitHub's published SHA-256, registers it with

@@ -48,6 +48,11 @@ fn eta_args() -> Value {
                    "description": "Which runs show the jobs a push starts: push, or pull_request for a PR update." },
     }, "required": ["repo"], "additionalProperties": false })
 }
+fn graph_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "target": { "type": "string", "description": "Only this target: its id or name (from `status`)." },
+    }, "additionalProperties": false })
+}
 fn log_args() -> Value {
     json!({ "type": "object", "properties": {
         "job_id": { "type": "integer", "description": "From `jobs`, `queue` or `pull_requests`." },
@@ -81,6 +86,8 @@ const TOOLS: &[Tool] = &[
         description: "Recent jobs on the runners, running and queued first, then newest first. Filter by status, repo or author (human, bot, AI agent). Each has its job id, run id, author, step, timings and URL." },
     Tool { name: "runners", title: "Nodes and runners", write: false, schema: no_args,
         description: "Each target's nodes with CPU and memory use, and their runner bays: which are busy, with which repo and job, for how long, and how long that job usually takes." },
+    Tool { name: "runner_graph", title: "Runner graph", write: false, schema: graph_args,
+        description: "One graph of every runner Pitwall knows about: each target (up or down, with its error), its nodes and bays, and on each bay the job it runs (id, repo, name, branch, status, start) or the runner pod starting, or nothing (free). A stable document (v, at, targets) for agents; `target` limits it to one target." },
     Tool { name: "repos", title: "Repos with runners", write: false, schema: no_args,
         description: "The repos the targets serve: recent job counts, pass rate, typical wait and run time, and their latest job." },
     Tool { name: "pull_requests", title: "Pull request runs", write: false, schema: no_args,
@@ -262,6 +269,7 @@ impl Server {
                 );
             }
             "runners" => return Ok(ops::runners(&p.snapshot())),
+            "runner_graph" => return ops::graph(&p.snapshot(), args["target"].as_str()),
             "repos" => return Ok(ops::repos(&p.snapshot())),
             "pull_requests" => return Ok(ops::prs(&p.snapshot())),
             "machine_health" => return Ok(ops::health(&p.snapshot())),
@@ -400,6 +408,32 @@ mod tests {
         let id = jobs["result"]["structuredContent"]["jobs"][0]["id"].clone();
         let log = call(&mut s, "job_log", json!({ "job_id": id, "lines": 5 }));
         assert_eq!(log["result"]["structuredContent"]["lines"], 5);
+    }
+
+    #[test]
+    fn the_graph_tool_takes_a_target() {
+        let mut s = server(false);
+        let r = call(&mut s, "runner_graph", json!({}));
+        assert_eq!(r["result"]["isError"], false);
+        assert_eq!(r["result"]["structuredContent"]["v"], 1);
+        assert!(!r["result"]["structuredContent"]["targets"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        let r = call(&mut s, "runner_graph", json!({ "target": "garage" }));
+        assert_eq!(
+            r["result"]["structuredContent"]["targets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let r = call(&mut s, "runner_graph", json!({ "target": "nope" }));
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("nope"));
     }
 
     #[test]

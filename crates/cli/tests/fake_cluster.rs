@@ -246,8 +246,26 @@ fn reads_the_cluster_and_github() {
     let log = f.json(&["log", "1001"]);
     assert_eq!(log["log"], "one\ntwo");
 
+    let g = f.json(&["graph"]);
+    assert_eq!(g["v"], 1);
+    assert_eq!(g["targets"][0]["id"], "pi");
+    assert_eq!(g["targets"][0]["ok"], true);
+    assert!(!g["targets"][0]["nodes"].as_array().unwrap().is_empty());
+    assert_eq!(
+        f.json(&["graph", "--target", "pi"])["targets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let unknown = f.run(&["graph", "--target", "nope"]);
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("No target"));
+
     let text = String::from_utf8(f.run(&["status"]).stdout).unwrap();
     assert!(text.contains("Pi") && text.contains("1 queued"), "{text}");
+    let tree = String::from_utf8(f.run(&["graph"]).stdout).unwrap();
+    assert!(tree.contains("Pi · up") && tree.contains("free"), "{tree}");
 }
 
 #[test]
@@ -369,7 +387,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "pitwall");
-    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 10);
     assert_eq!(
         r[2]["result"]["structuredContent"]["targets"][0]["ok"],
         true
@@ -389,7 +407,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 14);
+    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 15);
     assert_eq!(by_id(2)["result"]["isError"], false, "{}", by_id(2));
     assert_eq!(f.posts(), "POST repos/acme/app/actions/jobs/1001/rerun\n");
     assert_eq!(by_id(3)["result"]["isError"], false, "{}", by_id(3));

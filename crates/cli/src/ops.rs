@@ -494,6 +494,85 @@ pub fn runners(s: &Snapshot) -> Value {
     json!({ "targets": targets })
 }
 
+/// One graph of every runner Pitwall knows about, across all its sources (ARC over SSH, plain
+/// GitHub runners, this machine): each target, its nodes and their bays, and the job or runner
+/// pod on each bay. `target` limits it to one (by id or name); an unknown one is an error
+/// listing what there is.
+pub fn graph(s: &Snapshot, target: Option<&str>) -> Result<Value, String> {
+    let views: Vec<&model::TargetView> = match target {
+        None => s.model.targets.iter().collect(),
+        Some(t) => s
+            .model
+            .targets
+            .iter()
+            .filter(|v| v.target.id == t || v.target.name == t)
+            .collect(),
+    };
+    if target.is_some() && views.is_empty() {
+        let known: Vec<String> = s
+            .model
+            .targets
+            .iter()
+            .map(|v| format!("{} ({})", v.target.id, v.target.name))
+            .collect();
+        return Err(format!(
+            "No target {:?}. Known targets: {}.",
+            target.unwrap_or_default(),
+            if known.is_empty() {
+                "none".to_string()
+            } else {
+                known.join(", ")
+            }
+        ));
+    }
+    let targets: Vec<Value> = views.into_iter().map(graph_target).collect();
+    Ok(json!({ "v": 1, "at": s.now, "targets": targets }))
+}
+
+/// One target of the runner graph.
+fn graph_target(t: &model::TargetView) -> Value {
+    let nodes: Vec<Value> = t
+        .nodes
+        .iter()
+        .map(|n| {
+            json!({
+                "name": n.node.name,
+                "ready": n.node.ready,
+                "bays": n.bays.iter().map(graph_bay).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    json!({
+        "id": t.target.id,
+        "name": t.target.name,
+        "ok": t.target.ok,
+        "error": t.target.error,
+        "slots": t.slots,
+        "running": t.running_count,
+        "queued": t.queue.len(),
+        "nodes": nodes,
+    })
+}
+
+/// One bay of the runner graph: since when it's held, by which job or runner pod.
+fn graph_bay(b: &model::Bay) -> Value {
+    let job = b.job.as_ref().map(|j| {
+        json!({
+            "id": j.job.id,
+            "repo": j.repo_full,
+            "name": j.job.name,
+            "branch": j.job.branch,
+            "status": kind_name(j.kind),
+            "startedAt": j.job.started_at,
+        })
+    });
+    json!({
+        "since": b.since,
+        "job": job,
+        "pod": b.pod.as_ref().map(|p| p.name.clone()),
+    })
+}
+
 /// The repos the targets serve, with their latest job and how they've been doing.
 pub fn repos(s: &Snapshot) -> Value {
     let m = &s.model;
@@ -1033,6 +1112,92 @@ mod tests {
         assert!(repos(&s)["repos"].as_array().unwrap().len() >= 3);
         assert!(health(&s)["targets"][0]["vitals"]["cpus"].is_number());
         let _ = prs(&s);
+    }
+
+    fn keys(v: &Value) -> Vec<&str> {
+        v.as_object().unwrap().keys().map(String::as_str).collect()
+    }
+
+    #[test]
+    fn the_demo_graph_has_every_runner() {
+        let mut p = Pitwall::demo();
+        let s = p.snapshot();
+        let g = graph(&s, None).unwrap();
+        // The document agents depend on: exactly these keys, nowhere else.
+        let mut want = keys(&g);
+        want.sort_unstable();
+        assert_eq!(want, ["at", "targets", "v"]);
+        assert_eq!(g["v"], 1);
+        assert_eq!(g["at"], s.now);
+        let ts = g["targets"].as_array().unwrap();
+        assert_eq!(ts.len(), s.model.targets.len());
+        let t = &ts[0];
+        let tv = &s.model.targets[0];
+        let mut want = keys(t);
+        want.sort_unstable();
+        assert_eq!(
+            want,
+            ["error", "id", "name", "nodes", "ok", "queued", "running", "slots"]
+        );
+        assert_eq!(t["id"], "demo");
+        assert_eq!(t["name"], "garage");
+        assert_eq!(t["ok"], true);
+        assert!(t["error"].is_null());
+        assert_eq!(t["slots"], tv.slots as u64);
+        assert_eq!(t["running"], tv.running_count as u64);
+        assert_eq!(t["queued"], tv.queue.len() as u64);
+        let nodes = t["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), tv.nodes.len());
+        for (node, nv) in nodes.iter().zip(&tv.nodes) {
+            assert_eq!(node["name"], nv.node.name);
+            assert_eq!(node["ready"], nv.node.ready);
+            assert_eq!(node["bays"].as_array().unwrap().len(), nv.bays.len());
+        }
+        let bays: Vec<&Value> = nodes
+            .iter()
+            .flat_map(|n| n["bays"].as_array().unwrap())
+            .collect();
+        assert_eq!(bays.len(), tv.slots);
+        for b in &bays {
+            let mut want = keys(b);
+            want.sort_unstable();
+            assert_eq!(want, ["job", "pod", "since"]);
+            assert!(b["since"].is_i64() || b["since"].is_null());
+            assert!(b["pod"].is_string() || b["pod"].is_null());
+            match &b["job"] {
+                Value::Null => {}
+                j => {
+                    let mut want = keys(j);
+                    want.sort_unstable();
+                    assert_eq!(
+                        want,
+                        ["branch", "id", "name", "repo", "startedAt", "status"]
+                    );
+                    assert!(!j["repo"].as_str().unwrap().is_empty());
+                    assert!(!j["name"].as_str().unwrap().is_empty());
+                    assert!(j["startedAt"].is_i64());
+                }
+            }
+        }
+        assert!(bays.iter().any(|b| b["job"].is_object()), "a busy bay");
+        assert!(bays.iter().any(|b| b["job"].is_null()), "a free bay");
+        // One target by id or by name; an unknown one says what there is.
+        assert_eq!(
+            graph(&s, Some("demo")).unwrap()["targets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            graph(&s, Some("garage")).unwrap()["targets"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let e = graph(&s, Some("nope")).unwrap_err();
+        assert!(e.contains("nope") && e.contains("demo (garage)"), "{e}");
     }
 
     #[test]
