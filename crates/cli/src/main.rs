@@ -6,6 +6,7 @@
 //!   pitwall eta                    how long a push from this repo would wait and run
 //!   pitwall mcp                    an MCP server on stdio, for Claude and other agents
 
+mod audit;
 mod host;
 mod mcp;
 mod ops;
@@ -38,6 +39,8 @@ LOOK
   repos                     The repos with runners, their pass rate and latest job
   prs                       Pull requests' runs: passing, failing or running
   health                    The hosts' vitals and each node's CPU and memory use
+  audit                     Applied changes (fleet, repo, host runner, rerun, cancel), newest first
+      --limit <n>           at most n entries (default 20, 0 for all)
   log <job-id>              The end of a job's log (live while it runs)
       --lines <n>           lines from the end (default 200, 0 for all)
 
@@ -185,8 +188,23 @@ fn open(args: &Args) -> Result<Pitwall, String> {
     if args.demo {
         return Ok(Pitwall::demo());
     }
-    let (cfg, history) = config::load_live(args.config.clone(), args.history.clone())?;
-    Ok(Pitwall::live(cfg, history))
+    let path = config::resolve(args.config.clone());
+    let (cfg, history) = config::load_live(Some(path.clone()), args.history.clone())?;
+    Ok(Pitwall::live(cfg, history).with_audit(audit::beside(&path)))
+}
+
+/// `pitwall audit`: the local log of applied changes, newest first.
+fn show_audit(args: &Args) -> Result<(), String> {
+    let entries = ops::audit(&audit::path(args.config.clone()), args.limit.unwrap_or(20));
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&entries).expect("JSON serializes")
+        );
+    } else {
+        print!("{}", text::audit(&entries));
+    }
+    Ok(())
 }
 
 /// A positive id from the command line.
@@ -243,6 +261,7 @@ fn run(args: Args) -> Result<(), String> {
             return Ok(());
         }
         "update" => return update::run(args.check, args.yes, args.json),
+        "audit" => return show_audit(&args),
         "eta" if args.install_hook => return install_hook(),
         "host-runner" if args.demo => {
             return Err("This is the demo: nothing runs on this machine.".into())

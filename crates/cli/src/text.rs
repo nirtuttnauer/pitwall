@@ -1,7 +1,7 @@
 //! The CLI's plain-text answers, drawn from the same JSON the `--json` flag and the MCP
 //! tools return. No colour, so it pipes and greps cleanly.
 
-use pitwall_core::format::{dur, pct};
+use pitwall_core::format::{dur, iso, pct};
 use serde_json::Value;
 use std::fmt::Write;
 
@@ -404,6 +404,38 @@ fn bay_tree(b: &Value, at: i64) -> String {
         };
     }
     "· free".into()
+}
+
+/// The audit log, one line per change, newest first:
+/// 2026-12-18 14:02 · cli · repo · pi · added acme/web · ok
+pub fn audit(v: &Value) -> String {
+    let entries = v.as_array().cloned().unwrap_or_default();
+    if entries.is_empty() {
+        return "No changes recorded yet.\n".into();
+    }
+    let mut out = String::new();
+    for e in &entries {
+        // ISO UTC, as the log stores it: 2026-12-18T14:02:07Z → 2026-12-18 14:02.
+        let at = iso(e["at"].as_i64().unwrap_or(0));
+        let mut bits = vec![
+            format!("{} {}", &at[..10], &at[11..16]),
+            s(&e["source"]).into(),
+            s(&e["action"]).into(),
+        ];
+        if let Some(t) = e["target"].as_str() {
+            bits.push(t.into());
+        }
+        if let Some(m) = e["message"].as_str() {
+            bits.push(m.into());
+        }
+        bits.push(if e["ok"] == true {
+            "ok".into()
+        } else {
+            "failed".into()
+        });
+        let _ = writeln!(out, "{}", bits.join(" · "));
+    }
+    out
 }
 
 /// A fleet plan: each target, the repos to add (+) and remove (-), and how many stay.

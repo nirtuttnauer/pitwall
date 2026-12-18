@@ -3,6 +3,7 @@
 //! asks first, prints progress, and adds or removes the "This machine" target in config.json so
 //! the runners show up in `pitwall runners` and in the app.
 
+use crate::audit;
 use pitwall_core::{config, hostrunner};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -130,32 +131,46 @@ fn add(repos: &[String], o: &Options) -> Result<(), String> {
                 .collect()
         })
         .unwrap_or_else(|| vec![r["org"].as_str().unwrap_or("").to_string()]);
+    let subject = names.join(", ");
     crate::ask(
         &format!(
-            "Register this machine as a runner for {} (downloads GitHub's runner; its jobs run here as you)",
-            names.join(", ")
+            "Register this machine as a runner for {subject} (downloads GitHub's runner; its jobs run here as you)"
         ),
         o.yes,
     )?;
     let quiet = o.json;
-    let (message, made) = hostrunner::add(&input, move |line| {
+    let (message, made) = match hostrunner::add(&input, move |line| {
         if !quiet {
             eprintln!("  {line}");
         }
-    })?;
+    }) {
+        Ok(done) => done,
+        Err(e) => {
+            record(o, "add", Some(&subject), json!({}), false, Some(&e));
+            return Err(e);
+        }
+    };
+    let registered: Vec<String> = made.iter().map(|r| r.name.clone()).collect();
     let target = match made.first() {
         Some(first) => update_targets(o, |t| {
             hostrunner::add_host_target(t, &first.label, &first.watch, &hostrunner::new_target_id())
         }),
         None => Ok(false),
     };
-    report(
+    let done = report(o, "registered", &message, &registered, target);
+    let (ok, message) = match &done {
+        Ok(()) => (true, message.clone()),
+        Err(e) => (false, format!("{message} ({e})")),
+    };
+    record(
         o,
-        "registered",
-        &message,
-        &made.iter().map(|r| r.name.clone()).collect::<Vec<_>>(),
-        target,
-    )
+        "add",
+        Some(&subject),
+        json!({ "runners": registered }),
+        ok,
+        Some(&message),
+    );
+    done
 }
 
 fn remove(name: &str, o: &Options) -> Result<(), String> {
@@ -169,14 +184,44 @@ fn remove(name: &str, o: &Options) -> Result<(), String> {
         o.yes,
     )?;
     let quiet = o.json;
-    let (message, gone) = hostrunner::remove(name, move |line| {
+    let (message, gone) = match hostrunner::remove(name, move |line| {
         if !quiet {
             eprintln!("  {line}");
         }
-    })?;
+    }) {
+        Ok(done) => done,
+        Err(e) => {
+            record(o, "remove", Some(name), json!({}), false, Some(&e));
+            return Err(e);
+        }
+    };
     let left = hostrunner::records();
     let target = update_targets(o, |t| hostrunner::drop_host_target(t, &gone.label, &left));
-    report(o, "removed", &message, &[gone.name], target)
+    let done = report(o, "removed", &message, &[gone.name], target);
+    let (ok, message) = match &done {
+        Ok(()) => (true, message.clone()),
+        Err(e) => (false, format!("{message} ({e})")),
+    };
+    record(o, "remove", Some(name), json!({}), ok, Some(&message));
+    done
+}
+
+/// Record a host-runner change in the audit log. Never fails the change.
+fn record(
+    o: &Options,
+    op: &str,
+    target: Option<&str>,
+    detail: Value,
+    ok: bool,
+    message: Option<&str>,
+) {
+    let path = audit::path(o.config.clone());
+    let mut detail = detail;
+    detail["op"] = op.into();
+    audit::record(
+        &path,
+        &audit::entry("cli", "host-runner", target, detail, ok, message),
+    );
 }
 
 /// Changes config.json's targets; Ok(true) when they changed.

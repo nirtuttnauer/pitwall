@@ -2,6 +2,7 @@
 //! question returns plain JSON (the CLI's `--json`, the MCP tools' results); the CLI draws
 //! its tables from the same values, so the two never disagree.
 
+use crate::audit;
 use pitwall_core::authors::AuthorKind;
 use pitwall_core::config::{valid_repo, Config};
 use pitwall_core::eta::{self, Range};
@@ -36,6 +37,8 @@ pub struct Pitwall {
     refresh: Option<Arc<AtomicBool>>,
     /// After a change, answers wait for a poll newer than this, so they show the change.
     fresher_than: Option<i64>,
+    /// Where applied changes are recorded (audit.jsonl), or None in the demo.
+    audit: Option<std::path::PathBuf>,
 }
 
 /// One look at everything: the poller's state and the dashboard model built from it.
@@ -55,6 +58,7 @@ impl Pitwall {
             poller: None,
             refresh: None,
             fresher_than: None,
+            audit: None,
         }
     }
 
@@ -68,7 +72,14 @@ impl Pitwall {
             poller: Some(poller),
             refresh: None,
             fresher_than: None,
+            audit: None,
         }
+    }
+
+    /// Record applied changes in this audit log (audit.jsonl beside config.json).
+    pub fn with_audit(mut self, path: std::path::PathBuf) -> Self {
+        self.audit = Some(path);
+        self
     }
 
     pub fn is_demo(&self) -> bool {
@@ -794,9 +805,26 @@ impl Pitwall {
                     }
                 };
                 let lines = sink.clone();
-                let done = self.apply(&change, move |line| {
+                let done = self.apply_quiet(&change, move |line| {
                     lines.lock().unwrap()(format!("  {line}"));
                 });
+                if let Some(path) = &self.audit {
+                    let (ok, message) = match &done {
+                        Ok(v) => (true, v["message"].as_str().map(String::from)),
+                        Err(e) => (false, Some(e.clone())),
+                    };
+                    audit::record(
+                        path,
+                        &audit::entry(
+                            "cli",
+                            "fleet",
+                            Some(id),
+                            json!({ "op": op, "repo": &repo }),
+                            ok,
+                            message.as_deref(),
+                        ),
+                    );
+                }
                 match done {
                     Ok(v) => applied.push(json!({ "target": id, "op": op, "repo": repo,
                                                   "ok": true, "message": v["message"] })),
@@ -986,6 +1014,12 @@ pub fn health(s: &Snapshot) -> Value {
     json!({ "targets": targets })
 }
 
+/// The local audit log (audit.jsonl): applied changes, newest first, at most `limit` of them
+/// (0: all). Damaged lines are skipped; a missing file is an empty list.
+pub fn audit(path: &Path, limit: usize) -> Value {
+    Value::Array(audit::read(path, limit))
+}
+
 fn find_job(state: &State, job_id: u64) -> Result<JobView, String> {
     all_jobs(state)
         .into_iter()
@@ -1094,6 +1128,38 @@ impl Change {
                 "add" => format!("Give {owner}/{repo} runners on {target}"),
                 _ => format!("Take {owner}/{repo}'s runners away from {target}"),
             },
+        }
+    }
+
+    /// How the audit log names this change: its action, what it was about, and the details.
+    fn audit(&self) -> (&'static str, Option<String>, Value) {
+        match self {
+            Change::RerunJob { repo, job } => (
+                "action",
+                Some(repo.clone()),
+                json!({ "op": "rerun", "id": job.job.id }),
+            ),
+            Change::RerunFailed { repo, run_id, .. } => (
+                "action",
+                Some(repo.clone()),
+                json!({ "op": "rerun-failed", "id": run_id }),
+            ),
+            Change::CancelRun { repo, run_id, .. } => (
+                "action",
+                Some(repo.clone()),
+                json!({ "op": "cancel", "id": run_id }),
+            ),
+            Change::Repo {
+                op,
+                owner,
+                repo,
+                target,
+                ..
+            } => (
+                "repo",
+                Some(target.clone()),
+                json!({ "op": op, "repo": format!("{owner}/{repo}") }),
+            ),
         }
     }
 }
@@ -1229,7 +1295,36 @@ impl Pitwall {
     }
 
     /// Make a checked change. Progress lines (repo changes take minutes) go to `on_line`.
+    /// The change, made or failed, is recorded in the audit log when there is one.
     pub fn apply(
+        &mut self,
+        change: &Change,
+        on_line: impl FnMut(String) + Send + 'static,
+    ) -> Result<Value, String> {
+        let result = self.apply_quiet(change, on_line);
+        if let Some(path) = &self.audit {
+            let (action, target, detail) = change.audit();
+            let (ok, message) = match &result {
+                Ok(v) => (true, v["message"].as_str().map(String::from)),
+                Err(e) => (false, Some(e.clone())),
+            };
+            audit::record(
+                path,
+                &audit::entry(
+                    "cli",
+                    action,
+                    target.as_deref(),
+                    detail,
+                    ok,
+                    message.as_deref(),
+                ),
+            );
+        }
+        result
+    }
+
+    /// Apply without recording it: `fleet apply` records each change as a fleet change instead.
+    fn apply_quiet(
         &mut self,
         change: &Change,
         on_line: impl FnMut(String) + Send + 'static,

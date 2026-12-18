@@ -203,6 +203,15 @@ impl Fixture {
         serde_json::from_str(&std::fs::read_to_string(self.dir.join("cluster.json")).unwrap())
             .unwrap()
     }
+
+    /// The audit log's entries, oldest first: audit.jsonl sits beside config.json.
+    fn audit(&self) -> Vec<Value> {
+        std::fs::read_to_string(self.dir.join("audit.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect()
+    }
 }
 
 impl Drop for Fixture {
@@ -367,6 +376,28 @@ fn changes_ask_first_then_act() {
         .unwrap()
         .iter()
         .any(|a| a["url"] == "https://github.com/acme/web"));
+
+    // Each applied repo change is in the local audit log, and `pitwall audit` reads it.
+    let audit = f.audit();
+    for op in ["add", "remove"] {
+        assert!(
+            audit.iter().any(|e| e["source"] == "cli"
+                && e["action"] == "repo"
+                && e["target"] == "Pi"
+                && e["detail"]["op"] == op
+                && e["detail"]["repo"] == "acme/web"
+                && e["ok"] == true),
+            "{op}: {audit:?}"
+        );
+    }
+    let seen = f.json(&["audit"]);
+    assert!(
+        seen.as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["detail"]["repo"] == "acme/web"),
+        "{seen}"
+    );
 }
 
 /// An MCP session over stdio, as Claude Code or Claude Desktop would hold it.
@@ -634,6 +665,37 @@ fn a_fleet_file_is_applied_for_real() {
         "{now:?}"
     );
 
+    // Every applied change is in the audit log, one JSON line each, with the documented fields.
+    let audit = f.audit();
+    for (op, repo) in [("remove", "acme/old"), ("add", "acme/new")] {
+        assert!(
+            audit.iter().any(|e| e["source"] == "cli"
+                && e["action"] == "fleet"
+                && e["target"] == "pi"
+                && e["detail"]["op"] == op
+                && e["detail"]["repo"] == repo
+                && e["ok"] == true
+                && e["message"].is_string()),
+            "{op} {repo}: {audit:?}"
+        );
+    }
+    let mut keys: Vec<&str> = audit[0]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["action", "at", "detail", "message", "ok", "source", "target"]
+    );
+    // `pitwall audit` reads it back, newest first: the addition came after the removal.
+    let seen = f.json(&["audit"]);
+    let seen = seen.as_array().unwrap();
+    assert_eq!(seen[0]["detail"]["repo"], "acme/new", "{seen:?}");
+    assert!(seen.len() >= 2, "{seen:?}");
+
     // And the same file now plans nothing.
     let plan = f.json(&["fleet", "apply", fleet]);
     assert_eq!(plan["applied"], json!([]));
@@ -680,4 +742,6 @@ fn a_down_target_changes_nothing() {
     assert!(err.contains("isn't answering"), "{err}");
     assert!(err.contains("acme/web"), "{err}");
     assert_eq!(scale_set_urls(&f), ["https://github.com/acme/app"]);
+    // A change that never applied isn't in the audit log.
+    assert!(f.audit().is_empty(), "{:?}", f.audit());
 }

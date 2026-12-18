@@ -33,6 +33,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall repos` | The repos with runners: pass rate, typical wait and run time, latest job |
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
+| `pitwall audit [--limit N]` | The local audit log (`audit.jsonl` beside `config.json`): every applied change from the CLI, the MCP server and the browser version, newest first. `N` defaults to 20 (`0` for all); `--json` is the entries |
 | `pitwall log <job-id> [--lines N]` | The end of a job's log: live from the runner pod while it runs, from GitHub after |
 | `pitwall eta [owner/name] [--event E] [--brief]` | If you pushed now: when each job would get a runner, how long it runs, and when the push is done, with a quick-to-slow range. The repo defaults to the clone you're in |
 | `pitwall eta --install-hook` | Add a git pre-push hook to this clone that prints that estimate on every push (it never blocks one) |

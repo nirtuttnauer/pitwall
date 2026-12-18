@@ -29,6 +29,19 @@ const put = (body, headers = {}) =>
   });
 const status = async (path, init) => (await fetch(base + path, init)).status;
 
+/** The audit log's entries, oldest first. */
+async function auditEntries() {
+  try {
+    return (await readFile(join(data, "audit.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+}
+
 /** Every file under dir, as paths relative to it (assets/x.js, index.html…). */
 async function filesUnder(dir, prefix = "") {
   const entries = await readdir(dir, { withFileTypes: true });
@@ -309,6 +322,19 @@ test("rejects bad targets with field errors and saves good config", async () => 
   const saved = JSON.parse(await readFile(join(data, "config.json"), "utf8"));
   assert.equal(saved.targets[0].name, "Off");
   assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), saved);
+
+  // Both saves and refusals land in the local audit log (src/audit.js), one JSON line each.
+  const entries = await auditEntries();
+  const done = entries.filter((e) => e.action === "config" && e.ok === true).at(-1);
+  assert.ok(done, "a saved config");
+  assert.deepEqual(Object.keys(done), ["at", "source", "action", "target", "detail", "ok", "message"]);
+  assert.equal(done.source, "server");
+  assert.equal(done.target, null);
+  assert.deepEqual(done.detail.targets, ["off"]);
+  assert.ok(
+    entries.some((e) => e.action === "config" && e.ok === false),
+    "a refused config",
+  );
 });
 
 test("actions and logs are refused for other sites and unknown repos", async () => {
@@ -325,6 +351,11 @@ test("actions and logs are refused for other sites and unknown repos", async () 
   assert.match((await own.json()).error, /isn't served/);
   assert.equal(await status("/api/log?repo=acme/app&job=1"), 400);
   assert.equal(await status("/api/log?repo=acme/app&job=1;id"), 400);
+
+  const failed = (await auditEntries()).filter((e) => e.action === "action").at(-1);
+  assert.equal(failed.ok, false, "the refused action was recorded");
+  assert.equal(failed.source, "server");
+  assert.deepEqual(failed.detail, { op: "cancelRun", id: 1 });
 });
 
 test("this machine as a runner: only this page may ask, and bad requests are refused before anything runs", async () => {
@@ -354,6 +385,11 @@ test("this machine as a runner: only this page may ask, and bad requests are ref
     .map((l) => JSON.parse(l));
   assert.deepEqual(lines.at(-1).ok, false);
   assert.match(lines.at(-1).error, /isn't a runner name/);
+
+  const failed = (await auditEntries()).filter((e) => e.action === "host-runner").at(-1);
+  assert.equal(failed.ok, false, "the refused removal was recorded");
+  assert.equal(failed.target, "../x");
+  assert.equal(failed.detail.op, "remove");
 });
 
 test("the demo answers every list the page reads with a list", async () => {

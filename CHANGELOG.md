@@ -139,6 +139,12 @@ Everything since 0.2.0. The first release published on GitHub.
 - README translations in 17 languages with a language switcher ([#4]), a demo loop at the top
   of the README ([#11]) and a link to the Pitwall page on tutn.io ([#14]).
 - SECURITY.md, with how to report a vulnerability privately. ([#1])
+- **A local audit log.** Every applied change - a fleet apply, a repo added or removed, a host
+  runner registered or removed, a config save, a job rerun or cancelled - is appended to
+  `audit.jsonl` beside `history.jsonl` as one JSON line (`at`, `source`, `action`, `target`,
+  `detail`, `ok`, `message`), from the browser version and the `pitwall` CLI (and its MCP
+  server). `pitwall audit [--limit N] [--json]` reads it back, newest first; damaged lines are
+  skipped, and a failed write never fails the change.
 
 ### Changed
 

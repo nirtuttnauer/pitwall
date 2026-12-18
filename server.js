@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzip as gzipCallback } from "node:zlib";
 import { runAction } from "./src/actions.js";
+import { appendAudit, auditEntry } from "./src/audit.js";
 import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
 import { demoConfig, demoHealth, demoHistory, demoLog, demoState } from "./src/demo.js";
 import { displaySummary, displayText } from "./src/display.js";
@@ -71,6 +72,21 @@ const CONFIG = join(DATA, "config.json");
 const REPO_CACHE = join(DATA, ".repos.json");
 const HISTORY = join(DATA, "history.jsonl"); // finished jobs, one JSON object per line
 const HEALTH = join(DATA, "health.jsonl"); // the hosts' vitals, one sample a minute
+const AUDIT = join(DATA, "audit.jsonl"); // applied changes, one JSON object per line (src/audit.js)
+/**
+ * Record an applied change in the audit log. Best effort: a write error is logged, the
+ * change itself already happened.
+ * @param {"config" | "action" | "repo" | "host-runner" | "fleet"} action
+ * @param {string | null} target
+ * @param {Record<string, unknown>} detail
+ * @param {boolean} ok
+ * @param {string | null} message
+ */
+function audit(action, target, detail, ok, message) {
+  appendAudit(AUDIT, auditEntry({ source: "server", action, target, detail, ok, message })).catch((e) => {
+    console.error(`Couldn't write the audit log ${AUDIT}: ${/** @type {Error} */ (e).message}`);
+  });
+}
 // Lets a desk device on your network read /api/display (and nothing else) from another
 // address, with ?token=… or "Authorization: Bearer …". Unset, /api/display is local only.
 const DISPLAY_TOKEN = process.env.PITWALL_DISPLAY_TOKEN || "";
@@ -674,6 +690,11 @@ async function hostRunnerChange(req, res, op) {
   } catch {
     return json(res, 400, { error: "Couldn't read that request." });
   }
+  // What the change is about: the runner's name when removing, the org or repos when adding.
+  const target =
+    op === "remove"
+      ? String(body?.name ?? "")
+      : String(body?.org || (Array.isArray(body?.repos) ? body.repos.join(", ") : (body?.repos ?? "")));
   return streamNdjson(res, async (send) => {
     try {
       const message =
@@ -681,10 +702,13 @@ async function hostRunnerChange(req, res, op) {
           ? await hostRunners.add(body, (line) => send({ line }))
           : await hostRunners.remove(String(body?.name ?? ""), (line) => send({ line }));
       send({ done: true, ok: true, message });
+      audit("host-runner", target || null, { op }, true, message);
       plugins.emit("host-runner", { op, ok: true, message });
     } catch (e) {
-      send({ done: true, ok: false, error: String(/** @type {any} */ (e)?.message ?? e) });
-      plugins.emit("host-runner", { op, ok: false, error: String(/** @type {any} */ (e)?.message ?? e) });
+      const error = String(/** @type {any} */ (e)?.message ?? e);
+      send({ done: true, ok: false, error });
+      audit("host-runner", target || null, { op }, false, error);
+      plugins.emit("host-runner", { op, ok: false, error });
     } finally {
       poller.rescan();
     }
@@ -697,13 +721,18 @@ async function hostRunnerChange(req, res, op) {
  * @param {Res} res
  */
 async function actionRoute(req, res) {
+  /** @type {any} */
+  let body;
   try {
-    const body = JSON.parse(await readBody(req));
+    body = JSON.parse(await readBody(req));
     await runAction(poller, body);
+    audit("action", body.repo ?? null, { op: body.action, id: body.id ?? null }, true, `${body.action} ${body.id}`);
     plugins.emit("action", { action: body.action, repo: body.repo, id: body.id });
     return json(res, 200, { ok: true });
   } catch (e) {
-    return json(res, 400, { error: String(/** @type {any} */ (e)?.message ?? e) });
+    const error = String(/** @type {any} */ (e)?.message ?? e);
+    if (body) audit("action", body.repo ?? null, { op: body.action, id: body.id ?? null }, false, error);
+    return json(res, 400, { error });
   }
 }
 
@@ -715,22 +744,30 @@ async function actionRoute(req, res) {
 async function repoChangeRoute(req, res) {
   /** @type {ReturnType<typeof checkRepoChange>} */
   let change;
+  /** @type {any} */
+  let body;
   try {
-    change = checkRepoChange(poller.state, config, JSON.parse(await readBody(req)));
+    body = JSON.parse(await readBody(req));
+    change = checkRepoChange(poller.state, config, body);
   } catch (e) {
     return json(res, 400, { error: String(/** @type {any} */ (e)?.message ?? e) });
   }
   if (changing) return json(res, 409, { error: `Still working on ${changing}.` });
   changing = `${change.owner}/${change.repo}`;
+  const target = config.targets?.find((t) => t.id === body.targetId)?.name ?? null;
+  const detail = { op: change.op, repo: `${change.owner}/${change.repo}` };
   return streamNdjson(res, async (send) => {
     const what = { op: change.op, owner: change.owner, repo: change.repo, label: change.label };
     try {
       const message = await changeRepo(change, (line) => send({ line }));
       send({ done: true, ok: true, message });
+      audit("repo", target, detail, true, `${change.op === "add" ? "added" : "removed"} ${detail.repo}`);
       plugins.emit("repos", { ...what, ok: true, message });
     } catch (e) {
-      send({ done: true, ok: false, error: String(/** @type {any} */ (e)?.message ?? e) });
-      plugins.emit("repos", { ...what, ok: false, error: String(/** @type {any} */ (e)?.message ?? e) });
+      const error = String(/** @type {any} */ (e)?.message ?? e);
+      send({ done: true, ok: false, error });
+      audit("repo", target, detail, false, error);
+      plugins.emit("repos", { ...what, ok: false, error });
     } finally {
       changing = null;
       poller.rescan();
@@ -746,14 +783,19 @@ async function repoChangeRoute(req, res) {
 async function configRoute(req, res) {
   try {
     const { config: next, errors } = validateConfig(JSON.parse(await readBody(req)));
-    if (Object.keys(errors).length) return json(res, 400, { errors });
+    if (Object.keys(errors).length) {
+      audit("config", null, { errors }, false, "the configuration wasn't valid");
+      return json(res, 400, { errors });
+    }
     await writeFile(`${CONFIG}.tmp`, JSON.stringify(next, null, 2));
     await rename(`${CONFIG}.tmp`, CONFIG);
     config = next;
     poller.reload();
+    audit("config", null, { targets: next.targets.map((t) => t.id) }, true, `saved ${next.targets.length} target(s)`);
     plugins.emit("config", { targets: next.targets.map((t) => t.id) });
     return json(res, 200, config);
-  } catch {
+  } catch (e) {
+    audit("config", null, {}, false, String(/** @type {any} */ (e)?.message ?? e));
     return json(res, 400, { error: "Couldn't read that configuration." });
   }
 }

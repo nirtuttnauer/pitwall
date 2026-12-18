@@ -9,6 +9,7 @@ config.json
 .claude/
 history.jsonl
 health.jsonl
+audit.jsonl
 
 # Local tooling and agent artifacts
 .boost/
