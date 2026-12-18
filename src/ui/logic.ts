@@ -2,12 +2,11 @@
 // server and the tests run them directly), so their shapes are declared once here and the
 // interface imports from this file, not from them.
 
-import * as insights from "../insights.js";
 import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
 import * as whatif from "../whatif.js";
-import type { AuthorFilter, Config, HealthSample, HistoryRecord, Insights, Model, RawState } from "./types";
+import type { AuthorFilter, Config, HealthSample, HistoryRecord, Model, RawState } from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
 export const REASON_LABEL = reasons.REASON_LABEL as Record<Reason, string>;
@@ -19,10 +18,10 @@ export const buildModel = model.buildModel as unknown as (
   history?: HistoryRecord[],
   opts?: { authors?: AuthorFilter },
 ) => Model;
-export const buildInsights = insights.buildInsights as unknown as (history: HistoryRecord[], now: number) => Insights;
 
 /** How long a step took, or has taken so far; null when it hasn't started or GitHub gave no times. */
 export { stepMs } from "../ghost.js";
+export { buildInsights } from "../insights.js";
 export { sections as logSections } from "../log.js";
 export { failureReasons } from "../reasons.js";
 export interface StepLayout {

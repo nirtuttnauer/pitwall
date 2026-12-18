@@ -11,12 +11,12 @@ const DAY = 864e5;
  * @typedef {Object} HistoryLine
  * @property {string} repo
  * @property {string} name
- * @property {number} [completed]
- * @property {number} [started]
- * @property {number} [created]
- * @property {string} [result]
- * @property {string} [sha]
- * @property {string} [failed]
+ * @property {number | null} [completed]
+ * @property {number | null} [started]
+ * @property {number | null} [created]
+ * @property {string | null} [result]
+ * @property {string | null} [sha]
+ * @property {string | null} [failed]
  * @property {[string, number][]} [steps]
  * @property {number} [cpuAvg]
  * @property {number} [cpuPeak]
@@ -60,7 +60,7 @@ function summary(records) {
 export function buildInsights(history, now, days = 30) {
   const today = startOfDay(now);
   const from = today - (days - 1) * DAY;
-  const inRange = history.filter((r) => r.completed !== undefined && r.completed >= from && r.completed <= now);
+  const inRange = history.filter((r) => typeof r.completed === "number" && r.completed >= from && r.completed <= now);
 
   // ---- One bucket per calendar day
   /** @type {{ day: number, records: HistoryLine[] }[]} */
@@ -72,7 +72,7 @@ export function buildInsights(history, now, days = 30) {
     const i = Math.round((startOfDay(r.completed ?? 0) - from) / DAY);
     daily[Math.min(days - 1, Math.max(0, i))].records.push(r);
   }
-  for (const d of daily) Object.assign(d, summary(d.records), { records: undefined });
+  const dailyOut = daily.map(({ day, records }) => ({ day, ...summary(records) }));
 
   // ---- This half of the window against the half before it
   const half = Math.floor(days / 2);
@@ -90,7 +90,7 @@ export function buildInsights(history, now, days = 30) {
     if (rs0) rs0.push(r);
     else bySha.set(key, [r]);
   }
-  /** @type {Map<string, { repo?: string, name?: string, commits: number, flakyCommits: number, lastAt: number, failedSteps: Map<string, number> }>} */
+  /** @type {Map<string, { repo: string, name: string, commits: number, flakyCommits: number, lastAt: number, failedSteps: Map<string, number> }>} */
   const flakyBy = new Map();
   for (const [key, rs] of bySha) {
     const [repo, name] = key.split("\n");
@@ -148,7 +148,7 @@ export function buildInsights(history, now, days = 30) {
     h.jobs++;
     if (counted(r) && good(wait(r))) h.waits.push(wait(r));
   }
-  for (const h of hours) Object.assign(h, { waitP50: median(h.waits), waits: undefined });
+  const hoursOut = hours.map(({ hour, jobs, waits }) => ({ hour, jobs, waitP50: median(waits) }));
 
   // ---- What each job costs the runner (only jobs whose pod was sampled)
   /** @type {Map<string, { repo: string, name: string, cpuAvg: number[], cpuPeak: number[], memPeak: number[] }>} */
@@ -188,10 +188,10 @@ export function buildInsights(history, now, days = 30) {
     before,
     half,
     etaError,
-    daily,
+    daily: dailyOut,
     flaky,
     steps,
-    hours,
+    hours: hoursOut,
     usage,
     daysOfData: Number.isFinite(first)
       ? Math.max(1, Math.round((today - startOfDay(Math.max(first, from))) / DAY) + 1)
