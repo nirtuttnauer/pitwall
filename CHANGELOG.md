@@ -27,6 +27,13 @@ Everything since 0.2.0. The first release published on GitHub.
   and time with 30 days, the config's validation with `--config`) and prints the same summary
   plus `Nothing written (--dry-run).`, without writing any file or asking the config question.
   `--json` adds `dryRun`; a dry run's config is `{ "written": false, "wouldWrite": ... }`.
+- **Encrypted bundles for team sync.** `pitwall export --encrypt` seals the bundle with
+  [age](https://age-encryption.org) passphrase encryption (scrypt, binary format) instead of
+  plain JSON, named `pitwall-export-YYYY-MM-DD.json.age` by default. The passphrase comes from
+  `$PITWALL_BUNDLE_PASSPHRASE`, else a prompt, and is never printed. `pitwall import FILE`
+  notices an encrypted bundle, decrypts it with the same source, and then merges it exactly
+  as before (`--config` and `--dry-run` included); plain bundles are unchanged. A wrong
+  passphrase or a damaged file is one readable error and changes nothing.
 - **Wall layouts for the desk display.** `/api/display` takes `layout=fleet|wall|prs`:
   `fleet` is the summary it always served, `wall` is for a big screen (one line per target
   with its bays, queue, stuck runners and oldest wait, and `max` defaults to 12), and `prs`

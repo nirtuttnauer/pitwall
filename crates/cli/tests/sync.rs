@@ -14,19 +14,28 @@ fn dir(name: &str) -> PathBuf {
     dir
 }
 
-fn cmd(dir: &Path, args: &[&str]) -> Output {
-    Command::new(BIN)
-        .args(args)
+/// The binary in `dir`, with `env` set (and no passphrase from the caller's own shell: each
+/// test says when it has one). Stdin is null, so nothing can be asked interactively.
+fn cmd_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut c = Command::new(BIN);
+    c.args(args)
         .env("PITWALL_CONFIG", dir.join("config.json"))
         .env("PITWALL_DEMO", "0")
+        .env_remove("PITWALL_BUNDLE_PASSPHRASE")
         .current_dir(dir)
-        .stdin(Stdio::null())
-        .output()
-        .unwrap()
+        .stdin(Stdio::null());
+    for (k, v) in env {
+        c.env(k, v);
+    }
+    c.output().unwrap()
 }
 
 fn ok(dir: &Path, args: &[&str]) -> String {
-    let o = cmd(dir, args);
+    ok_env(dir, args, &[])
+}
+
+fn ok_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    let o = cmd_env(dir, args, env);
     assert!(
         o.status.success(),
         "{args:?}: {}",
@@ -36,9 +45,27 @@ fn ok(dir: &Path, args: &[&str]) -> String {
 }
 
 fn failed(dir: &Path, args: &[&str]) -> String {
-    let o = cmd(dir, args);
+    failed_env(dir, args, &[])
+}
+
+fn failed_env(dir: &Path, args: &[&str], env: &[(&str, &str)]) -> String {
+    let o = cmd_env(dir, args, env);
     assert!(!o.status.success(), "{args:?} should fail: {:?}", o);
     String::from_utf8_lossy(&o.stderr).to_string()
+}
+
+/// The passphrase every encrypted test uses, through the environment.
+const PASSPHRASE: &str = "pitwall test passphrase";
+
+fn passphrase() -> [(&'static str, &'static str); 1] {
+    [("PITWALL_BUNDLE_PASSPHRASE", PASSPHRASE)]
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64
 }
 
 fn lines(path: &Path) -> Vec<Value> {
@@ -248,4 +275,267 @@ fn the_demo_exports_and_refuses_to_import() {
     std::fs::write(d.join("bundle.json"), out).unwrap();
     let err = failed(&d, &["--demo", "import", "bundle.json", "--yes"]);
     assert!(err.contains("This is the demo"), "{err}");
+}
+
+// ---------- Encrypted bundles ----------
+
+#[test]
+fn an_encrypted_export_then_import_round_trips() {
+    let from = dir("encrypted-from");
+    std::fs::write(from.join("config.json"), config().to_string()).unwrap();
+    let now = now_ms();
+    std::fs::write(
+        from.join("history.jsonl"),
+        format!(
+            "{}\n{}\n",
+            json!({"id": 1, "repo": "acme/app", "name": "tests", "completed": now - 1000}),
+            json!({"id": 2, "repo": "acme/app", "name": "lint", "completed": now - 2000})
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        from.join("health.jsonl"),
+        format!(
+            "{}\n{}\n",
+            json!({"t": now - 60_000, "target": "pi", "load": 0.5}),
+            json!({"t": now - 120_000, "target": "pi", "temp": 48})
+        ),
+    )
+    .unwrap();
+
+    // The default name of an encrypted bundle says it is one: .json.age.
+    ok_env(&from, &["export", "--encrypt"], &passphrase());
+    let named: Vec<String> = std::fs::read_dir(&from)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.starts_with("pitwall-export-") && n.ends_with(".json.age"))
+        .collect();
+    assert_eq!(named.len(), 1, "{named:?}");
+    // age's binary format, not JSON: the bundle inside is sealed.
+    let sealed = std::fs::read(from.join(&named[0])).unwrap();
+    assert!(
+        sealed.starts_with(b"age-encryption.org/v1\n"),
+        "not an age file"
+    );
+    assert!(serde_json::from_slice::<Value>(&sealed).is_err());
+
+    let to = dir("encrypted-to");
+    std::fs::copy(from.join(&named[0]), to.join("bundle.json.age")).unwrap();
+    let out = ok_env(
+        &to,
+        &["import", "bundle.json.age", "--config", "--yes"],
+        &passphrase(),
+    );
+    assert_eq!(
+        out,
+        "History: 2 added, 0 already there\nHealth: 2 added, 0 already there\nConfig: written\n"
+    );
+    let written: Value =
+        serde_json::from_str(&std::fs::read_to_string(to.join("config.json")).unwrap()).unwrap();
+    assert_eq!(written["targets"][0]["id"], "pi");
+    assert_eq!(lines(&to.join("history.jsonl")).len(), 2);
+    assert_eq!(lines(&to.join("health.jsonl")).len(), 2);
+
+    // Again: the inner JSON is exactly the plain bundle's, so nothing is new.
+    let out = ok_env(&to, &["import", "bundle.json.age", "--yes"], &passphrase());
+    assert_eq!(
+        out,
+        "History: 0 added, 2 already there\nHealth: 0 added, 2 already there\n\
+         Config: not imported (pass --config to)\n"
+    );
+}
+
+#[test]
+fn a_wrong_passphrase_is_one_readable_error_and_changes_nothing() {
+    let d = dir("encrypted-wrong");
+    let now = now_ms();
+    std::fs::write(d.join("config.json"), config().to_string()).unwrap();
+    std::fs::write(
+        d.join("history.jsonl"),
+        format!(
+            "{}\n",
+            json!({"id": 1, "repo": "acme/app", "completed": now - 1000})
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("health.jsonl"),
+        format!("{}\n", json!({"t": now - 1000, "target": "pi"})),
+    )
+    .unwrap();
+    ok_env(
+        &d,
+        &["export", "--encrypt", "--out", "bundle.json.age"],
+        &passphrase(),
+    );
+    let before: Vec<String> = ["config.json", "history.jsonl", "health.jsonl"]
+        .iter()
+        .map(|f| std::fs::read_to_string(d.join(f)).unwrap())
+        .collect();
+
+    let err = failed_env(
+        &d,
+        &["import", "bundle.json.age", "--config", "--yes"],
+        &[("PITWALL_BUNDLE_PASSPHRASE", "not the passphrase")],
+    );
+    assert!(err.contains("bundle.json.age"), "{err}");
+    assert!(
+        err.contains("wrong passphrase, or the file is damaged"),
+        "{err}"
+    );
+    assert!(
+        !err.contains(PASSPHRASE),
+        "the passphrase was printed: {err}"
+    );
+    for (f, old) in ["config.json", "history.jsonl", "health.jsonl"]
+        .iter()
+        .zip(&before)
+    {
+        assert_eq!(
+            &std::fs::read_to_string(d.join(f)).unwrap(),
+            old,
+            "{f} changed"
+        );
+    }
+}
+
+#[test]
+fn a_damaged_encrypted_bundle_is_one_readable_error_and_changes_nothing() {
+    let d = dir("encrypted-damaged");
+    let now = now_ms();
+    std::fs::write(
+        d.join("history.jsonl"),
+        format!(
+            "{}\n",
+            json!({"id": 1, "repo": "acme/app", "completed": now - 1000})
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("health.jsonl"),
+        format!("{}\n", json!({"t": now - 1000, "target": "pi"})),
+    )
+    .unwrap();
+    ok_env(
+        &d,
+        &["export", "--encrypt", "--out", "bundle.json.age"],
+        &passphrase(),
+    );
+    let sealed = std::fs::read(d.join("bundle.json.age")).unwrap();
+    let mut corrupt = sealed.clone();
+    let last = corrupt.len() - 1;
+    corrupt[last] ^= 0xff;
+    let before_history = std::fs::read_to_string(d.join("history.jsonl")).unwrap();
+    let before_health = std::fs::read_to_string(d.join("health.jsonl")).unwrap();
+    for (name, bytes) in [
+        // Cut in half: still an age header, no complete payload.
+        ("truncated.json.age", sealed[..sealed.len() / 2].to_vec()),
+        // One flipped byte: age's authentication catches it.
+        ("corrupt.json.age", corrupt),
+    ] {
+        std::fs::write(d.join(name), &bytes).unwrap();
+        let err = failed_env(&d, &["import", name, "--yes"], &passphrase());
+        assert!(err.contains(name), "{name}: {err}");
+        assert!(
+            err.contains("wrong passphrase, or the file is damaged"),
+            "{name}: {err}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.join("history.jsonl")).unwrap(),
+            before_history,
+            "{name} changed history"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.join("health.jsonl")).unwrap(),
+            before_health,
+            "{name} changed health"
+        );
+    }
+}
+
+#[test]
+fn a_plain_bundle_still_imports_when_a_passphrase_is_set() {
+    let d = dir("plain-with-passphrase");
+    let now = now_ms();
+    let bundle = json!({
+        "v": 1,
+        "at": now,
+        "config": null,
+        "history": [{"id": 1, "repo": "acme/app", "completed": now - 1000}],
+        "health": [{"t": now - 1000, "target": "pi", "load": 0.5}],
+    });
+    std::fs::write(d.join("bundle.json"), bundle.to_string()).unwrap();
+    // A passphrase in the environment changes nothing for a plain bundle: it isn't asked.
+    let out = ok_env(&d, &["import", "bundle.json", "--yes"], &passphrase());
+    assert_eq!(
+        out,
+        "History: 1 added, 0 already there\nHealth: 1 added, 0 already there\n\
+         Config: not imported (pass --config to)\n"
+    );
+    assert_eq!(lines(&d.join("history.jsonl")).len(), 1);
+    assert_eq!(lines(&d.join("health.jsonl")).len(), 1);
+}
+
+#[test]
+fn a_dry_run_on_an_encrypted_bundle_writes_nothing() {
+    let from = dir("encrypted-dry-from");
+    let now = now_ms();
+    std::fs::write(from.join("config.json"), config().to_string()).unwrap();
+    std::fs::write(
+        from.join("history.jsonl"),
+        format!(
+            "{}\n",
+            json!({"id": 1, "repo": "acme/app", "completed": now - 1000})
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        from.join("health.jsonl"),
+        format!("{}\n", json!({"t": now - 1000, "target": "pi"})),
+    )
+    .unwrap();
+    ok_env(
+        &from,
+        &["export", "--encrypt", "--out", "bundle.json.age"],
+        &passphrase(),
+    );
+
+    let to = dir("encrypted-dry-to");
+    std::fs::copy(from.join("bundle.json.age"), to.join("bundle.json.age")).unwrap();
+    let out = ok_env(
+        &to,
+        &[
+            "import",
+            "bundle.json.age",
+            "--config",
+            "--dry-run",
+            "--json",
+        ],
+        &passphrase(),
+    );
+    let dry: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(dry["dryRun"], true);
+    assert_eq!(dry["history"], json!({"added": 1, "present": 0}));
+    assert_eq!(dry["health"], json!({"added": 1, "present": 0}));
+    assert_eq!(dry["config"], json!({"written": false, "wouldWrite": true}));
+    for f in ["config.json", "history.jsonl", "health.jsonl"] {
+        assert!(!to.join(f).exists(), "a dry run wrote {f}");
+    }
+}
+
+#[test]
+fn encrypt_without_a_passphrase_source_is_one_readable_error() {
+    let d = dir("encrypted-none");
+    let err = failed(&d, &["export", "--encrypt", "--out", "bundle.json.age"]);
+    assert!(err.contains("PITWALL_BUNDLE_PASSPHRASE"), "{err}");
+    assert!(!d.join("bundle.json.age").exists());
+    // The same when importing an encrypted bundle.
+    std::fs::write(
+        d.join("bundle.json.age"),
+        b"age-encryption.org/v1\nnot really",
+    )
+    .unwrap();
+    let err = failed(&d, &["import", "bundle.json.age"]);
+    assert!(err.contains("PITWALL_BUNDLE_PASSPHRASE"), "{err}");
 }

@@ -1288,6 +1288,37 @@ pub fn parse_bundle(text: &str) -> Result<Value, String> {
     Ok(bundle)
 }
 
+// ---------- Team sync: encrypted bundles ----------
+
+/// The first line of every age file (the age spec's magic): how an encrypted bundle is
+/// told apart from a plain one.
+const AGE_MAGIC: &[u8] = b"age-encryption.org/v1\n";
+
+/// Whether these bytes are an age-encrypted bundle. A plain bundle is JSON text.
+pub fn is_encrypted(bytes: &[u8]) -> bool {
+    bytes.starts_with(AGE_MAGIC)
+}
+
+/// Encrypt a bundle's text with a passphrase: age's passphrase mode (scrypt), in its
+/// binary format. The JSON inside is exactly what a plain export holds.
+pub fn encrypt_bundle(text: &str, passphrase: &str) -> Result<Vec<u8>, String> {
+    let recipient =
+        age::scrypt::Recipient::new(age::secrecy::SecretString::from(passphrase.to_owned()));
+    age::encrypt(&recipient, text.as_bytes())
+        .map_err(|e| format!("Couldn't encrypt the bundle: {e}"))
+}
+
+/// Decrypt an encrypted bundle back to its text. A wrong passphrase and a damaged file
+/// are one error: age can't tell them apart, and saying which would help a guesser.
+pub fn decrypt_bundle(bytes: &[u8], passphrase: &str) -> Result<String, String> {
+    let identity =
+        age::scrypt::Identity::new(age::secrecy::SecretString::from(passphrase.to_owned()));
+    let plain = age::decrypt(&identity, bytes)
+        .map_err(|_| "couldn't decrypt it: wrong passphrase, or the file is damaged".to_string())?;
+    String::from_utf8(plain)
+        .map_err(|_| "it decrypted to something that isn't a Pitwall export".to_string())
+}
+
 /// Merge bundle history into the local records by id: a record already here is kept, and the
 /// bundle's copy only fills fields it is missing. Returns the records and how many were added
 /// or already there.
@@ -1371,6 +1402,11 @@ fn prune_health(samples: Vec<Value>, now: i64) -> Vec<Value> {
 
 /// Write through a temporary file and rename, so a crash can't leave half a file.
 pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    write_atomic_bytes(path, text.as_bytes())
+}
+
+/// The same for bytes: an encrypted bundle is age's binary format, not text.
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -1380,7 +1416,7 @@ pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
         .to_os_string();
     name.push(".tmp");
     let tmp = path.with_file_name(name);
-    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::write(&tmp, bytes).map_err(|e| format!("{}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -2379,6 +2415,42 @@ mod tests {
         assert_eq!(again["config"], json!({"written": false}));
         std::fs::remove_dir_all(&from).unwrap();
         std::fs::remove_dir_all(&to).unwrap();
+    }
+
+    #[test]
+    fn an_encrypted_bundle_round_trips_and_keeps_the_json_inside() {
+        let b = bundle(
+            Some(a_config()),
+            vec![json!({"id": 1, "repo": "acme/app", "completed": NOW})],
+            vec![json!({"t": NOW, "target": "pi"})],
+            NOW,
+        );
+        let text = serde_json::to_string_pretty(&b).unwrap();
+        assert!(!is_encrypted(text.as_bytes()));
+        assert!(!is_encrypted(b""));
+        let sealed = encrypt_bundle(&text, "a test passphrase").unwrap();
+        assert!(is_encrypted(&sealed));
+        assert_ne!(sealed, text.as_bytes());
+        let opened = decrypt_bundle(&sealed, "a test passphrase").unwrap();
+        assert_eq!(opened, text);
+        // What comes out is the same bundle, checked by the same rules.
+        assert_eq!(parse_bundle(&opened).unwrap(), b);
+
+        // A wrong passphrase and a cut file are each one error, and neither prints the
+        // passphrase.
+        let e = decrypt_bundle(&sealed, "another passphrase").unwrap_err();
+        assert!(
+            e.contains("wrong passphrase, or the file is damaged"),
+            "{e}"
+        );
+        assert!(!e.contains("a test passphrase"), "{e}");
+        let mut cut = sealed;
+        cut.truncate(cut.len() - 1);
+        let e = decrypt_bundle(&cut, "a test passphrase").unwrap_err();
+        assert!(
+            e.contains("wrong passphrase, or the file is damaged"),
+            "{e}"
+        );
     }
 
     #[test]

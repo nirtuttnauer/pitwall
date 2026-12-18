@@ -35,8 +35,8 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
 | `pitwall audit [--limit N]` | The local audit log (`audit.jsonl` beside `config.json`): every applied change from the CLI, the MCP server and the browser version, newest first. `N` defaults to 20 (`0` for all); `--json` is the entries |
-| `pitwall export [--out FILE]` | One JSON bundle of the local data: `config.json`, `history.jsonl` and `health.jsonl`. `--out` picks the file (default `pitwall-export-YYYY-MM-DD.json` here, `-` for stdout) and `--json` prints it instead |
-| `pitwall import FILE [--config] [--dry-run]` | Merge a bundle back: history by id, health by target and time, pruned to the usual windows. `--config` also imports the bundle's config (validated, then asks; `--yes` to skip). `--dry-run` does all of it read-only: no question, no write |
+| `pitwall export [--out FILE] [--encrypt]` | One JSON bundle of the local data: `config.json`, `history.jsonl` and `health.jsonl`. `--out` picks the file (default `pitwall-export-YYYY-MM-DD.json` here, `-` for stdout) and `--json` prints it instead. `--encrypt` seals it with a passphrase instead: age's binary format, `.json.age` by default |
+| `pitwall import FILE [--config] [--dry-run]` | Merge a bundle back: history by id, health by target and time, pruned to the usual windows. An encrypted bundle is decrypted first, with the same passphrase source. `--config` also imports the bundle's config (validated, then asks; `--yes` to skip). `--dry-run` does all of it read-only: no question, no write |
 | `pitwall log <job-id> [--lines N]` | The end of a job's log: live from the runner pod while it runs, from GitHub after |
 | `pitwall eta [owner/name] [--event E] [--brief]` | If you pushed now: when each job would get a runner, how long it runs, and when the push is done, with a quick-to-slow range. The repo defaults to the clone you're in |
 | `pitwall eta --install-hook` | Add a git pre-push hook to this clone that prints that estimate on every push (it never blocks one) |
@@ -102,7 +102,17 @@ but refuses to apply.
 never in a bundle. `--out FILE` picks where it goes (default `pitwall-export-YYYY-MM-DD.json`,
 the UTC date, in this folder; `-` for stdout), and `--json` prints it instead of writing a file.
 
-`pitwall import FILE` merges a bundle back and prints what it did:
+`--encrypt` seals an export with a passphrase instead: the file is
+[age](https://age-encryption.org)'s binary format (passphrase mode, scrypt), so it isn't JSON,
+and its default name says so: `pitwall-export-YYYY-MM-DD.json.age`. The passphrase comes from
+`$PITWALL_BUNDLE_PASSPHRASE` when set, else from a prompt (a plain read: there is no
+hidden-input helper here); with neither a terminal nor the variable, `--encrypt` is a readable
+error. It is never printed. `--json` can't print an encrypted bundle; `--out -` writes its
+bytes to stdout, so it can be piped.
+
+`pitwall import FILE` merges a bundle back and prints what it did. An encrypted bundle is
+decrypted first (age's header gives it away), with the same passphrase source; a wrong
+passphrase or a damaged encrypted file is one readable error, and nothing is written:
 
 - **History** merges by record `id`. A record that is already there is kept as it is, and the
   bundle's copy only fills in fields it doesn't have (a gap, never an overwrite). The merged

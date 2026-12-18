@@ -93,8 +93,11 @@ TEAM SYNC
                             (never host-runner records, tokens or logs); --json prints it
       --out <file>          where to write it (default pitwall-export-YYYY-MM-DD.json,
                             - for stdout)
+      --encrypt             encrypt it with a passphrase ($PITWALL_BUNDLE_PASSPHRASE,
+                            else a prompt): age's binary format, .json.age by default
   import <file>             Merge a bundle back: history by id, health by target and time,
-                            pruned to the usual windows
+                            pruned to the usual windows. An encrypted bundle is decrypted
+                            first, with the same passphrase source
       --config              also import the bundle's config (asks first; --yes to skip)
       --dry-run             show what it would do and write nothing (asks nothing)
 
@@ -130,6 +133,7 @@ struct Args {
     allow_write: bool,
     check: bool,
     dry_run: bool,
+    encrypt: bool,
     config: Option<PathBuf>,
     history: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -175,6 +179,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--allow-write" => a.allow_write = true,
             "--check" => a.check = true,
             "--dry-run" => a.dry_run = true,
+            "--encrypt" => a.encrypt = true,
             "--brief" => a.brief = true,
             "--install-hook" => a.install_hook = true,
             "--event" => a.event = Some(next_value(&mut it, "--event")?),
@@ -280,7 +285,37 @@ pub(crate) fn ask(question: &str, yes: bool) -> Result<(), String> {
     }
 }
 
-/// `pitwall export`: one bundle of config.json, history.jsonl and health.jsonl.
+/// A bundle's passphrase, for `what` ("the bundle", or a file name):
+/// $PITWALL_BUNDLE_PASSPHRASE when set, else a prompt. This repo has no hidden-input helper,
+/// so the prompt reads a plain line. It is never echoed back, and never in an error.
+fn bundle_passphrase(what: &str) -> Result<String, String> {
+    if let Ok(p) = std::env::var("PITWALL_BUNDLE_PASSPHRASE") {
+        if !p.is_empty() {
+            return Ok(p);
+        }
+    }
+    if !std::io::stdin().is_terminal() {
+        return Err(format!(
+            "A passphrase is needed for {what}: set PITWALL_BUNDLE_PASSPHRASE, or run this at a terminal to be asked for one"
+        ));
+    }
+    eprint!("Passphrase for {what}: ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin()
+        .lock()
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    // Only the line's ending goes: a passphrase may have spaces.
+    let passphrase = line.trim_end_matches(['\r', '\n']).to_string();
+    if passphrase.is_empty() {
+        return Err("No passphrase given.".into());
+    }
+    Ok(passphrase)
+}
+
+/// `pitwall export`: one bundle of config.json, history.jsonl and health.jsonl, optionally
+/// encrypted with a passphrase (age's binary format).
 fn sync_export(args: &Args) -> Result<(), String> {
     let at = now_ms();
     let bundle = if args.demo {
@@ -291,28 +326,60 @@ fn sync_export(args: &Args) -> Result<(), String> {
     };
     let mut text = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
     text.push('\n');
+    // An encrypted bundle is age's binary file, not JSON: --json has nothing to print.
+    if args.encrypt && args.json {
+        return Err(
+            "--json prints the bundle as JSON, but --encrypt writes an age file: use --out FILE (or -) instead"
+                .into(),
+        );
+    }
+    let bytes = if args.encrypt {
+        let passphrase = bundle_passphrase("the bundle")?;
+        ops::encrypt_bundle(&text, &passphrase)?
+    } else {
+        text.into_bytes()
+    };
     let out = args.out.clone().unwrap_or_else(|| {
-        PathBuf::from(format!("pitwall-export-{}.json", &format::iso(at)[..10]))
+        PathBuf::from(format!(
+            "pitwall-export-{}.json{}",
+            &format::iso(at)[..10],
+            if args.encrypt { ".age" } else { "" }
+        ))
     });
     if args.json || out.as_os_str() == "-" {
-        print!("{text}");
+        std::io::stdout()
+            .write_all(&bytes)
+            .map_err(|e| format!("stdout: {e}"))?;
     } else {
-        ops::write_atomic(&out, &text)?;
+        ops::write_atomic_bytes(&out, &bytes)?;
         println!("Exported to {}", out.display());
     }
     Ok(())
 }
 
-/// `pitwall import`: merge a bundle back into the local files.
+/// `pitwall import`: merge a bundle back into the local files, decrypting an encrypted one.
 fn sync_import(args: &Args) -> Result<(), String> {
     if args.demo {
         return Err(ops::DEMO_REFUSAL.into());
+    }
+    if args.encrypt {
+        return Err(
+            "--encrypt is an export option: import decrypts an encrypted bundle by itself".into(),
+        );
     }
     let file = args
         .command
         .get(1)
         .ok_or("import needs a bundle file: pitwall import <file>")?;
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    // Auto-detect: age's header means encrypted; anything else is read as plain JSON text.
+    let text = if ops::is_encrypted(&bytes) {
+        let passphrase = bundle_passphrase(file)?;
+        ops::decrypt_bundle(&bytes, &passphrase).map_err(|e| format!("{file}: {e}"))?
+    } else {
+        String::from_utf8(bytes)
+            .map_err(|_| format!("{file}: isn't a Pitwall export (not JSON text)"))?
+    };
     let bundle = ops::parse_bundle(&text)?;
     let files = ops::SyncFiles::resolve(args.config.clone(), args.history.clone());
     let summary = ops::import_bundle(
@@ -646,6 +713,9 @@ mod tests {
         let a = parse("export --out -");
         assert_eq!(a.out.unwrap(), PathBuf::from("-"));
         assert!(!a.json);
+        let a = parse("export --encrypt --out bundle.json.age");
+        assert!(a.encrypt);
+        assert_eq!(a.out.unwrap(), PathBuf::from("bundle.json.age"));
     }
 
     #[test]
