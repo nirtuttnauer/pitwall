@@ -35,7 +35,28 @@ export const EVERY_MS = 60_000;
 
 /**
  * One stored health sample: a time, the target, and whatever readings were known.
- * @typedef {{ t: number, target: string, [key: string]: number | string | boolean | undefined }} HealthEntry
+ * @typedef {Object} HealthEntry
+ * @property {number} t
+ * @property {string} target
+ * @property {number} [load]
+ * @property {number} [mem]
+ * @property {number} [temp]
+ * @property {boolean} [under]
+ * @property {boolean} [capped]
+ * @property {boolean} [throttled]
+ * @property {boolean} [soft]
+ * @property {number} [restarts]
+ * @property {number} [cpu]
+ * @property {number} [freq]
+ * @property {number} [disk]
+ * @property {number} [swap]
+ * @property {number} [rx]
+ * @property {number} [tx]
+ * @property {number} [rd]
+ * @property {number} [wr]
+ * @property {number} [runners]
+ * @property {number} [runnerCpu]
+ * @property {number} [runnerMem]
  */
 
 /**
@@ -120,11 +141,13 @@ export function healthSample(target, at, prev = null) {
 /**
  * Samples from `since` on: what the machine page asks for, so it never fetches all 30 days twice.
  * @param {HealthEntry[]} samples
- * @param {number} since
+ * @param {number} [since]
  * @returns {HealthEntry[]}
  */
-export const healthSince = (samples, since) =>
-  Number.isFinite(since) && since > 0 ? samples.filter((s) => s.t > since) : samples;
+export const healthSince = (samples, since) => {
+  if (typeof since !== "number" || !Number.isFinite(since) || since <= 0) return samples;
+  return samples.filter((s) => s.t > since);
+};
 
 /**
  * @param {unknown} text

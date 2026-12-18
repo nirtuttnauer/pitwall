@@ -3,7 +3,6 @@
 // interface imports from this file, not from them.
 
 import * as ghost from "../ghost.js";
-import * as health from "../health.js";
 import * as insights from "../insights.js";
 import * as model from "../model.js";
 import * as reasons from "../reasons.js";
@@ -144,15 +143,12 @@ export const replayDay = rewind.replayDay as unknown as (
   now: number,
   targets?: { id: string; name: string; slots: number }[],
 ) => ReplayData;
+export { healthLines, healthSince, parseHealth, pruneHealth } from "../health.js";
 export { advance, firstMoment, frameAt } from "../replay.js";
+
 export const dayStart = rewind.dayStart as (t: number) => number;
 export const replayHash = rewind.replayHash as (t: number) => string;
 export const parseReplayHash = rewind.parseReplayHash as (hash: string) => { day: number; t: number | null } | null;
-
-export const parseHealth = health.parseHealth as unknown as (text: string) => HealthSample[];
-export const healthLines = health.healthLines as unknown as (samples: HealthSample[]) => string[];
-export const healthSince = health.healthSince as unknown as (samples: HealthSample[], since?: number) => HealthSample[];
-export const pruneHealth = health.pruneHealth as unknown as (samples: HealthSample[], now: number) => HealthSample[];
 
 /** What the poller (poller.js) needs from whoever runs it: here, the desktop app. */
 export interface PollerOptions {
