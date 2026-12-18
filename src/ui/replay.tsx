@@ -8,7 +8,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { clock, dur, hourLabel, timeLabel } from "../format.js";
-import { KIND_FILL } from "./bits";
+import { bayNames, KIND_FILL, useCopy } from "./bits";
 import {
   advance,
   dayStart,
@@ -98,13 +98,6 @@ function WallRow({ b, t }: { b: ReplayBay; t: number }) {
   );
 }
 
-/** "Bay 3", "Bays 5–9" or "Bays 1, 4": free bays named as briefly as they can be. */
-function freeNames(list: number[]) {
-  if (list.length === 1) return `Bay ${list[0]}`;
-  const run = list.every((x, k) => k === 0 || x === list[k - 1] + 1);
-  return run ? `Bays ${list[0]}–${list.at(-1)}` : `Bays ${list.join(", ")}`;
-}
-
 /**
  * The day under the playhead: busy bays as a soft area, the queue as a line over it, a red mark
  * for every failure, and a native range input on top, so it drags, clicks and takes the arrow keys.
@@ -122,17 +115,20 @@ function Scrubber({
 }) {
   const W = rp.to - rp.from;
   const at = (ms: number) => ((ms - rp.from) / W) * 100;
-  const n = rp.depth.length;
-  const top = Math.max(1, maxBays, ...rp.depth);
-  const x = (i: number) => ((i + 0.5) / n) * 1000;
-  const y = (v: number) => 118 - (v / top) * 108;
-  const area = (series: number[]) =>
-    `M0,118 ${series.map((v, i) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")} L1000,118 Z`;
-  const path = (series: number[]) =>
-    series.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
-  const step = W > 12 * 3600e3 ? 3 * 3600e3 : 3600e3;
-  const hours: number[] = [];
-  for (let h = Math.ceil(rp.from / step) * step; h < rp.to; h += step) hours.push(h);
+  const { busyArea, busyPath, depthPath, hours } = useMemo(() => {
+    const n = rp.depth.length;
+    const top = Math.max(1, maxBays, ...rp.depth);
+    const x = (i: number) => ((i + 0.5) / n) * 1000;
+    const y = (v: number) => 118 - (v / top) * 108;
+    const area = (series: number[]) =>
+      `M0,118 ${series.map((v, i) => `L${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")} L1000,118 Z`;
+    const path = (series: number[]) =>
+      series.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    const step = W > 12 * 3600e3 ? 3 * 3600e3 : 3600e3;
+    const hs: number[] = [];
+    for (let h = Math.ceil(rp.from / step) * step; h < rp.to; h += step) hs.push(h);
+    return { busyArea: area(rp.busy), busyPath: path(rp.busy), depthPath: path(rp.depth), hours: hs };
+  }, [rp, maxBays, W]);
   return (
     <div className="grid gap-1">
       {/* Failures: a row of marks above the track, each one a jump to the moment that job failed. */}
@@ -170,16 +166,10 @@ function Scrubber({
           className="absolute inset-0 size-full"
           aria-hidden="true"
         >
-          <path d={area(rp.busy)} className="fill-run/[0.18]" />
+          <path d={busyArea} className="fill-run/[0.18]" />
+          <path d={busyPath} fill="none" className="stroke-run" strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
           <path
-            d={path(rp.busy)}
-            fill="none"
-            className="stroke-run"
-            strokeWidth={1.5}
-            vectorEffect="non-scaling-stroke"
-          />
-          <path
-            d={path(rp.depth)}
+            d={depthPath}
             fill="none"
             className="stroke-foreground/80"
             strokeWidth={1.2}
@@ -279,9 +269,11 @@ function DayLanes({ rp, t, onSeek }: { rp: ReplayData; t: number; onSeek: (t: nu
 }
 
 export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number }) {
-  const days = useMemo(() => replayDays(s.history, now), [s.history, now]);
+  const today = dayStart(now);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: days only roll over at local midnight or when history changes
+  const days = useMemo(() => replayDays(s.history, now), [s.history, today]);
   // Yesterday's racing by default: the last full day with jobs, or today if that is all there is.
-  const fallback = days.find((d) => d.day < dayStart(now))?.day ?? days[0]?.day ?? dayStart(now);
+  const fallback = days.find((d) => d.day < today)?.day ?? days[0]?.day ?? today;
   const [day, setDay] = useState<number>(() => s.replayAt?.day ?? fallback);
   const [t, setT] = useState<number | null>(s.replayAt?.t ?? null);
   const [playing, setPlaying] = useState(false);
@@ -376,17 +368,11 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
     return () => document.removeEventListener("keydown", onKey);
   }, []);
 
+  const { copied, copy } = useCopy();
   const copyLink = async () => {
     const url = `${location.origin}${location.pathname}${replayHash(time)}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } catch {
-      showError("Couldn't copy the link.");
-    }
+    if (!(await copy(url))) showError("Couldn't copy the link.");
   };
-  const [copied, setCopied] = useState(false);
 
   const at = days.findIndex((d) => d.day === day);
   const older = at >= 0 ? days[at + 1]?.day : days.find((d) => d.day < day)?.day;
@@ -569,7 +555,7 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
                   {busyNow.length === 0
                     ? "Every bay is free"
                     : freeNow.length
-                      ? `${frame.targets.length > 1 ? `${freeNow.length} bays` : freeNames(freeNow)} free`
+                      ? `${frame.targets.length > 1 ? `${freeNow.length} bays` : bayNames(freeNow)} free`
                       : "No bay free"}
                 </div>
               </div>

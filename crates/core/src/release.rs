@@ -27,7 +27,6 @@ pub struct Release {
     /// Without the leading "v".
     pub version: String,
     pub url: String,
-    pub notes: String,
     pub assets: Vec<Asset>,
 }
 
@@ -43,7 +42,6 @@ impl Release {
         Some(Release {
             version: tag.trim_start_matches('v').to_string(),
             url: v["html_url"].as_str().unwrap_or_default().to_string(),
-            notes: v["body"].as_str().unwrap_or_default().to_string(),
             assets: v["assets"]
                 .as_array()
                 .map(|a| {
@@ -115,17 +113,20 @@ fn api() -> String {
     crate::poller::api_base()
 }
 
-fn agent() -> ureq::Agent {
-    let tls = ureq::tls::TlsConfig::builder()
-        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-        .build();
-    ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_global(Some(Duration::from_secs(60)))
-        .tls_config(tls)
-        .user_agent(concat!("pitwall/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into()
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT.get_or_init(|| {
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
+        ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(60)))
+            .tls_config(tls)
+            .user_agent(concat!("pitwall/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into()
+    })
 }
 
 /// The latest published release. Asks without a token (60 an hour per address is plenty

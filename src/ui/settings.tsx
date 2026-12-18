@@ -13,13 +13,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
-import { ExtLink, Section } from "./bits";
+import { ExtLink, Field, Section } from "./bits";
 import { HostRunnerSection } from "./host-runner";
 import { accessFix } from "./logic";
 import { PluginSlot, useLoadedPlugins } from "./plugins";
@@ -65,22 +64,6 @@ const fromDraft = (d: Draft): TargetConfig => ({
   slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
 });
 
-function Field({
-  id,
-  name,
-  hint,
-  error,
-  ...input
-}: { id: string; name: string; hint: React.ReactNode; error?: string } & React.ComponentProps<typeof Input>) {
-  return (
-    <div className="grid gap-1.5">
-      <Label htmlFor={id}>{name}</Label>
-      <Input id={id} aria-invalid={!!error} spellCheck={false} autoCapitalize="off" {...input} />
-      <p className={cn("text-xs leading-snug", error ? "text-fail-ink" : "text-muted-foreground")}>{error ?? hint}</p>
-    </div>
-  );
-}
-
 /** Add or edit one target. Saving writes the whole list back with this target in place. */
 function TargetDialog() {
   const { targetDialog, config, newTargetSource } = useStore();
@@ -88,16 +71,18 @@ function TargetDialog() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const isNew = targetDialog === "new";
-  const index = isNew ? config.targets.length : (targetDialog ?? 0);
+  // The target's id as it was when the dialog opened: the list can change while it is open
+  // (a host-runner registration finishing, say), and saving must not land on another target.
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: the form is filled once when the dialog opens; a poll must not overwrite what is being typed
   useEffect(() => {
     if (targetDialog === null) return;
-    setDraft(
-      toDraft(
-        isNew ? ({ ...newTarget(), source: newTargetSource } as TargetConfig) : config.targets[targetDialog as number],
-      ),
-    );
+    const t = isNew
+      ? ({ ...newTarget(), source: newTargetSource } as TargetConfig)
+      : config.targets[targetDialog as number];
+    setEditingId(isNew ? null : t.id);
+    setDraft(toDraft(t));
     setErrors({});
   }, [targetDialog]);
 
@@ -107,6 +92,10 @@ function TargetDialog() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     const targets = [...config.targets];
+    const at = editingId === null ? -1 : targets.findIndex((t) => t.id === editingId);
+    // A new target appends; an edited one is found by id, and re-appended if it was removed
+    // while the dialog was open rather than overwriting whatever moved into its place.
+    const index = at === -1 ? targets.length : at;
     targets[index] = fromDraft(draft);
     const checked = validateConfig({ targets });
     // Errors come back keyed "index.field"; only this target's are shown.

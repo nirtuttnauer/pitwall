@@ -124,7 +124,7 @@ export function Timeline({ m, now, interactive = true }: { m: Model; now: number
   const nowAt = at(now);
 
   const lanes = useRef<HTMLDivElement>(null);
-  useLanes(lanes);
+  useLanes(lanes, m.targets);
 
   return (
     <div ref={lanes} className="relative grid gap-1.5">

@@ -87,7 +87,9 @@ export function createHostRunners(deps) {
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "pitwall",
       },
+      signal: AbortSignal.timeout(30_000),
     });
+    if (res.status === 401) token = null;
     const body = await res.json().catch(() => null);
     if (!res.ok) {
       const why = body?.message ?? `HTTP ${res.status}`;
@@ -104,12 +106,14 @@ export function createHostRunners(deps) {
 
   /** What the settings page shows: whether it can be used here, and the runners registered. */
   async function status() {
+    const reason = unavailable();
+    const hostname = os.hostname();
     return {
-      available: !unavailable(),
-      reason: unavailable(),
+      available: !reason,
+      reason,
       platform,
-      hostname: os.hostname(),
-      defaultName: defaultName(os.hostname()),
+      hostname,
+      defaultName: defaultName(hostname),
       busy,
       runners: (await records()).map((r) => ({ ...r, running: r.service === "process" ? alive(r.pid) : null })),
     };
@@ -151,7 +155,11 @@ export function createHostRunners(deps) {
 
   async function download(asset, into, say) {
     say(`Downloading the runner ${asset.version} for ${platform}…`);
-    const res = await fetch(asset.url, { redirect: "follow", headers: { "User-Agent": "pitwall" } });
+    const res = await fetch(asset.url, {
+      redirect: "follow",
+      headers: { "User-Agent": "pitwall" },
+      signal: AbortSignal.timeout(STEP_MS),
+    });
     if (!res.ok || !res.body) throw new Error(`The runner's download failed (HTTP ${res.status}).`);
     const path = join(into, asset.name);
     const hash = createHash("sha256");
@@ -228,18 +236,19 @@ export function createHostRunners(deps) {
    */
   async function add(input, onLine) {
     if (busy) throw new Error(`Still working on ${busy}.`);
-    const { request, errors, reasons } = await check(input);
-    if (Object.keys(errors).length) throw new Error(Object.values(errors)[0]);
-    if (reasons.length && !request.acceptPublic)
-      throw new Error(`${reasons[0]} Confirm that you accept this to go on.`);
-    const made = instances(request);
-    busy = made.map((i) => i.name).join(", ");
-    let last = "";
-    const say = (l) => {
-      last = l;
-      onLine(l);
-    };
+    busy = "this request"; // taken before the first await: two requests can't interleave
     try {
+      const { request, errors, reasons } = await check(input);
+      if (Object.keys(errors).length) throw new Error(Object.values(errors)[0]);
+      if (reasons.length && !request.acceptPublic)
+        throw new Error(`${reasons[0]} Confirm that you accept this to go on.`);
+      const made = instances(request);
+      busy = made.map((i) => i.name).join(", ");
+      let last = "";
+      const say = (l) => {
+        last = l;
+        onLine(l);
+      };
       say("Finding the current runner release…");
       const asset = pickAsset(await api("GET", `repos/${RUNNER_REPO}/releases/latest`), platform);
       const downloads = join(base, ".downloads");
@@ -300,16 +309,16 @@ export function createHostRunners(deps) {
   async function remove(name, onLine) {
     if (busy) throw new Error(`Still working on ${busy}.`);
     if (!isRunnerName(name)) throw new Error("That isn't a runner name.");
-    const all = await records();
-    const r = all.find((x) => x.name === name);
-    if (!r) throw new Error(`Pitwall didn't register a runner called ${name} here.`);
     busy = name;
-    let last = "";
-    const say = (l) => {
-      last = l;
-      onLine(l);
-    };
     try {
+      const all = await records();
+      const r = all.find((x) => x.name === name);
+      if (!r) throw new Error(`Pitwall didn't register a runner called ${name} here.`);
+      let last = "";
+      const say = (l) => {
+        last = l;
+        onLine(l);
+      };
       await stopService(r, say);
       try {
         const api_ = r.repo ? `repos/${r.repo}` : `orgs/${r.org}`;
@@ -338,31 +347,37 @@ export function createHostRunners(deps) {
   async function live() {
     const list = await records();
     if (!list.length) return null;
-    const now = cpuTimes(os.cpus());
+    const cpus = os.cpus();
+    const now = cpuTimes(cpus);
     const busyFrac = cpuBusy(lastCpu, now);
     lastCpu = now;
     const mem = os.totalmem();
     return {
       runners: list.map((r) => ({ name: r.name, label: r.label })),
-      usage: { cores: os.cpus().length, busy: busyFrac, mem, memUsed: mem - os.freemem() },
+      usage: { cores: cpus.length, busy: busyFrac, mem, memUsed: mem - os.freemem() },
     };
   }
 
   /** Starts again the runners Pitwall itself runs (no launchd or systemd here), after a restart. */
   async function resume() {
-    if (unavailable()) return;
-    const all = await records();
-    let changed = false;
-    for (const r of all) {
-      if (r.service !== "process" || (r.pid && alive(r.pid))) continue;
-      try {
-        r.pid = win
-          ? spawnDetached("cmd.exe", ["/d", "/s", "/c", "run.cmd"], { cwd: r.dir })
-          : spawnDetached(join(r.dir, "run.sh"), [], { cwd: r.dir });
-        changed = true;
-      } catch {}
+    if (unavailable() || busy) return;
+    busy = "resume"; // the same lock as add/remove: they all read and rewrite runners.json
+    try {
+      const all = await records();
+      let changed = false;
+      for (const r of all) {
+        if (r.service !== "process" || (r.pid && alive(r.pid))) continue;
+        try {
+          r.pid = win
+            ? spawnDetached("cmd.exe", ["/d", "/s", "/c", "run.cmd"], { cwd: r.dir })
+            : spawnDetached(join(r.dir, "run.sh"), [], { cwd: r.dir });
+          changed = true;
+        } catch {}
+      }
+      if (changed) await saveRecords(all);
+    } finally {
+      busy = null;
     }
-    if (changed) await saveRecords(all);
   }
 
   return { status, check, add, remove, live, resume };

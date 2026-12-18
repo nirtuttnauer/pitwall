@@ -198,7 +198,8 @@ Everywhere else, on each cluster you want to watch:
    mkdir -p ~/.kube && sudo cp /etc/rancher/k3s/k3s.yaml ~/.kube/config && sudo chown $USER ~/.kube/config && chmod 600 ~/.kube/config
    ```
 
-   Pitwall only reads (`kubectl get`), so a read-only kubeconfig is enough.
+   Watching only reads (`kubectl get`), so a read-only kubeconfig covers it. Live logs need
+   `exec` in the runner namespace, and adding or removing a repo needs write access.
 4. *(Optional)* **metrics-server** for live CPU and memory per node. k3s includes it.
 
 On your Mac: Node 22+ and the [GitHub CLI](https://cli.github.com) logged in
@@ -246,6 +247,7 @@ with a click (Settings › About). The macOS build isn't notarized by Apple, so 
 time, right-click the app and choose **Open**, or run
 `xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
 
+<a id="in-a-browser-with-docker"></a>
 **In a browser, with Docker.** One command, nothing to install but Docker. It uses your
 SSH keys and your GitHub CLI login, and keeps targets and history in a `pitwall` volume:
 
@@ -267,6 +269,7 @@ first: `docker run --rm -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtutt
 - The token is stored with the container. `gh auth token` gives the one your GitHub CLI
   already uses.
 
+<a id="in-your-cluster-with-helm"></a>
 **In your cluster, with Helm.** Pitwall runs as one pod beside Actions Runner Controller and
 reads the cluster through the Kubernetes API with a read-only service account, so there is no
 SSH and no kubeconfig to copy:
@@ -382,7 +385,8 @@ pointing at the change that wrote each line, tell git to skip it:
 git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules and how to release.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules and how to release. Contributors sign the
+[Contributor License Agreement](CLA.md) once, with one comment on their first pull request.
 
 <details>
 <summary><b>Where everything lives</b></summary>
@@ -407,7 +411,8 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
 - `.github/workflows/` — `ci.yml` (tests on every push and pull request, and a macOS build on request) and `release.yml`
   (builds and publishes a release; a `release:patch/minor/major` label on a pull request starts it through
-  `release-label.yml` and `tag-release.yml`; [CHANGELOG.md](CHANGELOG.md) has what changed in each)
+  `release-label.yml` and `tag-release.yml`; [CHANGELOG.md](CHANGELOG.md) has what changed in each), and `cla.yml`
+  (asks contributors to sign the [CLA](CLA.md))
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands and re-checks every
   host and name before running `ssh` (through `crates/core`); the page calls GitHub directly. `src/main.rs` is the
@@ -442,3 +447,5 @@ policies for AI agents' CI runs. It isn't out yet; the
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Pitwall Pro is a
 separate product with its own license; it isn't part of this repository.
+Contributions are accepted under the [Contributor License Agreement](CLA.md), which also lets
+them be used in Pitwall Pro.

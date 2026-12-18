@@ -9,3 +9,11 @@ config.json
 .claude/
 history.jsonl
 health.jsonl
+
+# Local tooling and agent artifacts
+.boost/
+.boostgraph/
+.proof/
+*.log
+.env
+.env.local

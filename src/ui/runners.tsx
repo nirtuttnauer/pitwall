@@ -1,7 +1,7 @@
 // Runners as a timing tower: each node with its vitals, and a row for every bay that has a runner in it.
 
 import { Check, ChevronRight, Copy } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 import { ago, approx, clock, dur, pct } from "../format.js";
 import { stepInfo } from "../model.js";
 import { AuthorChip } from "./authors";
-import { ActionButton, ChangeChip, ExtLink, KIND_INK, label, Notice } from "./bits";
+import { ActionButton, bayNames, ChangeChip, ExtLink, KIND_INK, label, Notice, useCopy } from "./bits";
 import { startsIn } from "./changes";
 import { ghostGap, stepLayout } from "./logic";
 import { openMachine, openSettings, startPreview, tauri } from "./store";
@@ -293,7 +293,7 @@ function Delta({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepInfo>
 
 /** A quiet button that copies a shell command; the command itself is in its tooltip. */
 export function CopyCommand({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopy();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -301,15 +301,7 @@ export function CopyCommand({ text, label }: { text: string; label: string }) {
           variant="ghost"
           size="sm"
           className="-mr-2 h-7 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground"
-          onClick={() =>
-            navigator.clipboard
-              ?.writeText(text)
-              .then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              })
-              .catch(() => {})
-          }
+          onClick={() => copy(text)}
         >
           {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
           {copied ? "Copied" : label}
@@ -496,13 +488,6 @@ function BayRow({ b, i, T, loading, now }: { b: Bay; i: number; T: Target; loadi
       </div>
     </article>
   );
-}
-
-/** "Bay 3" or "Bays 2–6" or "Bays 1, 3": the free bays of a node, named as briefly as they can be. */
-function bayNames(list: number[]) {
-  if (list.length === 1) return `Bay ${list[0]}`;
-  const run = list.every((x, k) => k === 0 || x === list[k - 1] + 1);
-  return run ? `Bays ${list[0]}–${list.at(-1)}` : `Bays ${list.join(", ")}`;
 }
 
 /** A cell of the idle panel: a small label, one value, and a quiet line under it. */

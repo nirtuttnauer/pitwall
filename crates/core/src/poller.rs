@@ -201,9 +201,9 @@ pub fn parse_history(text: &str) -> Vec<HistoryRecord> {
 
 /// Kubernetes CPU quantity -> millicores.
 pub fn cpu_m(q: &Value) -> Option<f64> {
-    let s = match q {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
+    let s: std::borrow::Cow<'_, str> = match q {
+        Value::String(s) => std::borrow::Cow::Borrowed(s.as_str()),
+        Value::Number(n) => std::borrow::Cow::Owned(n.to_string()),
         _ => return None,
     };
     let (num, mult) = match s.chars().last()? {
@@ -217,9 +217,9 @@ pub fn cpu_m(q: &Value) -> Option<f64> {
 
 /// Kubernetes memory quantity -> bytes.
 pub fn bytes(q: &Value) -> Option<f64> {
-    let s = match q {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
+    let s: std::borrow::Cow<'_, str> = match q {
+        Value::String(s) => std::borrow::Cow::Borrowed(s.as_str()),
+        Value::Number(n) => std::borrow::Cow::Owned(n.to_string()),
         _ => return None,
     };
     let split = s
@@ -258,13 +258,29 @@ pub fn parse_time(s: &str) -> Option<i64> {
     let mut rest = &s[19..];
     let mut ms = 0;
     if let Some(frac) = rest.strip_prefix('.') {
-        let digits: String = frac.chars().take_while(|c| c.is_ascii_digit()).collect();
-        ms = format!("{digits:0<3}")[..3].parse().ok()?;
-        rest = &frac[digits.len()..];
+        let fb = frac.as_bytes();
+        let mut len = 0;
+        let mut mul = 100;
+        while len < fb.len() && fb[len].is_ascii_digit() {
+            if mul > 0 {
+                ms += i64::from(fb[len] - b'0') * mul;
+                mul /= 10;
+            }
+            len += 1;
+        }
+        rest = &frac[len..];
     }
     let offset_min = match rest {
         "Z" | "z" | "" => 0,
         o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) => {
+            // Slice only after checking the bytes are the ASCII digits a boundary slice needs.
+            let b = o.as_bytes();
+            if !b[1..3].iter().all(u8::is_ascii_digit)
+                || b[3] != b':'
+                || !b[4..6].iter().all(u8::is_ascii_digit)
+            {
+                return None;
+            }
             let v = o[1..3].parse::<i64>().ok()? * 60 + o[4..6].parse::<i64>().ok()?;
             if o.starts_with('-') {
                 -v
@@ -366,13 +382,22 @@ pub fn apply_snapshot(
     data: &Value,
     now: i64,
 ) -> Result<(), String> {
-    let items = |v: &Value| {
+    fn items(v: &Value) -> &[Value] {
         v.get("items")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default()
-    };
-    let ars = items(&data["ars"]);
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+    // The three lists a snapshot always has. A reply without them is not a snapshot: refuse it
+    // rather than record a healthy, empty cluster over the last good one.
+    fn required_items<'a>(data: &'a Value, key: &str) -> Result<&'a [Value], String> {
+        data[key]
+            .get("items")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .ok_or_else(|| format!("not a pi-snapshot.sh snapshot: {key}.items is missing"))
+    }
+    let ars = required_items(data, "ars")?;
     let repo_of = |s: &Value| -> Option<Repo> {
         let url = s["spec"]["githubConfigUrl"].as_str()?;
         let path = url.split("://").nth(1).unwrap_or(url);
@@ -392,34 +417,19 @@ pub fn apply_snapshot(
         .filter_map(|s| Some((str_of(&s["metadata"]["namespace"]), repo_of(s)?.name)))
         .collect();
     // What one runner pod reserves: pod-level resources, else the sum of its containers.
-    let runner_cpu_m = ars
-        .iter()
-        .map(|s| {
-            let spec = &s["spec"]["template"]["spec"];
-            cpu_m(&spec["resources"]["requests"]["cpu"]).unwrap_or_else(|| {
-                spec["containers"]
-                    .as_array()
-                    .map(|cs| {
-                        cs.iter()
-                            .filter_map(|c| cpu_m(&c["resources"]["requests"]["cpu"]))
-                            .sum()
-                    })
-                    .unwrap_or(0.0)
-            })
-        })
-        .fold(0.0, f64::max);
-    // The same, per repo's scale set, memory too: pod-level, else the sum of its containers.
     let request = |spec: &Value, key: &str, parse: fn(&Value) -> Option<f64>| -> Option<f64> {
         parse(&spec["resources"]["requests"][key]).or_else(|| {
-            let each: Vec<f64> = spec["containers"]
-                .as_array()
-                .map(|cs| {
-                    cs.iter()
-                        .filter_map(|c| parse(&c["resources"]["requests"][key]))
-                        .collect()
-                })
-                .unwrap_or_default();
-            (!each.is_empty()).then(|| each.iter().sum())
+            let mut sum = 0.0;
+            let mut any = false;
+            if let Some(cs) = spec["containers"].as_array() {
+                for c in cs {
+                    if let Some(v) = parse(&c["resources"]["requests"][key]) {
+                        sum += v;
+                        any = true;
+                    }
+                }
+            }
+            any.then_some(sum)
         })
     };
     let runner_requests: Vec<RunnerRequest> = ars
@@ -434,6 +444,10 @@ pub fn apply_snapshot(
             })
         })
         .collect();
+    let runner_cpu_m = runner_requests
+        .iter()
+        .filter_map(|r| r.cpu_m)
+        .fold(0.0, f64::max);
     let node_use: HashMap<String, Usage> = items(&data["nodeMetrics"])
         .iter()
         .map(|m| {
@@ -444,7 +458,7 @@ pub fn apply_snapshot(
             (str_of(&m["metadata"]["name"]), u)
         })
         .collect();
-    let mut nodes: Vec<Node> = items(&data["nodes"])
+    let mut nodes: Vec<Node> = required_items(data, "nodes")?
         .iter()
         .map(|n| {
             let name = str_of(&n["metadata"]["name"]);
@@ -476,7 +490,7 @@ pub fn apply_snapshot(
     let pod_use: HashMap<String, Usage> = items(&data["podMetrics"])
         .iter()
         .map(|m| {
-            let cs = m["containers"].as_array().cloned().unwrap_or_default();
+            let cs = m["containers"].as_array().map(Vec::as_slice).unwrap_or(&[]);
             let u = Usage {
                 cpu_m: cs.iter().filter_map(|c| cpu_m(&c["usage"]["cpu"])).sum(),
                 mem: cs.iter().filter_map(|c| bytes(&c["usage"]["memory"])).sum(),
@@ -484,7 +498,7 @@ pub fn apply_snapshot(
             (str_of(&m["metadata"]["name"]), u)
         })
         .collect();
-    let pods = items(&data["pods"])
+    let pods = required_items(data, "pods")?
         .iter()
         .filter_map(|p| {
             let namespace = str_of(&p["metadata"]["namespace"]);
@@ -508,19 +522,16 @@ pub fn apply_snapshot(
     let vitals = serde_json::from_value::<Vitals>(data["vitals"].clone())
         .ok()
         .filter(|_| data["vitals"].is_object());
-    *t = TargetState {
-        ok: true,
-        error: None,
-        checked_at: Some(now),
-        host: Some(host.to_string()),
-        nodes,
-        pods,
-        vitals,
-        runner_cpu_m,
-        runner_requests,
-        repos,
-        ..t.clone()
-    };
+    t.ok = true;
+    t.error = None;
+    t.checked_at = Some(now);
+    t.host = Some(host.to_string());
+    t.nodes = nodes;
+    t.pods = pods;
+    t.vitals = vitals;
+    t.runner_cpu_m = runner_cpu_m;
+    t.runner_requests = runner_requests;
+    t.repos = repos;
     Ok(())
 }
 
@@ -842,26 +853,34 @@ impl Poller {
     /// Every job of a repo's recent runs, with its labels; filtered by target label by the caller.
     fn repo_jobs(&mut self, repo: &Repo, listed: &mut HashSet<u64>) -> Result<Vec<Job>, GhError> {
         let (owner, name) = (&repo.owner, &repo.name);
-        let runs = self.github.get(&format!(
+        let runs_val = self.github.get(&format!(
             "/repos/{owner}/{name}/actions/runs?per_page={}",
             self.settings.runs_per_repo
         ))?;
-        let runs = runs["workflow_runs"]
+        let runs = runs_val["workflow_runs"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
+            .map(Vec::as_slice)
+            .unwrap_or(&[]);
         // Pull requests by head branch: GitHub often leaves a run's own pull_requests list empty.
         let mut pr_by_branch: HashMap<String, u64> = HashMap::new();
+        // By head commit too: a branch can have had several pull requests, a commit only one.
+        let mut pr_by_sha: HashMap<String, u64> = HashMap::new();
+        let full = format!("{owner}/{name}");
         match self.github.get(&format!(
             "/repos/{owner}/{name}/pulls?state=all&sort=updated&direction=desc&per_page=50"
         )) {
             Ok(pulls) => {
                 for p in pulls.as_array().into_iter().flatten().rev() {
-                    if p["head"]["repo"]["full_name"].as_str() == Some(&format!("{owner}/{name}")) {
+                    if p["head"]["repo"]["full_name"].as_str() == Some(full.as_str()) {
                         if let (Some(r), Some(n)) =
                             (p["head"]["ref"].as_str(), p["number"].as_u64())
                         {
                             pr_by_branch.insert(r.to_string(), n);
+                        }
+                        if let (Some(sha), Some(n)) =
+                            (p["head"]["sha"].as_str(), p["number"].as_u64())
+                        {
+                            pr_by_sha.insert(sha.to_string(), n);
                         }
                     }
                 }
@@ -871,7 +890,7 @@ impl Poller {
         }
         let mut out = Vec::new();
         let mut to_fetch = Vec::new();
-        for r in &runs {
+        for r in runs {
             let run_id = r["id"].as_u64().unwrap_or_default();
             listed.insert(run_id);
             let attempt = r["run_attempt"].as_u64().unwrap_or(1);
@@ -899,17 +918,28 @@ impl Poller {
                     .collect();
                 handles
                     .into_iter()
-                    .map(|h| h.join().expect("jobs thread"))
+                    .map(|h| {
+                        h.join()
+                            .unwrap_or_else(|_| Err(GhError::Other("jobs worker panicked".into())))
+                    })
                     .collect()
             });
             for (r, jobs) in chunk.iter().zip(fetched) {
                 let jobs = jobs?;
                 let branch = str_of(&r["head_branch"]);
+                let sha = r["head_sha"].as_str().unwrap_or_default();
                 let mapped: Vec<Job> = jobs["jobs"]
                     .as_array()
                     .into_iter()
                     .flatten()
-                    .map(|j| map_job(j, r, pr_by_branch.get(&branch).copied()))
+                    .map(|j| {
+                        map_job(
+                            j,
+                            r,
+                            pr_by_sha.get(sha).copied(),
+                            pr_by_branch.get(&branch).copied(),
+                        )
+                    })
                     .collect();
                 self.job_cache.insert(
                     r["id"].as_u64().unwrap_or_default(),
@@ -928,14 +958,9 @@ impl Poller {
 
     /// Recent jobs of every repo the targets serve.
     pub fn poll_github(&mut self) {
-        let (repos, targets, old_jobs, paused) = {
+        let (repos, targets, paused) = {
             let s = self.state.lock().unwrap();
-            (
-                s.repos.clone(),
-                s.targets.clone(),
-                s.jobs.clone(),
-                s.github.paused_until,
-            )
+            (s.repos.clone(), s.targets.clone(), s.github.paused_until)
         };
         if repos.is_empty() {
             self.state.lock().unwrap().jobs.clear();
@@ -950,10 +975,11 @@ impl Poller {
         let mut listed = HashSet::new();
         self.github.lock().asked.clear();
         let mut jobs = BTreeMap::new();
+        let mut keep_old: Vec<String> = vec![];
         for r in &repos {
             let key = r.full();
             if limited.is_some() {
-                jobs.insert(key.clone(), old_jobs.get(&key).cloned().unwrap_or_default());
+                keep_old.push(key);
                 continue;
             }
             let label_to_target: HashMap<&str, &str> = targets
@@ -983,7 +1009,7 @@ impl Poller {
                         GhError::RateLimited(u) => limited = Some(u),
                         GhError::Other(m) => failed.push((r.name.clone(), m)),
                     }
-                    jobs.insert(key.clone(), old_jobs.get(&key).cloned().unwrap_or_default());
+                    keep_old.push(key);
                 }
             }
         }
@@ -995,6 +1021,10 @@ impl Poller {
             c.etags.retain(|url, _| asked.contains(url));
         }
         let mut state = self.state.lock().unwrap();
+        for key in keep_old {
+            let prev = state.jobs.remove(&key).unwrap_or_default();
+            jobs.insert(key, prev);
+        }
         state.jobs = jobs;
         let g = &mut state.github;
         g.checked_at = Some(now_ms());
@@ -1095,9 +1125,9 @@ fn union_repos(targets: &[TargetState]) -> Vec<Repo> {
 }
 
 /// One job from GitHub's API, with its run's details.
-fn map_job(j: &Value, r: &Value, pr_by_branch: Option<u64>) -> Job {
+fn map_job(j: &Value, r: &Value, pr_by_sha: Option<u64>, pr_by_branch: Option<u64>) -> Job {
     let status = str_of(&j["status"]);
-    let raw_steps = j["steps"].as_array().cloned().unwrap_or_default();
+    let raw_steps = j["steps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
     let runner = j["runner_name"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -1113,7 +1143,10 @@ fn map_job(j: &Value, r: &Value, pr_by_branch: Option<u64>) -> Job {
         name: str_of(&j["name"]),
         workflow: str_of(&r["name"]),
         title: str_of(&r["display_title"]),
-        pr: r["pull_requests"][0]["number"].as_u64().or(pr_by_branch),
+        pr: r["pull_requests"][0]["number"]
+            .as_u64()
+            .or(pr_by_sha)
+            .or(pr_by_branch),
         branch: str_of(&r["head_branch"]),
         sha: r["head_sha"].as_str().map(String::from),
         attempt: r["run_attempt"].as_u64().unwrap_or(1),
@@ -1191,6 +1224,13 @@ mod tests {
             Some(1_796_603_354_500)
         );
         assert_eq!(parse_time("yesterday"), None);
+        // A malformed offset is refused, never a panic on a slice through a multi-byte character.
+        assert_eq!(parse_time("2026-12-07T00:29:14+€23"), None);
+        assert_eq!(parse_time("2026-12-07T00:29:14+0x:30"), None);
+        assert_eq!(
+            parse_time("2026-12-07T00:29:14+05:30"),
+            Some(1_796_583_554_000)
+        );
     }
 
     #[test]
@@ -1253,6 +1293,12 @@ mod tests {
         assert_eq!(t.pods.len(), 1);
         assert_eq!(t.pods[0].usage.as_ref().unwrap().cpu_m, 500.0);
         assert_eq!(t.vitals.unwrap().load, 1.5);
+
+        // A reply that isn't a snapshot must not be recorded as a healthy, empty cluster.
+        let mut empty = blank_target(&cfg, None);
+        let err = apply_snapshot(&mut empty, "pi", &json!({}), 1).unwrap_err();
+        assert!(err.contains("ars.items"), "{err}");
+        assert!(!empty.ok);
     }
 
     #[test]
@@ -1261,8 +1307,10 @@ mod tests {
                          "run_attempt": 1, "pull_requests": [], "actor": {"login": "dev"}});
         let job = json!({"id": 70, "name": "test", "status": "queued", "conclusion": null, "labels": ["pi-k3s"],
                          "created_at": "2026-12-07T00:00:00Z", "started_at": "2026-12-07T00:00:00Z", "steps": []});
-        let j = map_job(&job, &run, Some(12));
+        let j = map_job(&job, &run, None, Some(12));
         assert_eq!(j.pr, Some(12));
+        let j = map_job(&job, &run, Some(9), Some(12));
+        assert_eq!(j.pr, Some(9), "a commit names its pull request exactly");
         assert_eq!(j.started_at, None, "a queued job hasn't started");
         assert_eq!(j.labels, vec!["pi-k3s"]);
     }

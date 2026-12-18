@@ -58,9 +58,10 @@ impl JobView {
     pub fn run_ms(&self) -> Option<i64> {
         Some(self.job.completed_at? - self.job.started_at?)
     }
-    /// Finished with a result worth counting (not skipped or cancelled).
+    /// Finished with a result worth counting (not skipped or cancelled), as src/model.js counts.
     pub fn counted(&self) -> bool {
-        self.job.status == "completed" && matches!(self.kind, Kind::Success | Kind::Failure)
+        self.job.status == "completed"
+            && !matches!(self.job.conclusion.as_deref(), Some("skipped" | "cancelled"))
     }
     /// (done, total, current step name, failed step name)
     pub fn steps(&self) -> Option<(usize, usize, Option<&str>, Option<&str>)> {
@@ -177,13 +178,20 @@ pub struct Model {
     pub times: RunTimes,
 }
 
+pub fn quantile_sorted(sorted: &[f64], q: f64) -> Option<f64> {
+    if sorted.is_empty() {
+        return None;
+    }
+    Some(sorted[((q * sorted.len() as f64).floor() as usize).min(sorted.len() - 1)])
+}
+
 pub fn quantile(xs: &[f64], q: f64) -> Option<f64> {
     if xs.is_empty() {
         return None;
     }
     let mut s = xs.to_vec();
     s.sort_by(f64::total_cmp);
-    Some(s[((q * s.len() as f64).floor() as usize).min(s.len() - 1)])
+    quantile_sorted(&s, q)
 }
 
 /// Bays a node offers: the target's override, else how many runner requests fit in ~95% of its CPU.
@@ -201,9 +209,12 @@ pub(crate) fn node_slots(t: &TargetState, n: &Node) -> usize {
     }
 }
 
-/// Run times per "repo::job name" and per repo, for estimates.
+/// Run times per (repo, job name) and per repo, pre-sorted for O(1) quantile lookups.
 #[derive(Clone, Debug, Default)]
-pub struct RunTimes(HashMap<String, Vec<f64>>);
+pub struct RunTimes {
+    by_job: HashMap<String, HashMap<String, Vec<f64>>>,
+    by_repo: HashMap<String, Vec<f64>>,
+}
 
 /// What a run-time estimate is based on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,15 +229,29 @@ pub enum Basis {
 
 impl RunTimes {
     fn note(&mut self, repo: &str, name: &str, d: f64) {
-        for k in [format!("{repo}::{name}"), repo.to_string()] {
-            self.0.entry(k).or_default().push(d);
+        self.by_job
+            .entry(repo.to_string())
+            .or_default()
+            .entry(name.to_string())
+            .or_default()
+            .push(d);
+        self.by_repo.entry(repo.to_string()).or_default().push(d);
+    }
+    fn finish(&mut self) {
+        for jobs in self.by_job.values_mut() {
+            for xs in jobs.values_mut() {
+                xs.sort_by(f64::total_cmp);
+            }
+        }
+        for xs in self.by_repo.values_mut() {
+            xs.sort_by(f64::total_cmp);
         }
     }
     /// The run times an estimate for this job draws on, and what they are.
     pub fn samples(&self, j: &JobView) -> (&[f64], Basis) {
-        if let Some(xs) = self.0.get(&format!("{}::{}", j.repo, j.job.name)) {
+        if let Some(xs) = self.by_job.get(&j.repo).and_then(|m| m.get(&j.job.name)) {
             (xs, Basis::Job)
-        } else if let Some(xs) = self.0.get(&j.repo) {
+        } else if let Some(xs) = self.by_repo.get(&j.repo) {
             (xs, Basis::Repo)
         } else {
             (&[], Basis::Guess)
@@ -234,7 +259,7 @@ impl RunTimes {
     }
     /// A job's run time at quantile q of what it has taken before.
     pub fn expected(&self, j: &JobView, q: f64) -> Option<f64> {
-        quantile(self.samples(j).0, q)
+        quantile_sorted(self.samples(j).0, q)
     }
     /// The same, or UNKNOWN_RUN with nothing on record.
     pub fn run(&self, j: &JobView, q: f64) -> f64 {
@@ -283,7 +308,7 @@ pub fn take_lane(free_at: &mut [f64], run: f64, now: i64) -> f64 {
     at
 }
 
-fn views(full: &str, jobs: &[Job]) -> Vec<JobView> {
+pub fn views(full: &str, jobs: &[Job]) -> Vec<JobView> {
     let repo = full.split('/').nth(1).unwrap_or(full).to_string();
     jobs.iter()
         .map(|j| JobView {
@@ -304,7 +329,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
         .collect();
 
     // Stored history has more run times than the runs GitHub still lists, so it comes first.
-    let mut times = RunTimes(HashMap::new());
+    let mut times = RunTimes::default();
     let mut in_history = std::collections::HashSet::new();
     for r in history {
         in_history.insert(r.id);
@@ -327,6 +352,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
             times.note(&j.repo, &j.job.name, d as f64);
         }
     }
+    times.finish();
     let from = now - window_ms;
 
     // ---- Per target: nodes with bays, and the queue
@@ -371,28 +397,30 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
                 job: job.cloned(),
                 pod,
             };
+            let mut placed_jobs = std::collections::HashSet::new();
             for pod in t
                 .pods
                 .iter()
                 .filter(|p| p.phase == "Running" || p.phase == "Pending")
             {
-                let bay = occupant(Some(pod.clone()), by_runner.get(pod.name.as_str()).copied());
+                let job = by_runner.get(pod.name.as_str()).copied();
+                let bay = occupant(Some(pod.clone()), job);
                 match nodes
                     .iter_mut()
                     .find(|n| Some(&n.node.name) == pod.node.as_ref())
                 {
-                    Some(n) => n.bays.push(bay),
+                    Some(n) => {
+                        if let Some(j) = job {
+                            placed_jobs.insert(j.job.id);
+                        }
+                        n.bays.push(bay);
+                    }
                     None => waiting.push(bay),
                 }
             }
             // Running jobs GitHub knows about but whose pod we didn't see: put them where there's room.
             for j in &running {
-                let placed = nodes.iter().any(|n| {
-                    n.bays
-                        .iter()
-                        .any(|b| b.job.as_ref().is_some_and(|x| x.job.id == j.job.id))
-                });
-                if placed {
+                if placed_jobs.contains(&j.job.id) {
                     continue;
                 }
                 let idx = nodes
@@ -401,6 +429,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
                     .or(if nodes.is_empty() { None } else { Some(0) });
                 if let Some(i) = idx {
                     nodes[i].bays.push(occupant(None, Some(j)));
+                    placed_jobs.insert(j.job.id);
                 }
             }
             for n in &mut nodes {
@@ -494,35 +523,43 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
             Some((e - s.max(from)).max(0) as f64)
         })
         .sum();
+    let mut waits = waits;
+    waits.sort_by(f64::total_cmp);
     let metrics = Metrics {
         jobs: in_window.len(),
         failed: done.len() - passed,
         pass_rate: (!done.is_empty()).then(|| passed as f64 / done.len() as f64),
-        wait_p50: quantile(&waits, 0.5),
-        wait_p90: quantile(&waits, 0.9),
+        wait_p50: quantile_sorted(&waits, 0.5),
+        wait_p90: quantile_sorted(&waits, 0.9),
         run_p50: quantile(&runs, 0.5),
         busy: (busy_ms / (window_ms as f64 * total_slots.max(1) as f64)).min(1.0),
     };
 
     // ---- Repos
+    let mut by_repo: HashMap<&str, Vec<&JobView>> = HashMap::new();
+    for j in &all {
+        by_repo.entry(j.repo_full.as_str()).or_default().push(j);
+    }
     let repos: Vec<RepoView> = data
         .repos
         .iter()
         .map(|r| {
-            let js = views(
-                &r.full(),
-                data.jobs.get(&r.full()).map(Vec::as_slice).unwrap_or(&[]),
-            );
-            let done: Vec<&JobView> = js.iter().filter(|j| j.counted()).collect();
+            let full = r.full();
+            let js = by_repo.get(full.as_str()).map(Vec::as_slice).unwrap_or(&[]);
+            let done: Vec<&JobView> = js.iter().copied().filter(|j| j.counted()).collect();
             let pass = done.iter().filter(|j| j.kind == Kind::Success).count();
-            let mut ran: Vec<&JobView> = js.iter().filter(|j| j.kind != Kind::Queued).collect();
+            let mut ran: Vec<&JobView> = js
+                .iter()
+                .copied()
+                .filter(|j| j.kind != Kind::Queued)
+                .collect();
             ran.sort_by_key(|j| j.kind != Kind::Running);
             let last = ran
                 .iter()
                 .find(|j| j.job.started_at.is_some())
                 .or(ran.first())
                 .copied()
-                .or(js.first());
+                .or_else(|| js.first().copied());
             let run_times: Vec<f64> = done
                 .iter()
                 .filter_map(|j| j.run_ms())
@@ -588,17 +625,17 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
 /// Jobs still waiting or running in a run that a newer run of the same workflow, for the
 /// same pull request (or branch), has replaced: their result won't matter.
 pub fn stale_jobs(all: &[JobView]) -> usize {
-    let mut newest: HashMap<String, u64> = HashMap::new();
-    let key = |j: &JobView| {
-        let line = j
-            .job
-            .pr
-            .map_or(format!("branch:{}", j.job.branch), |p| p.to_string());
-        format!(
-            "{}#{}#{}#{}",
-            j.repo_full, line, j.job.workflow, j.job.event
+    type LineKey<'a> = (&'a str, Option<u64>, Option<&'a str>, &'a str, &'a str);
+    fn key(j: &JobView) -> LineKey<'_> {
+        (
+            j.repo_full.as_str(),
+            j.job.pr,
+            j.job.pr.is_none().then_some(j.job.branch.as_str()),
+            j.job.workflow.as_str(),
+            j.job.event.as_str(),
         )
-    };
+    }
+    let mut newest: HashMap<LineKey<'_>, u64> = HashMap::new();
     for j in all {
         let e = newest.entry(key(j)).or_insert(j.job.run_id);
         *e = (*e).max(j.job.run_id);
@@ -647,6 +684,11 @@ mod tests {
         assert_eq!(Kind::of(&j), Kind::Failure);
         j.conclusion = Some("cancelled".into());
         assert_eq!(Kind::of(&j), Kind::Cancelled);
+        // Counting follows the page: completed, but not skipped or cancelled.
+        j.conclusion = Some("neutral".into());
+        assert!(views("acme/api", std::slice::from_ref(&j))[0].counted());
+        j.conclusion = Some("skipped".into());
+        assert!(!views("acme/api", &[j])[0].counted());
     }
 
     #[test]

@@ -8,6 +8,19 @@ set up, where things live, how to run each version, the checks, and how pull req
 Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) describes,
 not in an issue or pull request.
 
+## Contributor License Agreement
+
+Before your first pull request can be merged, you sign the
+[Pitwall Contributor License Agreement](CLA.md) (CLA). You keep the copyright in your work;
+the CLA lets the project use your contribution under any license, the open source one and
+others, including the commercial license of Pitwall Pro. Pitwall itself stays under
+Apache 2.0.
+
+Signing takes one comment. When you open a pull request, a bot asks you to sign and gives
+you the sentence to post; post it from the account that made the commits, and the check
+passes. You sign once, and it covers all your later pull requests. Signatures are kept on
+the `cla-signatures` branch.
+
 ## Setup
 
 You need:
@@ -102,8 +115,8 @@ In more detail:
   A feature that touches SSH, GitHub or files needs both a route in `server.js` and a
   command in `src-tauri/src/`, and should be tried in both.
 - **The desktop app** (`src-tauri/src/`) exposes a few narrow commands, grouped by file
-  (`ssh.rs`, `github.rs`, `config.rs`, `repos.rs`, `records.rs`, `tray.rs`, `updates.rs`);
-  `main.rs` only wires them up. SSH, `gh` and config go through `pitwall-core`.
+  (`ssh.rs`, `github.rs`, `config.rs`, `repos.rs`, `records.rs`, `hostrunner.rs`, `tray.rs`,
+  `updates.rs`); `main.rs` only wires them up. SSH, `gh` and config go through `pitwall-core`.
 - **The shared core** (`crates/`) is its own Cargo workspace with `core`, `tui` and `cli`. The
   desktop app depends on `crates/core` by path, without the `poll` feature, and is not a
   member of that workspace (it keeps its own `Cargo.lock`). Behind `poll`, the core holds a
@@ -156,6 +169,9 @@ a real host. `test/registry.test.js` shows how to use it.
 - **macOS app builds**: only when started by hand (Actions › CI › Run workflow, with the box
   ticked).
 
+[`cla.yml`](.github/workflows/cla.yml) checks that everyone who made a commit in a pull
+request has signed the [CLA](#contributor-license-agreement), and records new signatures.
+
 These jobs run on GitHub-hosted runners, not on a self-hosted one. The repository is public,
 and a pull request from a fork must never reach a self-hosted runner, so keep it that way
 when you edit the workflow.
@@ -200,7 +216,7 @@ a breaking change to `config.json`, the CLI's output or the MCP tools bumps the 
 
 `package.json` holds it. [`scripts/version.js`](scripts/version.js) knows every other file that
 carries a copy (`package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`,
-`crates/Cargo.toml` and both `Cargo.lock`s) and keeps them in step, and `npm run test:js` fails
+`crates/Cargo.toml`, both `Cargo.lock`s and `charts/pitwall/Chart.yaml`) and keeps them in step, and `npm run test:js` fails
 if any of them disagrees. Don't edit them by hand: a release label (below) or `npm run bump` does it.
 
 **[CHANGELOG.md](CHANGELOG.md)** says what changed for the people using Pitwall. A pull request
@@ -251,7 +267,7 @@ so won't install, any later update, so keep a copy somewhere safe.
 
 | Version | How it finds out | How it updates |
 | ------- | ---------------- | -------------- |
-| Desktop app | Tauri's updater reads `latest.json` from the latest release, at start and every 6 hours | Settings › About, or the sidebar button: downloads, checks the signature, installs and restarts |
+| Desktop app | Tauri's updater reads `latest.json` from the latest release, at start and every hour | Settings › About, or the sidebar button: downloads, checks the signature, installs and restarts |
 | Browser version | `server.js` asks GitHub at start and every 6 hours (`src/updates.js`) | Can't update itself: the sidebar and Settings say a release is out and how to update (`docker pull`, or `git pull`) |
 | `pitwall` | `pitwall update --check` | `pitwall update`: downloads this platform's archive, checks its `.sha256`, replaces the binary (and `pitwall-tui` beside it) |
 | `pitwall-tui` | Asks once at start, says so in the footer | `pitwall update`, or a new download |

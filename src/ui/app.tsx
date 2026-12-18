@@ -16,7 +16,7 @@ import { QUEUE_BESIDE, queueOnScreen } from "../layout.js";
 import { Stats, Timeline, WINDOWS } from "./activity";
 import { AuthorFilterControl } from "./authors";
 import { Legend, Notice, Section } from "./bits";
-import { isStale, STALE_MS, useNow } from "./clock";
+import { isStale, LiveClock, STALE_MS, useCoarseNow } from "./clock";
 import { LogDialog } from "./dialogs";
 import { Insights } from "./insights";
 import { MachineLoading, NowLoading, PrsLoading, QueueLoading } from "./loading";
@@ -312,7 +312,8 @@ function QueuePane({ m, now, onClose }: { m: Model | null; now: number; onClose?
 
 export function App() {
   const s = useStore();
-  const now = useNow(s.skew);
+  // Coarse 10s clock for the shell, sidebar, charts and model; 1s ticking is isolated to LiveClock subtrees.
+  const now = useCoarseNow(s.skew, 10_000);
   const m = useMemo(
     () => (s.data ? buildModel(s.data, now, WINDOWS[s.windowKey], s.history, { authors: s.authorFilter }) : null),
     [s.data, now, s.windowKey, s.history, s.authorFilter],
@@ -429,12 +430,12 @@ export function App() {
                   )
                 ) : s.screen === "prs" ? (
                   m ? (
-                    <PullRequestsScreen m={m} now={now} />
+                    <LiveClock skew={s.skew}>{(liveNow) => <PullRequestsScreen m={m} now={liveNow} />}</LiveClock>
                   ) : (
                     <PrsLoading />
                   )
                 ) : m ? (
-                  <NowScreen m={m} now={now} />
+                  <LiveClock skew={s.skew}>{(liveNow) => <NowScreen m={m} now={liveNow} />}</LiveClock>
                 ) : (
                   <NowLoading />
                 )}
@@ -451,7 +452,13 @@ export function App() {
                 )}
               >
                 <div className="flex h-full w-[330px] flex-col overflow-y-auto">
-                  <QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} />
+                  {s.queueOpen ? (
+                    <LiveClock skew={s.skew}>
+                      {(liveNow) => <QueuePane m={m} now={liveNow} onClose={() => setQueueOpen(false)} />}
+                    </LiveClock>
+                  ) : (
+                    <QueuePane m={m} now={now} onClose={() => setQueueOpen(false)} />
+                  )}
                 </div>
               </aside>
             )}
@@ -464,7 +471,11 @@ export function App() {
                 <SheetTitle>Queue</SheetTitle>
                 <SheetDescription>Jobs waiting for a bay</SheetDescription>
               </SheetHeader>
-              <QueuePane m={m} now={now} />
+              {s.queueOpen ? (
+                <LiveClock skew={s.skew}>{(liveNow) => <QueuePane m={m} now={liveNow} />}</LiveClock>
+              ) : (
+                <QueuePane m={m} now={now} />
+              )}
             </SheetContent>
           </Sheet>
         )}

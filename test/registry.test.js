@@ -6,9 +6,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, before, describe, test } from "node:test";
+import { after, before, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { addableRepos, checkRepoChange, isSlug, lineSplitter, repoCommand } from "../src/registry.js";
+import { isSlug } from "../src/config.js";
+import { addableRepos, checkRepoChange, lineSplitter, repoCommand } from "../src/registry.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const FAKE = join(ROOT, "test/fake-cluster");
@@ -126,8 +127,8 @@ const START = {
 describe("pi-repo.sh", { skip: !hasPython && "needs python3, like the cluster host" }, () => {
   let dir, env;
   const script = () => readFile(join(ROOT, "pi-repo.sh"), "utf8");
-  const run = async (op, repo) => {
-    const cmd = repoCommand(await script(), { op, owner: "acme", repo, label: "pi-k3s" });
+  const run = async (op, repo, owner = "acme") => {
+    const cmd = repoCommand(await script(), { op, owner, repo, label: "pi-k3s" });
     const r = spawnSync(join(FAKE, "ssh"), ["tuttnpi", cmd], { env, encoding: "utf8" });
     return { code: r.status, out: r.stdout.trim().split("\n"), err: r.stderr.trim() };
   };
@@ -136,8 +137,9 @@ describe("pi-repo.sh", { skip: !hasPython && "needs python3, like the cluster ho
     dir = await mkdtemp(join(tmpdir(), "pitwall-repo-"));
     await writeFile(join(dir, "kubeconfig"), "");
     env = { ...process.env, FAKE_CLUSTER: join(dir, "cluster.json"), KUBECONFIG: join(dir, "kubeconfig") };
-    await writeFile(env.FAKE_CLUSTER, JSON.stringify(START));
   });
+  // Each test starts from the same cluster: one test's leftovers must not decide another's.
+  beforeEach(() => writeFile(env.FAKE_CLUSTER, JSON.stringify(START)));
   after(() => rm(dir, { recursive: true, force: true }));
 
   test("add copies an existing scale set: values, chart, token and network policy", async () => {
@@ -158,6 +160,31 @@ describe("pi-repo.sh", { skip: !hasPython && "needs python3, like the cluster ho
     assert.match(r.err, /already has runners on tuttnpi/);
   });
 
+  test("add refuses a namespace that already serves another repo", async () => {
+    const r = await run("add", "aftur", "other");
+    assert.equal(r.code, 3);
+    assert.match(r.err, /namespace arc-aftur already serves https:\/\/github\.com\/acme\/aftur, not other\/aftur/);
+    assert.ok(
+      (await cluster()).ars.every((a) => a.url !== "https://github.com/other/aftur"),
+      "nothing installed",
+    );
+  });
+
+  test("add refuses the controller's and the token's namespaces", async () => {
+    const r = await run("add", "systems", "other");
+    assert.equal(r.code, 3);
+    assert.match(r.err, /belongs to the controller or its token/);
+  });
+
+  test("an existing empty namespace is reused", async () => {
+    const c = await cluster();
+    c.namespaces.push("arc-empty");
+    await writeFile(env.FAKE_CLUSTER, JSON.stringify(c));
+    const r = await run("add", "empty");
+    assert.equal(r.code, 0, r.err);
+    assert.ok(r.out.includes("Namespace arc-empty is already there; reusing it"));
+  });
+
   test("a token that can't see the repo is reported, with what to do", async () => {
     const r = await run("add", "secret-repo");
     assert.equal(r.code, 3);
@@ -174,6 +201,7 @@ describe("pi-repo.sh", { skip: !hasPython && "needs python3, like the cluster ho
   });
 
   test("remove uninstalls and deletes the repo's namespace, and only that", async () => {
+    assert.equal((await run("add", "My_Repo.js")).code, 0, "the repo has to exist first");
     const r = await run("remove", "My_Repo.js");
     assert.equal(r.code, 0, r.err);
     const c = await cluster();

@@ -49,7 +49,7 @@ const idle = () => document.hidden || !document.hasFocus();
 let waiting = false;
 
 /** With automatic updates on, install now if the window isn't in use, or as soon as it isn't. */
-export function installWhenIdle() {
+function installWhenIdle() {
   if (!tauri || !state.autoUpdate || !state.update || state.update.busy || state.update.failed) return;
   if (idle()) {
     installUpdate();

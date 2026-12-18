@@ -3,11 +3,11 @@
 //! its tables from the same values, so the two never disagree.
 
 use pitwall_core::authors::AuthorKind;
-use pitwall_core::config::Config;
+use pitwall_core::config::{valid_repo, Config};
 use pitwall_core::eta::{self, Range};
 use pitwall_core::model::Basis;
 use pitwall_core::model::{self, JobView, Kind, Model};
-use pitwall_core::poller::{HistoryRecord, Job, Poller, Settings, State};
+use pitwall_core::poller::{HistoryRecord, Poller, Settings, State};
 use pitwall_core::{demo, gh, logs, now_ms, repos};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -184,20 +184,11 @@ pub fn kind_name(k: Kind) -> &'static str {
     }
 }
 
-fn view(full: &str, j: &Job) -> JobView {
-    JobView {
-        repo: full.split('/').nth(1).unwrap_or(full).to_string(),
-        repo_full: full.to_string(),
-        kind: Kind::of(j),
-        job: j.clone(),
-    }
-}
-
 fn all_jobs(state: &State) -> Vec<JobView> {
     state
         .jobs
         .iter()
-        .flat_map(|(full, js)| js.iter().map(move |j| view(full, j)))
+        .flat_map(|(full, js)| model::views(full, js))
         .collect()
 }
 
@@ -526,19 +517,21 @@ pub fn runners(s: &Snapshot) -> Value {
 /// The repos the targets serve, with their latest job and how they've been doing.
 pub fn repos(s: &Snapshot) -> Value {
     let m = &s.model;
+    let targets_by_repo: std::collections::HashMap<String, &[String]> = s
+        .state
+        .repos
+        .iter()
+        .map(|r| (r.full(), r.target_ids.as_slice()))
+        .collect();
+    let mut seen = std::collections::HashSet::new();
     let mut out: Vec<Value> = m
         .active_repos
         .iter()
         .chain(&m.quiet_repos)
         .map(|r| {
             let full = format!("{}/{}", r.owner, r.name);
-            let targets: Vec<String> = s
-                .state
-                .repos
-                .iter()
-                .find(|x| x.full() == full)
-                .map(|x| x.target_ids.clone())
-                .unwrap_or_default();
+            let targets = targets_by_repo.get(&full).copied().unwrap_or(&[]);
+            seen.insert(full.clone());
             json!({
                 "repo": full,
                 "url": r.url,
@@ -558,9 +551,10 @@ pub fn repos(s: &Snapshot) -> Value {
         .collect();
     // Repos with runners but no jobs yet still belong on the list.
     for r in &s.state.repos {
-        if !out.iter().any(|v| v["repo"] == r.full()) {
+        let full = r.full();
+        if !seen.contains(&full) {
             out.push(
-                json!({ "repo": r.full(), "url": r.url, "targets": r.target_ids, "jobs": 0,
+                json!({ "repo": full, "url": r.url, "targets": r.target_ids, "jobs": 0,
                              "running": 0, "queued": 0, "last": null }),
             );
         }
@@ -869,7 +863,7 @@ impl Pitwall {
         self.refuse_demo()?;
         let (owner, name) = repo
             .split_once('/')
-            .filter(|(o, n)| gh::valid_slug(o) && gh::valid_slug(n) && !n.ends_with(".git"))
+            .filter(|_| valid_repo(repo))
             .ok_or("Give the repo as owner/name, like acme/webshop.")?;
         let enabled: Vec<_> = self
             .config

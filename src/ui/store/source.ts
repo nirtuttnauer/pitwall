@@ -126,11 +126,11 @@ async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
     getHistory: () => history,
     recorded: history.map((r) => r.id),
     onHistory: (records: HistoryRecord[]) => {
-      history.push(...records);
+      history = [...history, ...records];
       invoke("log_append", { name: "history", lines: toLines(records) }).catch(() => {});
     },
     onHealth: (samples: HealthSample[]) => {
-      health.push(...samples);
+      health = [...health, ...samples];
       invoke("log_append", { name: "health", lines: healthLines(samples) }).catch(() => {});
     },
   });

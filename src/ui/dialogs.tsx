@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { dur } from "../format.js";
-import { ExtLink, KeyHint } from "./bits";
+import { ExtLink, KeyHint, useCopy } from "./bits";
 import { closeLog, useStore } from "./store";
 import type { LogLine, LogSection, LogView } from "./types";
 
@@ -64,30 +64,27 @@ function Step({
   query: string;
   wrap: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy: copyText } = useCopy();
   // While searching: the matching lines and a little around each, with the gaps marked.
-  const shown = useMemo(() => {
-    if (!query) return s.lines.map((l, i) => ({ l, i }));
+  const { shown, matches } = useMemo(() => {
+    if (!query) return { shown: s.lines.map((l, i) => ({ l, i })), matches: 0 };
     const keep = new Set<number>();
+    let count = 0;
     s.lines.forEach((l, i) => {
-      if (l.text.toLowerCase().includes(query)) for (let k = i - CONTEXT; k <= i + CONTEXT; k++) keep.add(k);
+      if (l.text.toLowerCase().includes(query)) {
+        count++;
+        for (let k = i - CONTEXT; k <= i + CONTEXT; k++) keep.add(k);
+      }
     });
-    return s.lines.map((l, i) => ({ l, i })).filter((x) => keep.has(x.i));
+    return { shown: s.lines.map((l, i) => ({ l, i })).filter((x) => keep.has(x.i)), matches: count };
   }, [s.lines, query]);
-  const matches = query ? s.lines.filter((l) => l.text.toLowerCase().includes(query)).length : 0;
   const total = s.lines.length + s.skipped;
   const count = query
     ? `${matches} match${matches === 1 ? "" : "es"}`
     : `${total.toLocaleString()} line${total === 1 ? "" : "s"}`;
   const copy = (e: React.MouseEvent) => {
     e.stopPropagation();
-    navigator.clipboard
-      ?.writeText(s.lines.map((l: LogLine) => l.text).join("\n"))
-      .then(() => {
-        setCopied(true);
-        setTimeout(() => setCopied(false), 1500);
-      })
-      .catch(() => {});
+    copyText(s.lines.map((l: LogLine) => l.text).join("\n"));
   };
   return (
     <section className="group/step border-b last:border-b-0">
@@ -280,7 +277,7 @@ function LogHeader({
 }
 
 export function LogDialog() {
-  const { log } = useStore();
+  const log = useStore((s) => s.log);
   const sections = log?.sections;
   const [open, setOpen] = useState<Set<number>>(new Set());
   const [wrap, setWrap] = useState(false);
@@ -347,10 +344,13 @@ export function LogDialog() {
       return next;
     });
   // While searching, every step with a match is open and the rest step aside.
-  const shown =
-    sections
-      ?.map((s, i) => ({ s, i }))
-      .filter(({ s }) => !query || s.lines.some((l) => l.text.toLowerCase().includes(query))) ?? [];
+  const shown = useMemo(
+    () =>
+      sections
+        ?.map((s, i) => ({ s, i }))
+        .filter(({ s }) => !query || s.lines.some((l) => l.text.toLowerCase().includes(query))) ?? [],
+    [sections, query],
+  );
   const note = "px-5 py-7 text-sm text-muted-foreground";
 
   return (

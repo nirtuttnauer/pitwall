@@ -3,8 +3,7 @@
 // worked out from history records (see historyRecord in poller.js); records don't say which
 // runner took a job, so each job is put in the first bay that was free when it started.
 
-const MIN = 60_000,
-  DAY = 864e5;
+const MIN = 60_000;
 
 /** Local midnight of the day holding `t`. */
 export const dayStart = (t) => new Date(t).setHours(0, 0, 0, 0);
@@ -107,8 +106,10 @@ export function buildReplay(history, from, to, targets = [], buckets = 240) {
       j.lane = lane;
     }
     const lanes = freeAt.map(() => []);
-    for (const j of groups.get(id)) if (j.lane >= 0) lanes[j.lane].push(j);
-    return { id, name: T?.name ?? id, slots, lanes };
+    const groupJobs = groups.get(id);
+    for (const j of groupJobs) if (j.lane >= 0) lanes[j.lane].push(j);
+    const byCreated = [...groupJobs].sort((a, b) => a.created - b.created || a.id - b.id);
+    return { id, name: T?.name ?? id, slots, lanes, byCreated };
   });
 
   const bucketMs = Math.max(1, (to - from) / buckets);
@@ -183,7 +184,18 @@ export function frameAt(rp, t) {
   }
   const targets = rp.targets.map((T) => {
     const bays = T.lanes.map((lane, i) => {
-      const on = lane.find((j) => j.started <= t && t < j.completed);
+      // Each lane's jobs are ordered by `started` and non-overlapping, so a single scan with
+      // early exit finds either the running job or the latest job that ended within BOXED_MS.
+      let on = null;
+      let last = null;
+      for (const j of lane) {
+        if (j.started > t) break;
+        if (t < j.completed) {
+          on = j;
+          break;
+        }
+        if (t - j.completed < BOXED_MS) last = j;
+      }
       if (on) {
         running++;
         const len = on.completed - on.started;
@@ -195,15 +207,15 @@ export function frameAt(rp, t) {
           progress: len > 0 ? (t - on.started) / len : 1,
         };
       }
-      // The latest job to end here in the last few minutes, still on show with how it went.
-      let last = null;
-      for (const j of lane) if (j.completed <= t && t - j.completed < BOXED_MS) last = j;
       if (last) return { lane: i, job: last, state: "boxed", elapsed: last.completed - last.started, progress: 1 };
       return { lane: i, job: null, state: "free", elapsed: 0, progress: 0 };
     });
-    const queue = rp.jobs
-      .filter((j) => j.target === T.id && j.created <= t && t < (j.started ?? j.completed))
-      .sort((a, b) => a.created - b.created || a.id - b.id);
+    const queue = [];
+    const targetJobs = T.byCreated ?? rp.jobs;
+    for (const j of targetJobs) {
+      if (j.created > t) break;
+      if ((T.byCreated || j.target === T.id) && t < (j.started ?? j.completed)) queue.push(j);
+    }
     waiting += queue.length;
     return { id: T.id, name: T.name, bays, waiting: queue };
   });
@@ -248,5 +260,3 @@ export function parseReplayHash(hash) {
   if (!Number.isFinite(t) || new Date(t).getDate() !== d) return null;
   return { day: dayStart(t), t: h === undefined ? null : t };
 }
-
-export { DAY };

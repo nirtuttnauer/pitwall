@@ -43,6 +43,7 @@ export async function setFaviconBadge(count: number) {
     g.drawImage(img, 0, 0, SIZE, SIZE);
     const text = count > 99 ? "99+" : String(count);
     const r = 17;
+    g.font = `bold ${text.length > 2 ? 20 : 26}px system-ui, sans-serif`;
     const w = Math.max(r * 2, g.measureText(text).width + 16);
     const x = SIZE - w,
       y = SIZE - r * 2;
@@ -55,7 +56,6 @@ export async function setFaviconBadge(count: number) {
     g.fill();
     g.stroke();
     g.fillStyle = "#fff";
-    g.font = `bold ${text.length > 2 ? 20 : 26}px system-ui, sans-serif`;
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.fillText(text, x + w / 2, y + r + 1);

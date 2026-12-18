@@ -32,6 +32,31 @@ pub fn approx(ms: Option<f64>) -> String {
     }
 }
 
+/// Compact coarse duration: 4m, 1h 10m, <1m.
+pub fn approx_short(ms: Option<f64>) -> String {
+    match ms.filter(|m| m.is_finite()) {
+        Some(m) if m < 60e3 => "<1m".into(),
+        other => approx(other),
+    }
+}
+
+/// "now", "~6m", or "~6m (4m–9m)" for a duration range in ms.
+pub fn approx_range(mid_ms: f64, low_ms: f64, high_ms: f64) -> String {
+    if mid_ms < 30e3 && high_ms < 30e3 {
+        return "now".into();
+    }
+    let (m, l, h) = (
+        approx_short(Some(mid_ms)),
+        approx_short(Some(low_ms)),
+        approx_short(Some(high_ms)),
+    );
+    if l == h {
+        format!("~{m}")
+    } else {
+        format!("~{m} ({l}–{h})")
+    }
+}
+
 /// Stopwatch: 4:07, 1:02:33
 pub fn clock(ms: f64) -> String {
     let s = if ms.is_finite() && ms > 0.0 {

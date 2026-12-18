@@ -9,9 +9,18 @@
 // SSH destinations: alias, host name or user@host. Never starts with "-", so it can't be read as an ssh option.
 const HOST = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-// owner/name, each part a plain GitHub name (safe in an API path).
-const REPO = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
+// A GitHub owner or repo name: letters, digits, '.', '_' and '-', up to 100, starting with a
+// letter, digit or '_'. One rule for every place a name is checked (settings, repo changes,
+// runner registration), shared with crates/core/src/gh.rs on the Rust side.
+const SLUG = "[A-Za-z0-9_][A-Za-z0-9._-]{0,99}";
+const SLUG_RE = new RegExp(`^${SLUG}$`);
+const REPO_RE = new RegExp(`^${SLUG}/${SLUG}$`);
 export const MAX_REPOS = 50;
+
+/** A GitHub owner or repo name, safe to put in an API path or a shell command unquoted. */
+export const isSlug = (s) => typeof s === "string" && SLUG_RE.test(s) && !s.endsWith(".git");
+/** owner/name, each part a plain GitHub name. */
+export const isValidRepo = (r) => typeof r === "string" && REPO_RE.test(r) && !r.endsWith(".git");
 
 export const emptyConfig = () => ({ targets: [] });
 
@@ -61,7 +70,7 @@ export function validateConfig(input) {
     if (source === "github") {
       if (!repos.length) errors[`${i}.repos`] = "Add at least one repo, like octo-org/app.";
       else if (repos.length > MAX_REPOS) errors[`${i}.repos`] = `Up to ${MAX_REPOS} repos.`;
-      else if (!repos.every((r) => REPO.test(r) && !r.endsWith(".git")))
+      else if (!repos.every(isValidRepo))
         errors[`${i}.repos`] = "Use owner/name, like octo-org/app, separated by commas.";
     } else if (!hosts.length) errors[`${i}.hosts`] = "Add at least one SSH host.";
     else if (hosts.length > 4) errors[`${i}.hosts`] = "Up to 4 hosts.";
@@ -80,4 +89,3 @@ export function validateConfig(input) {
 }
 
 export const isValidHost = (h) => HOST.test(h);
-export const isValidRepo = (r) => REPO.test(r) && !r.endsWith(".git");

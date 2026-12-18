@@ -65,6 +65,12 @@ describe("requests", () => {
     );
   });
 
+  test("two repos that would make runners with one name are refused", () => {
+    assert.match(checkRequest({ repos: "acme/app, other/app", name: "box" }).errors.name, /same name/);
+    // A 64-character name truncates both instance names to the same 64 characters.
+    assert.match(checkRequest({ repos: "acme/app, acme/api", name: "x".repeat(64) }).errors.name, /same name/);
+  });
+
   test("an organization: one runner, in a group, and the repos to show", () => {
     const { request, errors } = checkRequest({
       scope: "org",
@@ -419,6 +425,20 @@ describe("registering and removing, against a fake GitHub", () => {
       h.remove("../x", () => {}),
       /isn't a runner name/,
     );
+  });
+
+  test("one change at a time: a second request is refused while the first runs", async () => {
+    reset();
+    const h = make();
+    const first = h.add({ repos: "acme/app", name: "one" }, () => {});
+    // The lock is taken before the first await, so a request arriving at once is refused.
+    await assert.rejects(
+      h.add({ repos: "acme/app", name: "two" }, () => {}),
+      /Still working on/,
+    );
+    assert.match(await first, /one is registered/);
+    assert.ok(!(await h.status()).runners.some((r) => r.name === "two"), "nothing was made for two");
+    await h.remove("one", () => {}); // leave the shared home as it was
   });
 
   test("without a systemd user session it runs as a process Pitwall starts again", async () => {

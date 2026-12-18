@@ -2,14 +2,15 @@
 // running runner-setup/add-repo.sh by hand. The work runs on the target's host (pi-repo.sh)
 // and its progress shows here line by line.
 
-import { Check, CircleAlert, Info, LoaderCircle, Lock, Plus, RotateCw, Search, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { CircleAlert, Info, LoaderCircle, Lock, Plus, RotateCw, Search } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn, errorText } from "@/lib/utils";
 import { ago } from "../format.js";
+import { CommandProgress } from "./bits";
 import { now as clock, useStore } from "./store";
 import { addableRepos, changeRepo, demo } from "./store/source";
 import type { AddableRepo, RepoChange } from "./types";
@@ -47,12 +48,15 @@ export function RunnerRepos() {
   });
   const target = targets.find((t) => t.id === targetId) ?? targets.find((t) => t.ok) ?? targets[0];
 
+  const loadSeq = useRef(0);
   const load = useCallback(async (id: string) => {
+    const seq = ++loadSeq.current;
     setAddable((a) => ({ ...a, loading: true, error: null }));
     try {
-      setAddable({ list: await addableRepos(id), error: null, loading: false });
+      const list = await addableRepos(id);
+      if (seq === loadSeq.current) setAddable({ list, error: null, loading: false });
     } catch (e) {
-      setAddable({ list: null, error: errorText(e), loading: false });
+      if (seq === loadSeq.current) setAddable({ list: null, error: errorText(e), loading: false });
     }
   }, []);
   useEffect(() => {
@@ -128,39 +132,16 @@ function Progress({ run, onDismiss }: { run: Run; onDismiss: () => void }) {
   const verb =
     run.op === "add" ? (run.status === "running" ? "Adding" : "Add") : run.status === "running" ? "Removing" : "Remove";
   return (
-    <div
-      className={cn(
-        "rounded-md border px-3.5 py-3 text-sm",
-        run.status === "failed" && "border-fail/50 bg-fail/5",
-        run.status === "ok" && "border-pass/50 bg-pass/5",
-      )}
-      role="status"
-      aria-live="polite"
-    >
-      <div className="flex items-center gap-2 font-medium">
-        {run.status === "running" && <LoaderCircle className="size-4 animate-spin text-run-ink" />}
-        {run.status === "ok" && <Check className="size-4 text-pass-ink" />}
-        {run.status === "failed" && <CircleAlert className="size-4 text-fail-ink" />}
-        <span className="min-w-0 flex-1 truncate">
-          {verb} {run.owner}/{run.repo}
-          {run.status === "failed" && " failed"}
-        </span>
-        {run.status !== "running" && (
-          <Button variant="ghost" size="icon-xs" onClick={onDismiss} aria-label="Dismiss">
-            <X />
-          </Button>
-        )}
-      </div>
-      <ol className="mt-2 grid gap-0.5 font-mono text-xs text-muted-foreground">
-        {run.lines.map((l, i) => (
-          <li key={i} className={cn(i === run.lines.length - 1 && run.status === "running" && "text-foreground")}>
-            {l}
-          </li>
-        ))}
-        {run.status === "running" && !run.lines.length && <li>Connecting…</li>}
-      </ol>
-      {run.status === "failed" && <p className="mt-2 text-[13px] break-words text-fail-ink">{run.result}</p>}
-    </div>
+    <CommandProgress
+      status={run.status}
+      title={`${verb} ${run.owner}/${run.repo}`}
+      lines={run.lines}
+      result={run.result}
+      showResult={run.status === "failed"}
+      emptyLine="Connecting…"
+      highlightLast
+      onDismiss={onDismiss}
+    />
   );
 }
 

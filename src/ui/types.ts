@@ -237,6 +237,7 @@ export interface Metrics {
 }
 
 export interface Repo {
+  owner: string;
   name: string;
   url: string;
   jobs: Job[];

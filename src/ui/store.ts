@@ -8,7 +8,7 @@ import { failureReasons, parseReplayHash } from "./logic";
 import { sendPanel } from "./store/chrome";
 import { notifyFinished, notifyTargets, setupNotifications } from "./store/notify";
 import { chooseSource, demo, preview, source } from "./store/source";
-import { set } from "./store/state";
+import { getState, set } from "./store/state";
 import { checkForUpdate } from "./store/updates";
 import { openReplay } from "./store/view";
 import { tauri } from "./tauri";
@@ -23,7 +23,6 @@ export { checkNow, installUpdate, setAutoUpdate } from "./store/updates";
 export {
   openMachine,
   openPullRequest,
-  openReplay,
   openSettings,
   setAuthorFilter,
   setFollowed,
@@ -87,7 +86,10 @@ async function poll() {
   try {
     const data = await source.readState();
     failures = 0;
-    set({ data, skew: data.now - Date.now(), serverDown: false });
+    const nextSkew = data.now - Date.now();
+    const curSkew = getState().skew;
+    const skew = Math.abs(nextSkew - curSkew) > 1000 ? nextSkew : curSkew;
+    set({ data, skew, serverDown: false });
     sendPanel();
     // Sample data's made-up jobs mustn't pop up as real notifications.
     if (!preview) {

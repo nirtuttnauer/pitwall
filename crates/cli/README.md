@@ -38,6 +38,9 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall cancel <run-id>` | Cancel a queued or running run |
 | `pitwall repo add <owner/name> [--target T]` | Give a repo runners on a target (like the dashboard's Add repo) |
 | `pitwall repo remove <owner/name> [--target T]` | Take a repo's runners away |
+| `pitwall host-runner [status\|add\|remove]` | This machine as a self-hosted runner: what is registered here, or register/remove one (like Settings › This machine as a runner) |
+| `pitwall update [--check]` | Update `pitwall` (and `pitwall-tui` beside it) from the latest release, or only say whether one is out |
+| `pitwall version` | Print the version |
 | `pitwall mcp [--allow-write]` | Run as an MCP server on stdio |
 
 Every command takes `--json` (the same objects the MCP tools return) and `--demo` (fictional

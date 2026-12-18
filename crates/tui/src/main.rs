@@ -44,7 +44,7 @@ CONFIG
   on macOS), then ./config.json.
 
 KEYS
-  1 2 3 / Tab   switch view          ↑ ↓ / j k   move
+  1 2 3 4 / Tab switch view          ↑ ↓ / j k   move
   Enter         job details          l           job log
   r             refresh now          Esc         close
   q / Ctrl-C    quit
@@ -124,32 +124,13 @@ fn main() {
     let source = if args.demo {
         Source::Demo
     } else {
-        let path = config::resolve(args.config);
-        let cfg = match config::load(&path) {
-            Ok(c) => c,
+        let (cfg, history) = match config::load_live(args.config, args.history) {
+            Ok(v) => v,
             Err(e) => {
                 eprintln!("pitwall-tui: {e}");
                 std::process::exit(1);
             }
         };
-        if let Err(e) = config::validate(&cfg) {
-            eprintln!("pitwall-tui: {}: {e}", path.display());
-            std::process::exit(1);
-        }
-        if !cfg.targets.iter().any(|t| t.enabled) {
-            eprintln!(
-                "pitwall-tui: no targets in {}. Add one in the desktop app or the browser version's settings, \
-                 point --config at a config.json, or try --demo.",
-                path.display()
-            );
-            std::process::exit(1);
-        }
-        let history_path = args
-            .history
-            .unwrap_or_else(|| path.with_file_name("history.jsonl"));
-        let history = std::fs::read_to_string(&history_path)
-            .map(|t| poller::parse_history(&t))
-            .unwrap_or_default();
         let refresh = Arc::new(AtomicBool::new(false));
         let p = poller::Poller::new(cfg, poller::Settings::default());
         if args.print || args.json {

@@ -1,33 +1,23 @@
 // Starts the real server on a free port with an empty data folder (so it never runs ssh or gh).
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { fileURLToPath } from "node:url";
+import { httpRequest, ROOT, startServer } from "./helpers.js";
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-let proc, base, data;
+let server, base, data;
 
 before(async () => {
   data = await mkdtemp(join(tmpdir(), "pitwall-test-"));
-  proc = spawn(process.execPath, ["server.js"], {
-    cwd: ROOT,
-    env: { ...process.env, PORT: "0", PITWALL_DATA: data, PITWALL_RUNNERS: join(data, "runners") },
+  server = await startServer({
+    env: { PITWALL_DATA: data, PITWALL_RUNNERS: join(data, "runners") },
   });
-  base = await new Promise((resolve, reject) => {
-    proc.stdout.on("data", (d) => {
-      const m = String(d).match(/http:\/\/localhost:(\d+)/);
-      if (m) resolve(`http://127.0.0.1:${m[1]}`);
-    });
-    proc.stderr.on("data", (d) => reject(new Error(String(d))));
-    proc.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-  });
+  base = server.url;
 });
 after(async () => {
-  proc.kill();
+  server.stop();
   await rm(data, { recursive: true, force: true });
 });
 
@@ -38,6 +28,23 @@ const put = (body, headers = {}) =>
     body: JSON.stringify(body),
   });
 const status = async (path, init) => (await fetch(base + path, init)).status;
+
+/** Every file under dir, as paths relative to it (assets/x.js, index.html…). */
+async function filesUnder(dir, prefix = "") {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const e of entries) {
+    if (e.isDirectory()) files.push(...(await filesUnder(join(dir, e.name), `${prefix}${e.name}/`)));
+    else files.push(`${prefix}${e.name}`);
+  }
+  return files;
+}
+
+test("serves every file the build put in dist/", async () => {
+  const files = await filesUnder(join(ROOT, "dist"));
+  assert.ok(files.includes("index.html"), "the page itself");
+  for (const name of files) assert.equal(await status(`/${name}`), 200, name);
+});
 
 test("serves the page and its files with the right types", async () => {
   // The built page names its files with a content hash, so read them from the page itself.
@@ -92,19 +99,9 @@ test("says whether it is the demo", async () => {
 });
 
 test("the API answers only this machine's own page", async () => {
-  const { request } = await import("node:http");
-  // fetch can't set Host, so use http.request for that case.
-  const withHost = (host) =>
-    new Promise((resolve, reject) => {
-      const u = new URL(base);
-      request({ hostname: u.hostname, port: u.port, path: "/api/state", headers: { Host: host } }, (res) => {
-        res.resume();
-        resolve(res.statusCode);
-      })
-        .on("error", reject)
-        .end();
-    });
+  // fetch can't set Host, so use httpRequest for that case.
   const port = new URL(base).port;
+  const withHost = async (host) => (await httpRequest(port, "/api/state", { headers: { Host: host } })).status;
   assert.equal(await withHost(`localhost:${port}`), 200);
   assert.equal(await withHost(`evil.example:${port}`), 403, "a domain pointed at 127.0.0.1");
   assert.equal(await status("/api/state", { headers: { Origin: "https://evil.example" } }), 403, "a cross-site read");
@@ -122,49 +119,18 @@ test("/api/display answers this machine, and nobody else without the display tok
   assert.match(text.headers.get("content-type"), /^text\/plain/);
   assert.equal((await text.text()).split("\n")[0], "OFF 0/0 Q0");
 
-  const { request } = await import("node:http");
   const port = new URL(base).port;
-  const get = (path, headers) =>
-    new Promise((resolve, reject) => {
-      request({ hostname: "127.0.0.1", port, path, headers }, (r) => {
-        r.resume();
-        resolve(r.statusCode);
-      })
-        .on("error", reject)
-        .end();
-    });
+  const lan = { Host: `192.168.1.20:${port}` };
   // A desk device reaches the server by its LAN address, so Host isn't localhost. No token set here.
-  assert.equal(await get("/api/display", { Host: `192.168.1.20:${port}` }), 403);
-  assert.equal(await get("/api/display?token=", { Host: `192.168.1.20:${port}` }), 403);
+  assert.equal((await httpRequest(port, "/api/display", { headers: lan })).status, 403);
+  assert.equal((await httpRequest(port, "/api/display?token=", { headers: lan })).status, 403);
 });
 
 test("with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and nothing more", async () => {
-  const { request } = await import("node:http");
-  const srv = spawn(process.execPath, ["server.js", "--demo"], {
-    cwd: ROOT,
-    env: { ...process.env, PORT: "0", PITWALL_DISPLAY_TOKEN: "s3cret-desk" },
-  });
+  const srv = await startServer({ args: ["--demo"], env: { PITWALL_DISPLAY_TOKEN: "s3cret-desk" } });
   try {
-    const port = await new Promise((resolve, reject) => {
-      srv.stdout.on("data", (d) => {
-        const m = String(d).match(/http:\/\/localhost:(\d+)/);
-        if (m) resolve(m[1]);
-      });
-      srv.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-    });
-    const lan = { Host: `192.168.1.20:${port}` };
-    const get = (path, headers = lan, method = "GET") =>
-      new Promise((resolve, reject) => {
-        request({ hostname: "127.0.0.1", port, path, headers, method }, (r) => {
-          let body = "";
-          r.on("data", (c) => {
-            body += c;
-          });
-          r.on("end", () => resolve({ status: r.statusCode, body }));
-        })
-          .on("error", reject)
-          .end();
-      });
+    const lan = { Host: `192.168.1.20:${srv.port}` };
+    const get = (path, headers = lan, method = "GET") => httpRequest(srv.port, path, { headers, method });
     assert.equal((await get("/api/display")).status, 403, "no token");
     assert.equal((await get("/api/display?token=wrong")).status, 403, "wrong token");
     assert.equal((await get("/api/display", { ...lan, Authorization: "Bearer s3cret-des" })).status, 403);
@@ -186,9 +152,9 @@ test("with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and
       assert.equal((await get(path, { ...lan, Authorization: "Bearer s3cret-desk" })).status, 403, path);
     assert.equal((await get("/api/display?token=s3cret-desk", lan, "POST")).status, 403, "GET only");
     // And this machine's own page needs no token.
-    assert.equal((await get("/api/display", { Host: `localhost:${port}` })).status, 200);
+    assert.equal((await get("/api/display", { Host: `localhost:${srv.port}` })).status, 200);
   } finally {
-    srv.kill();
+    srv.stop();
   }
 });
 
@@ -200,27 +166,13 @@ test("another site's tags can't make the API do work", async () => {
 });
 
 test("PITWALL_DISPLAY_PORT serves /api/display on its own port and nothing else", async () => {
-  const srv = spawn(process.execPath, ["server.js", "--demo"], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      PORT: "0",
-      PITWALL_DISPLAY_TOKEN: "s3cret-desk",
-      PITWALL_DISPLAY_PORT: "0",
-      PITWALL_DISPLAY_HOST: "127.0.0.1",
-    },
+  const srv = await startServer({
+    args: ["--demo"],
+    env: { PITWALL_DISPLAY_TOKEN: "s3cret-desk", PITWALL_DISPLAY_PORT: "0", PITWALL_DISPLAY_HOST: "127.0.0.1" },
+    ready: /Desk display → port (\d+)/,
   });
   try {
-    const port = await new Promise((resolve, reject) => {
-      let out = "";
-      srv.stdout.on("data", (d) => {
-        out += d;
-        const m = out.match(/Desk display → port (\d+)/);
-        if (m) resolve(m[1]);
-      });
-      srv.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-    });
-    const display = `http://127.0.0.1:${port}`;
+    const display = srv.url;
     const auth = { headers: { Authorization: "Bearer s3cret-desk" } };
     assert.equal((await fetch(`${display}/api/display`)).status, 403, "no token");
     const ok = await fetch(`${display}/api/display`, auth);
@@ -230,7 +182,7 @@ test("PITWALL_DISPLAY_PORT serves /api/display on its own port and nothing else"
       assert.equal((await fetch(display + path, auth)).status, 404, path);
     assert.equal((await fetch(`${display}/api/display`, { ...auth, method: "POST" })).status, 405);
   } finally {
-    srv.kill();
+    srv.stop();
   }
 });
 
@@ -245,49 +197,18 @@ test("/metrics answers this machine in Prometheus' format, and nobody else witho
   assert.equal(await status("/metrics", { headers: { "Sec-Fetch-Site": "cross-site" } }), 403, "another site's tag");
   assert.equal(await status("/metrics", { headers: { Origin: "https://evil.example" } }), 403, "a cross-site read");
 
-  const { request } = await import("node:http");
   const port = new URL(base).port;
-  const get = (headers) =>
-    new Promise((resolve, reject) => {
-      request({ hostname: "127.0.0.1", port, path: "/metrics", headers }, (r) => {
-        r.resume();
-        resolve(r.statusCode);
-      })
-        .on("error", reject)
-        .end();
-    });
+  const get = async (headers) => (await httpRequest(port, "/metrics", { headers })).status;
   // A scraper on another machine sends its own Host. No token is set on this server.
   assert.equal(await get({ Host: `192.168.1.20:${port}` }), 403);
   assert.equal(await get({ Host: `192.168.1.20:${port}`, Authorization: "Bearer " }), 403);
 });
 
 test("with PITWALL_METRICS_TOKEN, a scraper elsewhere reads /metrics and nothing more", async () => {
-  const { request } = await import("node:http");
-  const srv = spawn(process.execPath, ["server.js", "--demo"], {
-    cwd: ROOT,
-    env: { ...process.env, PORT: "0", PITWALL_METRICS_TOKEN: "s3cret-scrape" },
-  });
+  const srv = await startServer({ args: ["--demo"], env: { PITWALL_METRICS_TOKEN: "s3cret-scrape" } });
   try {
-    const port = await new Promise((resolve, reject) => {
-      srv.stdout.on("data", (d) => {
-        const m = String(d).match(/http:\/\/localhost:(\d+)/);
-        if (m) resolve(m[1]);
-      });
-      srv.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-    });
-    const lan = { Host: `192.168.1.20:${port}` };
-    const get = (path, headers = lan) =>
-      new Promise((resolve, reject) => {
-        request({ hostname: "127.0.0.1", port, path, headers }, (r) => {
-          let body = "";
-          r.on("data", (c) => {
-            body += c;
-          });
-          r.on("end", () => resolve({ status: r.statusCode, body }));
-        })
-          .on("error", reject)
-          .end();
-      });
+    const lan = { Host: `192.168.1.20:${srv.port}` };
+    const get = (path, headers = lan) => httpRequest(srv.port, path, { headers });
     assert.equal((await get("/metrics")).status, 403, "no token");
     assert.equal((await get("/metrics", { ...lan, Authorization: "Bearer s3cret-scrap" })).status, 403);
     // Header only: a token in the query string would end up in proxy logs.
@@ -301,32 +222,18 @@ test("with PITWALL_METRICS_TOKEN, a scraper elsewhere reads /metrics and nothing
     for (const path of ["/api/state", "/api/config", "/api/display"])
       assert.equal((await get(path, { ...lan, Authorization: "Bearer s3cret-scrape" })).status, 403, path);
   } finally {
-    srv.kill();
+    srv.stop();
   }
 });
 
 test("PITWALL_METRICS_PORT serves /metrics on its own port and nothing else", async () => {
-  const srv = spawn(process.execPath, ["server.js", "--demo"], {
-    cwd: ROOT,
-    env: {
-      ...process.env,
-      PORT: "0",
-      PITWALL_METRICS_TOKEN: "s3cret-scrape",
-      PITWALL_METRICS_PORT: "0",
-      PITWALL_METRICS_HOST: "127.0.0.1",
-    },
+  const srv = await startServer({
+    args: ["--demo"],
+    env: { PITWALL_METRICS_TOKEN: "s3cret-scrape", PITWALL_METRICS_PORT: "0", PITWALL_METRICS_HOST: "127.0.0.1" },
+    ready: /Metrics → port (\d+)/,
   });
   try {
-    const port = await new Promise((resolve, reject) => {
-      let out = "";
-      srv.stdout.on("data", (d) => {
-        out += d;
-        const m = out.match(/Metrics → port (\d+)/);
-        if (m) resolve(m[1]);
-      });
-      srv.on("exit", (code) => reject(new Error(`server exited ${code}`)));
-    });
-    const scrape = `http://127.0.0.1:${port}`;
+    const scrape = srv.url;
     const auth = { headers: { Authorization: "Bearer s3cret-scrape" } };
     assert.equal((await fetch(`${scrape}/metrics`)).status, 403, "no token");
     const ok = await fetch(`${scrape}/metrics`, auth);
@@ -336,17 +243,15 @@ test("PITWALL_METRICS_PORT serves /metrics on its own port and nothing else", as
       assert.equal((await fetch(scrape + path, auth)).status, 404, path);
     assert.equal((await fetch(`${scrape}/metrics`, { ...auth, method: "POST" })).status, 405);
   } finally {
-    srv.kill();
+    srv.stop();
   }
 });
 
 test("PITWALL_METRICS_PORT without a token refuses to start", async () => {
-  const srv = spawn(process.execPath, ["server.js", "--demo"], {
-    cwd: ROOT,
-    env: { ...process.env, PORT: "0", PITWALL_METRICS_PORT: "0", PITWALL_METRICS_TOKEN: "" },
-  });
-  const code = await new Promise((resolve) => srv.on("exit", resolve));
-  assert.equal(code, 1);
+  await assert.rejects(
+    startServer({ args: ["--demo"], env: { PITWALL_METRICS_PORT: "0", PITWALL_METRICS_TOKEN: "" } }),
+    /server exited 1/,
+  );
 });
 
 test("serves nothing outside dist/", async () => {
@@ -452,19 +357,9 @@ test("this machine as a runner: only this page may ask, and bad requests are ref
 });
 
 test("the demo answers every list the page reads with a list", async () => {
-  const { spawn } = await import("node:child_process");
-  const demo = spawn(process.execPath, ["server.js", "--demo"], {
-    env: { ...process.env, PORT: "0" },
-    cwd: new URL("..", import.meta.url),
-  });
+  const demo = await startServer({ args: ["--demo"] });
   try {
-    const url = await new Promise((resolve, reject) => {
-      demo.stdout.on("data", (d) => {
-        const m = String(d).match(/http:\/\/localhost:\d+/);
-        if (m) resolve(m[0]);
-      });
-      demo.on("exit", (code) => reject(new Error(`demo server exited ${code}`)));
-    });
+    const url = demo.url;
     for (const path of ["/api/history", "/api/health"]) {
       const res = await fetch(url + path);
       assert.equal(res.status, 200, path);
@@ -482,6 +377,6 @@ test("the demo answers every list the page reads with a list", async () => {
     assert.equal(live.status, 200);
     assert.ok((await live.text()).length > 0);
   } finally {
-    demo.kill();
+    demo.stop();
   }
 });

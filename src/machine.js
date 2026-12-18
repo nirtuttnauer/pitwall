@@ -4,7 +4,7 @@
 const MIN = 60_000;
 
 /** The readings that are averaged and peaked per bucket. */
-export const FIELDS = [
+const FIELDS = [
   "cpu",
   "mem",
   "load",
@@ -21,7 +21,7 @@ export const FIELDS = [
   "runnerMem",
 ];
 /** The Raspberry Pi's "now" power flags, counted per bucket. */
-export const FLAGS = ["under", "capped", "throttled", "soft"];
+const FLAGS = ["under", "capped", "throttled", "soft"];
 
 /** A bucket size that gives a range about 240 points, on a round number of minutes. */
 export function stepFor(rangeMs) {

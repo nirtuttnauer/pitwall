@@ -5,7 +5,7 @@
 
 import { Boxes, Clock, Cpu, HardDrive, MemoryStick, Server, Thermometer, Zap } from "lucide-react";
 import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
-import { Area, AreaChart, CartesianGrid, ReferenceLine, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { Separator } from "@/components/ui/separator";
@@ -16,7 +16,8 @@ import { cn } from "@/lib/utils";
 import { dur, hourLabel, pct, timeLabel } from "../format.js";
 import { bucketHealth, healthSummary, stepFor } from "../machine.js";
 import { Section } from "./bits";
-import { openMachine, readHealth, useStore } from "./store";
+import { LimitLine } from "./charts";
+import { openMachine, readHealth, saved, useStore } from "./store";
 import type { HealthSample, Model, Target, Vitals } from "./types";
 
 const MIN = 60_000,
@@ -205,15 +206,7 @@ function Graph({
           domain={[0, top ?? ((max: number) => Math.max(max, limit?.y ?? 0) * 1.1 || 1)]}
           allowDecimals={!integer}
         />
-        {limit && (
-          <ReferenceLine
-            y={limit.y}
-            stroke="var(--fail)"
-            strokeDasharray="4 4"
-            strokeOpacity={0.55}
-            label={{ value: limit.label, position: "insideTopLeft", fontSize: 10, fill: "var(--muted-foreground)" }}
-          />
-        )}
+        <LimitLine limit={limit} />
         <ChartTooltip
           cursor={{ stroke: "var(--ring)", strokeWidth: 1 }}
           content={({ active, payload }) => {
@@ -473,8 +466,8 @@ function Pods({ T }: { T: Target }) {
 }
 
 const savedRange = (): RangeKey => {
-  const v = localStorage.getItem("pitwall:machine-range");
-  return v && v in RANGES ? (v as RangeKey) : "24h";
+  const v = saved.get("pitwall:machine-range", "24h");
+  return v in RANGES ? (v as RangeKey) : "24h";
 };
 
 /** Facts in the header: an icon and a value, divided by thin rules. */
@@ -491,21 +484,24 @@ function Fact({ icon, children, title }: { icon: ReactNode; children: ReactNode;
 }
 
 export function MachineScreen({ m, now }: { m: Model; now: number }) {
-  const s = useStore();
+  const machine = useStore((s) => s.machine);
   const [range, setRange] = useState<RangeKey>(savedRange);
-  const [mode, setMode] = useState<Mode>(() =>
-    localStorage.getItem("pitwall:machine-mode") === "max" ? "max" : "avg",
-  );
+  const [mode, setMode] = useState<Mode>(() => (saved.get("pitwall:machine-mode", "avg") === "max" ? "max" : "avg"));
   const { samples: all, error } = useSamples(range);
-  const T = m.targets.find((t) => t.id === s.machine) ?? m.targets[0];
+  const T = m.targets.find((t) => t.id === machine) ?? m.targets[0];
   const span = RANGES[range];
-  const from = now - span;
   const step = stepFor(span);
-  const samples = useMemo(() => (all ?? []).filter((x) => x.target === T?.id && x.t >= from), [all, T?.id, from]);
-  // Buckets move with the clock only once a step, not every second.
-  const bucketKey = Math.floor(now / step);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt per step, not per second
-  const rows = useMemo(() => bucketHealth(samples, from, now, step) as Row[], [samples, bucketKey, step]);
+  // Quantize the window to the bucket step so samples, buckets, and charts update once per step instead of every second.
+  const bucketEnd = Math.floor(now / step) * step;
+  const bucketFrom = bucketEnd - span;
+  const samples = useMemo(
+    () => (all ?? []).filter((x) => x.target === T?.id && x.t >= bucketFrom),
+    [all, T?.id, bucketFrom],
+  );
+  const rows = useMemo(
+    () => bucketHealth(samples, bucketFrom, bucketEnd, step) as Row[],
+    [samples, bucketFrom, bucketEnd, step],
+  );
   const sum = useMemo(() => healthSummary(samples), [samples]);
 
   if (!T)
@@ -522,7 +518,7 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
   // The live reading first, so the meter agrees with the sidebar; the last minute's average otherwise.
   const cpuNow = host?.usage ? host.usage.cpuM / host.cpuM : (latest?.cpu ?? NaN);
   const pods = T.nodes.reduce((n, x) => n + x.bays.filter((b) => b.pod).length, 0);
-  const graph = { rows, from, to: now, range: span, mode };
+  const graph = { rows, from: bucketFrom, to: bucketEnd, range: span, mode };
   const watched = rows.filter((r) => r.n).length;
   const hist = (f: string) => rows.map((r) => r[f] as number | null);
   // A host that doesn't report a reading (no sensor, no swap) gets no card for it.
@@ -638,7 +634,7 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
             value={mode}
             onValueChange={(v) => {
               if (!v) return;
-              localStorage.setItem("pitwall:machine-mode", v);
+              saved.set("pitwall:machine-mode", v);
               setMode(v as Mode);
             }}
             aria-label="Show"
@@ -661,7 +657,7 @@ export function MachineScreen({ m, now }: { m: Model; now: number }) {
             value={range}
             onValueChange={(r) => {
               if (!r) return;
-              localStorage.setItem("pitwall:machine-range", r);
+              saved.set("pitwall:machine-range", r);
               setRange(r as RangeKey);
             }}
             aria-label="Time range"

@@ -1,5 +1,6 @@
 //! The targets Pitwall watches, kept as JSON (config.json) in the app's config folder.
 
+use crate::gh::valid_slug;
 use crate::ssh::valid_hosts;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -34,18 +35,6 @@ impl Target {
     }
 }
 
-/// A GitHub owner or repo name: letters, digits, '.', '_' and '-', not starting with '.' or '-'.
-fn valid_slug(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 100
-        && !s.ends_with(".git")
-        && s.chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-}
-
 /// owner/name.
 pub fn valid_repo(r: &str) -> bool {
     r.split_once('/')
@@ -69,7 +58,7 @@ pub fn valid_label(l: &str) -> bool {
 /// Every target well formed, or the first problem in words.
 pub fn validate(config: &Config) -> Result<(), String> {
     for t in &config.targets {
-        if t.name.trim().is_empty() || t.name.len() > 40 {
+        if t.name.trim().is_empty() || t.name.chars().count() > 40 {
             return Err("Each target needs a name of up to 40 characters.".into());
         }
         if t.is_github() {
@@ -159,6 +148,29 @@ pub fn desktop_config_path() -> Option<PathBuf> {
     Some(base.join(APP_ID).join("config.json"))
 }
 
+/// Load and validate the live config and its history.jsonl for the CLI and TUI.
+#[cfg(feature = "poll")]
+pub fn load_live(
+    config_flag: Option<PathBuf>,
+    history_flag: Option<PathBuf>,
+) -> Result<(Config, Vec<crate::poller::HistoryRecord>), String> {
+    let path = resolve(config_flag);
+    let cfg = load(&path)?;
+    validate(&cfg).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !cfg.targets.iter().any(|t| t.enabled) {
+        return Err(format!(
+            "no targets in {}. Add one in the desktop app or the browser version's settings, \
+             point --config at a config.json, or try --demo.",
+            path.display()
+        ));
+    }
+    let history_path = history_flag.unwrap_or_else(|| path.with_file_name("history.jsonl"));
+    let history = std::fs::read_to_string(&history_path)
+        .map(|t| crate::poller::parse_history(&t))
+        .unwrap_or_default();
+    Ok((cfg, history))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,6 +216,13 @@ mod tests {
         c.targets[0].repos = vec!["octo-org/app; rm".into()];
         assert!(save(&path, &c).is_err());
         c.targets[0].repos = vec![];
+        assert!(save(&path, &c).is_err());
+        c.targets[0].source = "ssh".into();
+        c.targets[0].hosts = vec!["pi.local".into()];
+        // A name is up to 40 characters, not 40 bytes: the page saves Hebrew names that long.
+        c.targets[0].name = "א".repeat(40);
+        save(&path, &c).unwrap();
+        c.targets[0].name = "א".repeat(41);
         assert!(save(&path, &c).is_err());
         std::fs::write(&path, "{nope").unwrap();
         assert!(load(&path).is_err());

@@ -7,25 +7,25 @@
 // Nothing here runs anything. Every name that reaches a command line is checked here first, and
 // the runner is only ever started as this user, never as root.
 
+import { isValidRepo } from "./config.js";
+
 /** The official runner, downloaded from its own GitHub releases. */
 export const RUNNER_REPO = "actions/runner";
 /** One runner per repo: a registration token is for one repo or one organization. */
 export const MAX_REPOS = 5;
-export const MAX_LABELS = 10;
+const MAX_LABELS = 10;
 /** The name of the "Any machine" target the dashboard adds for it. */
-export const TARGET_NAME = "This machine";
+const TARGET_NAME = "This machine";
 export const DEFAULT_LABEL = "pitwall-local";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-const REPO = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 // GitHub organization names: letters, digits and hyphens, up to 39 characters, no hyphen at either end.
 const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 // Runner group names may have spaces; they only ever travel as one argument, never through a shell.
 const GROUP = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/;
 
 export const isRunnerName = (s) => typeof s === "string" && NAME.test(s);
-const isRepo = (r) => typeof r === "string" && REPO.test(r) && !r.endsWith(".git");
 
 /**
  * The runner build for this machine, as actions/runner names its downloads: linux-x64,
@@ -74,21 +74,24 @@ export function checkRequest(input = {}, hostname = "") {
   if (scope === "repos") {
     if (!repos.length) errors.repos = "Add at least one repo, like octo-org/app.";
     else if (repos.length > MAX_REPOS) errors.repos = `Up to ${MAX_REPOS} repos: each one gets its own runner.`;
-    else if (!repos.every(isRepo)) errors.repos = "Use owner/name, like octo-org/app, separated by commas.";
+    else if (!repos.every(isValidRepo)) errors.repos = "Use owner/name, like octo-org/app, separated by commas.";
   } else {
     if (!ORG.test(org)) errors.org = "The organization's name on GitHub, like octo-org.";
     if (group && !GROUP.test(group)) errors.group = "A runner group's name, or leave empty for the default group.";
     if (!watch.length) errors.watch = "Name the repos whose jobs to show, like octo-org/app.";
     else if (watch.length > 50) errors.watch = "Up to 50 repos.";
-    else if (!watch.every(isRepo)) errors.watch = "Use owner/name, like octo-org/app, separated by commas.";
+    else if (!watch.every(isValidRepo)) errors.watch = "Use owner/name, like octo-org/app, separated by commas.";
   }
   if (!labels.length || labels.length > MAX_LABELS || !labels.every((l) => LABEL.test(l)))
     errors.labels = `Up to ${MAX_LABELS} labels of letters, digits, '.', '_' and '-', like ${DEFAULT_LABEL}.`;
   else if (labels.some((l) => l.toLowerCase() === "self-hosted"))
     errors.labels = "Every runner has the self-hosted label already: add one only this machine has.";
   // With several repos each runner is named name-repo, which must fit in 64 characters too.
-  if (!isRunnerName(name) || (repos.length > 1 && !repos.every((r) => isRunnerName(instanceName(name, r, true)))))
+  const names = repos.length > 1 ? repos.map((r) => instanceName(name, r, true)) : [name];
+  if (!isRunnerName(name) || !names.every(isRunnerName))
     errors.name = "Letters, digits, '.', '_' and '-', up to 64 characters.";
+  else if (new Set(names).size !== names.length)
+    errors.name = "Two repos would make runners with the same name: shorten the name, or register them one at a time.";
   return {
     request: { scope, repos, org, group, labels, name, watch, acceptPublic: input.acceptPublic === true },
     errors,

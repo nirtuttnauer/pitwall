@@ -237,6 +237,14 @@ pub fn check_request(input: &Value, hostname: &str) -> (Request, BTreeMap<String
         );
     }
     let several = repos.len() > 1;
+    let names: Vec<String> = if several {
+        repos.iter().map(|r| instance_name(&name, r, true)).collect()
+    } else {
+        vec![name.clone()]
+    };
+    let mut unique = names.clone();
+    unique.sort();
+    unique.dedup();
     if !valid_name(&name)
         || (several
             && !repos
@@ -246,6 +254,12 @@ pub fn check_request(input: &Value, hostname: &str) -> (Request, BTreeMap<String
         err(
             "name",
             "Letters, digits, '.', '_' and '-', up to 64 characters.".into(),
+        );
+    } else if unique.len() != names.len() {
+        err(
+            "name",
+            "Two repos would make runners with the same name: shorten the name, or register them one at a time."
+                .into(),
         );
     }
     let request = Request {
@@ -796,28 +810,36 @@ fn this_platform() -> Option<String> {
 }
 
 pub fn hostname() -> String {
-    let from_cmd = quiet_command("hostname")
-        .stdin(Stdio::null())
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|h| !h.is_empty());
-    from_cmd
-        .or_else(|| std::env::var("COMPUTERNAME").ok())
-        .or_else(|| std::env::var("HOSTNAME").ok())
-        .unwrap_or_default()
+    static HOSTNAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOSTNAME
+        .get_or_init(|| {
+            let from_cmd = quiet_command("hostname")
+                .stdin(Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|h| !h.is_empty());
+            from_cmd
+                .or_else(|| std::env::var("COMPUTERNAME").ok())
+                .or_else(|| std::env::var("HOSTNAME").ok())
+                .unwrap_or_default()
+        })
+        .clone()
 }
 
 fn is_root() -> bool {
-    if cfg!(windows) {
-        return false;
-    }
-    quiet_command("id")
-        .arg("-u")
-        .stdin(Stdio::null())
-        .output()
-        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+    static ROOT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ROOT.get_or_init(|| {
+        if cfg!(windows) {
+            return false;
+        }
+        quiet_command("id")
+            .arg("-u")
+            .stdin(Stdio::null())
+            .output()
+            .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "0")
+    })
 }
 
 /// Why this machine can't take a runner from here, or None when it can.
@@ -965,27 +987,37 @@ pub fn status() -> Value {
     })
 }
 
-/// Checks a request and what it would expose, without registering anything:
-/// { request, errors, reasons }.
-pub fn check(input: &Value) -> Result<Value, String> {
+struct Checked {
+    request: Request,
+    errors: BTreeMap<String, String>,
+    reasons: Vec<String>,
+}
+
+fn check_typed(input: &Value) -> Result<Checked, String> {
     if let Some(why) = unavailable() {
         return Err(why);
     }
     let (request, errors) = check_request(input, &hostname());
-    let answer = |errors: &BTreeMap<String, String>, reasons: Vec<String>| json!({ "request": request, "errors": errors, "reasons": reasons });
     if !errors.is_empty() {
-        return Ok(answer(&errors, vec![]));
+        return Ok(Checked {
+            request,
+            errors,
+            reasons: vec![],
+        });
     }
     let taken: Vec<String> = records().iter().map(|r| r.name.to_lowercase()).collect();
     if let Some(c) = instances(&request)
         .into_iter()
         .find(|i| taken.contains(&i.name.to_lowercase()))
     {
-        let e = BTreeMap::from([(
-            "name".to_string(),
-            format!("This machine already has a runner called {}.", c.name),
-        )]);
-        return Ok(answer(&e, vec![]));
+        return Ok(Checked {
+            request,
+            errors: BTreeMap::from([(
+                "name".to_string(),
+                format!("This machine already has a runner called {}.", c.name),
+            )]),
+            reasons: vec![],
+        });
     }
     let reasons = if request.scope == "repos" {
         let seen: Vec<RepoSeen> = request
@@ -1007,15 +1039,27 @@ pub fn check(input: &Value) -> Result<Value, String> {
         .and_then(|v| pick_group(&v, &request.group));
         if let Err(e) = &group {
             if !request.group.is_empty() && !e.contains("admin rights") {
-                return Ok(answer(
-                    &BTreeMap::from([("group".to_string(), e.clone())]),
-                    vec![],
-                ));
+                return Ok(Checked {
+                    request,
+                    errors: BTreeMap::from([("group".to_string(), e.clone())]),
+                    reasons: vec![],
+                });
             }
         }
         exposure(&[], Some(&group))
     };
-    Ok(answer(&BTreeMap::new(), reasons))
+    Ok(Checked {
+        request,
+        errors: BTreeMap::new(),
+        reasons,
+    })
+}
+
+/// Checks a request and what it would expose, without registering anything:
+/// { request, errors, reasons }.
+pub fn check(input: &Value) -> Result<Value, String> {
+    let c = check_typed(input)?;
+    Ok(json!({ "request": c.request, "errors": c.errors, "reasons": c.reasons }))
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
@@ -1217,6 +1261,11 @@ impl Busy {
         *b = Some(what);
         Ok(Busy)
     }
+    fn rename(&self, what: String) {
+        if let Ok(mut b) = BUSY.lock() {
+            *b = Some(what);
+        }
+    }
 }
 impl Drop for Busy {
     fn drop(&mut self) {
@@ -1233,36 +1282,26 @@ pub fn add(
     input: &Value,
     mut on_line: impl FnMut(String),
 ) -> Result<(String, Vec<Record>), String> {
-    if BUSY.lock().map(|b| b.is_some()).unwrap_or(false) {
-        return Err(format!(
-            "Still working on {}.",
-            BUSY.lock().ok().and_then(|b| b.clone()).unwrap_or_default()
-        ));
+    let busy = Busy::take("a runner request".into())?;
+    let checked = check_typed(input)?;
+    if let Some((_, e)) = checked.errors.iter().next() {
+        return Err(e.clone());
     }
-    let checked = check(input)?;
-    if let Some((_, e)) = checked["errors"].as_object().and_then(|o| o.iter().next()) {
-        return Err(e
-            .as_str()
-            .unwrap_or("That request isn't right.")
-            .to_string());
-    }
-    let request: Request =
-        serde_json::from_value(checked["request"].clone()).map_err(|e| e.to_string())?;
-    if let Some(first) = checked["reasons"].as_array().and_then(|r| r.first()) {
+    let request = checked.request;
+    if let Some(first) = checked.reasons.first() {
         if !request.accept_public {
             return Err(format!(
-                "{} Confirm that you accept this to go on.",
-                first.as_str().unwrap_or("")
+                "{first} Confirm that you accept this to go on."
             ));
         }
     }
     let made = instances(&request);
-    let _busy = Busy::take(
+    busy.rename(
         made.iter()
             .map(|i| i.name.as_str())
             .collect::<Vec<_>>()
             .join(", "),
-    )?;
+    );
     let platform = this_platform().ok_or("No runner for this machine.")?;
     let mut last = String::new();
     let mut say = |l: String| {
@@ -1359,9 +1398,11 @@ pub fn remove(name: &str, mut on_line: impl FnMut(String)) -> Result<(String, Re
         return Err("That isn't a runner name.".into());
     }
     let all = records();
-    let r = all.iter().find(|x| x.name == name).cloned().ok_or(format!(
-        "Pitwall didn't register a runner called {name} here."
-    ))?;
+    let r = all
+        .iter()
+        .find(|x| x.name == name)
+        .cloned()
+        .ok_or_else(|| format!("Pitwall didn't register a runner called {name} here."))?;
     let _busy = Busy::take(name.into())?;
     let mut last = String::new();
     let mut say = |l: String| {
@@ -1510,6 +1551,20 @@ mod tests {
         );
         assert_eq!(args[args.len() - 2..], ["--runnergroup", "Build boxes"]);
         assert!(args.contains(&"mac,fast".to_string()));
+    }
+
+    #[test]
+    fn two_repos_one_runner_name_is_refused() {
+        let (_, e) = check_request(
+            &json!({ "repos": "acme/app, other/app", "name": "box" }),
+            "h",
+        );
+        assert!(e.get("name").is_some_and(|m| m.contains("same name")), "{e:?}");
+        let (_, e) = check_request(
+            &json!({ "repos": "acme/app, acme/api", "name": "x".repeat(64) }),
+            "h",
+        );
+        assert!(e.get("name").is_some_and(|m| m.contains("same name")), "{e:?}");
     }
 
     #[test]

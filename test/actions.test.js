@@ -6,7 +6,7 @@ import { sections } from "../src/log.js";
 const state = { repos: [{ owner: "acme", name: "app" }] };
 
 test("actions map to the right GitHub endpoints", () => {
-  assert.deepEqual(ACTIONS.sort(), ["cancelRun", "rerunFailed", "rerunJob"]);
+  assert.deepEqual([...ACTIONS].sort(), ["cancelRun", "rerunFailed", "rerunJob"]);
   assert.equal(
     checkAction(state, { action: "rerunJob", repo: "acme/app", id: 7 }),
     "/repos/acme/app/actions/jobs/7/rerun",

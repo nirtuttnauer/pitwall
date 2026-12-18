@@ -13,7 +13,7 @@ mod text;
 mod update;
 
 use ops::{Change, Pitwall};
-use pitwall_core::{config, poller};
+use pitwall_core::config;
 use serde_json::Value;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -179,23 +179,7 @@ fn open(args: &Args) -> Result<Pitwall, String> {
     if args.demo {
         return Ok(Pitwall::demo());
     }
-    let path = config::resolve(args.config.clone());
-    let cfg = config::load(&path)?;
-    config::validate(&cfg).map_err(|e| format!("{}: {e}", path.display()))?;
-    if !cfg.targets.iter().any(|t| t.enabled) {
-        return Err(format!(
-            "no targets in {}. Add one in the desktop app or the browser version's settings, \
-             point --config at a config.json, or try --demo.",
-            path.display()
-        ));
-    }
-    let history = std::fs::read_to_string(
-        args.history
-            .clone()
-            .unwrap_or_else(|| path.with_file_name("history.jsonl")),
-    )
-    .map(|t| poller::parse_history(&t))
-    .unwrap_or_default();
+    let (cfg, history) = config::load_live(args.config.clone(), args.history.clone())?;
     Ok(Pitwall::live(cfg, history))
 }
 
@@ -203,7 +187,7 @@ fn open(args: &Args) -> Result<Pitwall, String> {
 fn id_arg(v: Option<&String>, what: &str) -> Result<u64, String> {
     v.and_then(|s| s.parse::<u64>().ok())
         .filter(|n| *n > 0)
-        .ok_or(format!("give a {what} (see --help)"))
+        .ok_or_else(|| format!("give a {what} (see --help)"))
 }
 
 /// Ask before a change, unless --yes. Without a terminal to ask at, refuse.
