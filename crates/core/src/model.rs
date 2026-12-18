@@ -1429,6 +1429,19 @@ mod tests {
             .map(|x| x.as_bool().unwrap())
             .collect();
         assert_eq!(muted, want_muted);
+        let holding_flags: Vec<(bool, bool)> = m
+            .targets
+            .iter()
+            .flat_map(|t| &t.holding)
+            .map(|s| (s.starting, s.stuck))
+            .collect();
+        let want_flags: Vec<(bool, bool)> = e["holdingFlags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| (x[0].as_bool().unwrap(), x[1].as_bool().unwrap()))
+            .collect();
+        assert_eq!(holding_flags, want_flags);
         let holding: Vec<&Span> = m.targets.iter().flat_map(|t| &t.holding).collect();
         let want_holding = e["holding"].as_array().unwrap();
         assert_eq!(holding.len(), want_holding.len());
