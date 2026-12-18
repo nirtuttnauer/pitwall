@@ -1298,6 +1298,19 @@ mod tests {
             assert_eq!(s.end, w[1].as_i64().unwrap());
             assert_eq!(s.job.as_ref().unwrap().job.id, w[2].as_u64().unwrap());
         }
+        let muted: Vec<bool> = m
+            .targets
+            .iter()
+            .flat_map(|t| &t.spans)
+            .map(|s| s.muted)
+            .collect();
+        let want_muted: Vec<bool> = e["spansMuted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_bool().unwrap())
+            .collect();
+        assert_eq!(muted, want_muted);
         let holding: Vec<&Span> = m.targets.iter().flat_map(|t| &t.holding).collect();
         let want_holding = e["holding"].as_array().unwrap();
         assert_eq!(holding.len(), want_holding.len());

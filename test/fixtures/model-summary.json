@@ -193,7 +193,8 @@
     "quietRepos": [],
     "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]]],
     "queueRun": [420000],
-    "nodeVitals": [[["n1", 1.5, 4], null]]
+    "nodeVitals": [[["n1", 1.5, 4], null]],
+    "spansMuted": [false, false, false]
   },
   "jobs": {
     "acme/web": [
