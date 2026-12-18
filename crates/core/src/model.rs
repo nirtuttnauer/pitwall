@@ -1255,6 +1255,29 @@ mod tests {
             .map(|t| t.as_array().unwrap().iter().map(|a| a.as_str()).collect())
             .collect();
         assert_eq!(arch, want_arch);
+        let flags: Vec<Vec<(bool, bool)>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.nodes
+                    .iter()
+                    .map(|n| (n.node.control, n.node.schedulable))
+                    .collect()
+            })
+            .collect();
+        let want_flags: Vec<Vec<(bool, bool)>> = e["nodeFlags"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|f| (f[0].as_bool().unwrap(), f[1].as_bool().unwrap()))
+                    .collect()
+            })
+            .collect();
+        assert_eq!(flags, want_flags);
         let usage: Vec<Vec<Option<(i64, i64)>>> = m
             .targets
             .iter()

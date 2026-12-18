@@ -497,6 +497,7 @@ test("the model summary matches the shared fixture", () => {
       quietRepos: m.quietRepos.map((r) => r.name),
       nodes: m.targets.map((T) => T.nodes.map((n) => [n.name, n.slots, n.busy, !!n.ready])),
       nodeArch: m.targets.map((T) => T.nodes.map((n) => n.arch ?? null)),
+      nodeFlags: m.targets.map((T) => T.nodes.map((n) => [!!n.control, !!n.schedulable])),
       nodeUsage: m.targets.map((T) =>
         T.nodes.map((n) => (n.usage ? [Math.round(n.usage.cpuM), Math.round(n.usage.mem)] : null)),
       ),

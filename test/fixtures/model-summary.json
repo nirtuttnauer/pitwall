@@ -212,7 +212,8 @@
     "nodeArch": [["arm64", "arm64"]],
     "nodeUsage": [[[2000, 4294967296], null]],
     "repoInfo": [["acme", "https://github.com/acme/web"]],
-    "targetState": [[1796990400000, null]]
+    "targetState": [[1796990400000, null]],
+    "nodeFlags": [[[true, true], [false, true]]]
   },
   "jobs": {
     "acme/web": [
