@@ -311,6 +311,19 @@
         "enabled": true
       },
       "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
     }
   ]
 }

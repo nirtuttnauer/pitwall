@@ -260,6 +260,8 @@ Everything since 0.2.0. The first release published on GitHub.
   runners.json.damaged-… instead of being silently overwritten by the next save.
 - A kubectl warning on a successful snapshot call no longer corrupts the snapshot's JSON, and the
   JSON is printed with `printf` so a login shell's `echo` can't expand escapes inside it.
+- A target name over 40 characters is refused with a message instead of silently cut
+  (the core already refused it).
 - Replay says when your history couldn't be read instead of "Nothing to replay yet"; an idle
   target shows its own last finished job; the demo no longer lists this machine's real runners.
 - The app keeps its local network permission on macOS across builds.

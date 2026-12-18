@@ -91,7 +91,7 @@ export function validateConfig(input) {
       id: /^[A-Za-z0-9_-]{1,40}$/.test(t.id ?? "") && !seen.has(t.id) ? t.id : newTarget().id,
       // By code points, not UTF-16 units, so an emoji is one character and never split in half
       // (the Rust side counts chars too).
-      name: [...String(t.name ?? "").trim()].slice(0, 40).join(""),
+      name: [...String(t.name ?? "").trim()].join(""),
       source,
       hosts,
       repos,
@@ -104,6 +104,8 @@ export function validateConfig(input) {
     };
     seen.add(out.id);
     if (!out.name) errors[`${i}.name`] = "Give it a name.";
+    // Characters, not bytes (the Rust side counts chars too), and refused rather than cut.
+    else if ([...out.name].length > 40) errors[`${i}.name`] = "Up to 40 characters.";
     if (source === "github") {
       if (!repos.length) errors[`${i}.repos`] = "Add at least one repo, like octo-org/app.";
       else if (repos.length > MAX_REPOS) errors[`${i}.repos`] = `Up to ${MAX_REPOS} repos.`;
