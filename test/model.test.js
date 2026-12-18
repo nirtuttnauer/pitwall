@@ -465,6 +465,10 @@ test("the model summary matches the shared fixture", () => {
       queueCount: m.queueCount,
       busy: m.metrics.busy,
       targetSlots: m.targets.map((T) => T.slots),
+      targetCpu: m.targets.map((T) => [Number.isFinite(T.runnerCpuM) ? T.runnerCpuM : null, T.slotsPerNode ?? null]),
+      targetRequests: m.targets.map((T) =>
+        (T.runnerRequests ?? []).map((q) => [q.repo, q.cpuM ?? null, q.mem ?? null]),
+      ),
       targetState: m.targets.map((T) => [T.checkedAt ?? null, T.error ?? null, T.host ?? null]),
       targetRunning: m.targets.map((T) => T.runningCount),
       targetQueue: m.targets.map((T) => T.queue.length),

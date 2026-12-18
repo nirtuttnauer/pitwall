@@ -252,7 +252,9 @@
     "holdingFlags": [[true, true]],
     "waitingContents": [["r-3", "web", 1796989800000]],
     "lastInfo": [["test", "running"]],
-    "queueJob": [4]
+    "queueJob": [4],
+    "targetCpu": [[1200, null], [null, null]],
+    "targetRequests": [[["acme/web", 1200, 2147483648]], []]
   },
   "jobs": {
     "acme/web": [

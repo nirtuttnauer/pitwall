@@ -1246,6 +1246,57 @@ mod tests {
                 ))
                 .collect::<Vec<_>>()
         );
+        let cpu: Vec<(Option<f64>, Option<u32>)> = m
+            .targets
+            .iter()
+            .map(|t| {
+                (
+                    t.target
+                        .runner_cpu_m
+                        .is_finite()
+                        .then_some(t.target.runner_cpu_m),
+                    t.target.slots_per_node,
+                )
+            })
+            .collect();
+        let want_cpu: Vec<(Option<f64>, Option<u32>)> = e["targetCpu"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| (x[0].as_f64(), x[1].as_u64().map(|n| n as u32)))
+            .collect();
+        assert_eq!(cpu, want_cpu);
+        type Req = (String, Option<f64>, Option<f64>);
+        let reqs: Vec<Vec<Req>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.target
+                    .runner_requests
+                    .iter()
+                    .map(|q| (q.repo.clone(), q.cpu_m, q.mem))
+                    .collect()
+            })
+            .collect();
+        let want_reqs: Vec<Vec<Req>> = e["targetRequests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|q| {
+                        (
+                            q[0].as_str().unwrap().to_string(),
+                            q[1].as_f64(),
+                            q[2].as_f64(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(reqs, want_reqs);
         assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
             e["targetSlots"]
