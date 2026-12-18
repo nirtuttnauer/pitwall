@@ -1395,6 +1395,36 @@ mod tests {
             })
             .collect();
         assert_eq!(where_, want_where);
+        let target_repos: Vec<Vec<(String, String, String)>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.target
+                    .repos
+                    .iter()
+                    .map(|r| (r.owner.clone(), r.name.clone(), r.url.clone()))
+                    .collect()
+            })
+            .collect();
+        let want_target_repos: Vec<Vec<(String, String, String)>> = e["targetRepos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| {
+                        (
+                            r[0].as_str().unwrap().to_string(),
+                            r[1].as_str().unwrap().to_string(),
+                            r[2].as_str().unwrap().to_string(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(target_repos, want_target_repos);
         assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
             e["targetSlots"]

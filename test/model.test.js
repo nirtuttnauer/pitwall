@@ -465,6 +465,7 @@ test("the model summary matches the shared fixture", () => {
       queueCount: m.queueCount,
       busy: m.metrics.busy,
       targetSlots: m.targets.map((T) => T.slots),
+      targetRepos: m.targets.map((T) => T.repos.map((r) => [r.owner, r.name, r.url])),
       targetPods: m.targets.map((T) => T.pods.map((p) => [p.name, p.phase, p.node ?? null])),
       podWhere: m.targets.map((T) => T.pods.map((p) => [p.repo, p.namespace])),
       podStarted: m.targets.map((T) => T.pods.map((p) => (p.startedAt ? Date.parse(p.startedAt) : null))),
