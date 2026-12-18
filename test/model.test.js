@@ -472,7 +472,12 @@ test("the model summary matches the shared fixture", () => {
         T.nodes.flatMap((n) =>
           n.bays
             .filter((b) => b.job || b.pod)
-            .map((b) => ({ job: b.job?.id ?? null, pod: b.pod?.name ?? null, since: b.since ?? null })),
+            .map((b) => ({
+              job: b.job?.id ?? null,
+              pod: b.pod?.name ?? null,
+              since: b.since ?? null,
+              repo: b.repo ?? null,
+            })),
         ),
       ),
       staleJobs: m.stale.jobs,
