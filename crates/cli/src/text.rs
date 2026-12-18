@@ -521,6 +521,34 @@ pub fn audit(v: &Value) -> String {
     out
 }
 
+/// What an import did: history and health records added or already there, and whether the
+/// config was written.
+pub fn import_summary(v: &Value) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "History: {} added, {} already there",
+        n(&v["history"]["added"]),
+        n(&v["history"]["present"])
+    );
+    let _ = writeln!(
+        out,
+        "Health: {} added, {} already there",
+        n(&v["health"]["added"]),
+        n(&v["health"]["present"])
+    );
+    let _ = writeln!(
+        out,
+        "Config: {}",
+        if v["config"]["written"] == true {
+            "written"
+        } else {
+            "not imported (pass --config to)"
+        }
+    );
+    out
+}
+
 /// A fleet plan: each target, the repos to add (+) and remove (-), and how many stay.
 pub fn fleet_plan(v: &Value) -> String {
     if n(&v["add"]) == 0 && n(&v["remove"]) == 0 {

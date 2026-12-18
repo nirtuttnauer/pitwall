@@ -176,7 +176,7 @@ pub struct State {
 }
 
 /// A finished job as stored in history.jsonl: what the run-time estimates and right-sizing need.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryRecord {
     pub id: u64,

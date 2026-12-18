@@ -14,6 +14,14 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Team sync, the first slice: export and import a bundle.** `pitwall export [--out FILE]`
+  writes one self-contained JSON bundle (`v`, `at`, `config`, `history`, `health`) of the local
+  `config.json`, finished-job history and host health samples - never host-runner records,
+  tokens or logs - and `pitwall import FILE` merges it back: history by record id (the local
+  record wins, the bundle only fills its gaps), health by target and time, both pruned to the
+  app's 90/30-day windows. `--config` also imports the bundle's config, validated first and
+  written atomically after a `[y/N]` question (`--yes` skips it). A damaged bundle is one
+  readable error and changes nothing. See `crates/cli/README.md`.
 - **Wall layouts for the desk display.** `/api/display` takes `layout=fleet|wall|prs`:
   `fleet` is the summary it always served, `wall` is for a big screen (one line per target
   with its bays, queue, stuck runners and oldest wait, and `max` defaults to 12), and `prs`

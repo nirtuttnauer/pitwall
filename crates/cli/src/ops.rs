@@ -4,15 +4,15 @@
 
 use crate::audit;
 use pitwall_core::authors::AuthorKind;
-use pitwall_core::config::{valid_repo, Config};
+use pitwall_core::config::{self, valid_repo, Config};
 use pitwall_core::eta::{self, Range};
 use pitwall_core::model::Basis;
 use pitwall_core::model::{self, JobView, Kind, Model};
 use pitwall_core::poller::{HistoryRecord, Poller, Settings, State};
 use pitwall_core::{demo, gh, logs, now_ms, repos};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -1135,6 +1135,339 @@ pub fn audit(path: &Path, limit: usize) -> Value {
     Value::Array(audit::read(path, limit))
 }
 
+// ---------- Team sync: the local data as one bundle ----------
+
+/// How long finished jobs stay, as src/history.js keeps them: 90 days.
+pub const HISTORY_KEEP_MS: i64 = 90 * 86_400_000;
+/// How long host health samples stay, as src/health.js keeps them: 30 days.
+pub const HEALTH_KEEP_MS: i64 = 30 * 86_400_000;
+
+/// The files a bundle reads and writes: config.json, and history.jsonl and health.jsonl
+/// beside it (history follows --history when given).
+pub struct SyncFiles {
+    pub config: PathBuf,
+    pub history: PathBuf,
+    pub health: PathBuf,
+}
+
+impl SyncFiles {
+    /// The same places every command looks: config::resolve for the config, history beside
+    /// it (or --history), and health beside it.
+    pub fn resolve(config: Option<PathBuf>, history: Option<PathBuf>) -> SyncFiles {
+        let config = config::resolve(config);
+        let history = history.unwrap_or_else(|| config.with_file_name("history.jsonl"));
+        let health = config.with_file_name("health.jsonl");
+        SyncFiles {
+            config,
+            history,
+            health,
+        }
+    }
+}
+
+/// Epoch milliseconds from a JSON number, whole or not.
+fn ms(v: Option<&Value>) -> Option<i64> {
+    v.and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64)))
+}
+
+/// A history record: a JSON object with an id (the page's historyRecord).
+fn is_history(r: &Value) -> bool {
+    r.get("id").and_then(Value::as_u64).is_some()
+}
+
+/// A health sample: a target and a time (src/health.js's HealthEntry).
+fn is_health(s: &Value) -> bool {
+    s.get("target").and_then(Value::as_str).is_some() && ms(s.get("t")).is_some()
+}
+
+/// A JSONL file's records, skipping blank or damaged lines; `keep` drops lines that aren't
+/// records of that kind. A missing file is empty, like every other reader.
+fn read_jsonl(path: &Path, keep: impl Fn(&Value) -> bool) -> Result<Vec<Value>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    Ok(text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(keep)
+        .collect())
+}
+
+/// The bundle document: version, time, and exactly the three local files' contents. Nothing
+/// else goes in - no host-runner records, tokens or job logs. `config` is null when there is
+/// no config.json.
+pub fn bundle(config: Option<Value>, history: Vec<Value>, health: Vec<Value>, at: i64) -> Value {
+    json!({
+        "v": 1,
+        "at": at,
+        "config": config.unwrap_or(Value::Null),
+        "history": history,
+        "health": health,
+    })
+}
+
+/// Read the three files into a bundle. A missing file is empty (and the config null); a
+/// damaged config is an error rather than silently left out.
+pub fn export(files: &SyncFiles, at: i64) -> Result<Value, String> {
+    let config = match std::fs::read_to_string(&files.config) {
+        Ok(t) => {
+            Some(serde_json::from_str(&t).map_err(|e| format!("{}: {e}", files.config.display()))?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(format!("{}: {e}", files.config.display())),
+    };
+    let history = read_jsonl(&files.history, is_history)?;
+    let health = read_jsonl(&files.health, is_health)?;
+    Ok(bundle(config, history, health, at))
+}
+
+/// The demo's bundle: no real config is read, the fictional history, and no health samples.
+pub fn demo_export(at: i64) -> Value {
+    let history = demo::history(at)
+        .into_iter()
+        .filter_map(|r| serde_json::to_value(r).ok())
+        .collect();
+    bundle(None, history, Vec::new(), at)
+}
+
+/// Check a parsed bundle: version 1, history and health lists of records, and a config that
+/// is a valid Pitwall config when it has one. One readable error otherwise.
+fn check_bundle(bundle: &Value) -> Result<(), String> {
+    let Some(obj) = bundle.as_object() else {
+        return Err("This isn't a Pitwall export: it should be one JSON object.".into());
+    };
+    match obj.get("v").and_then(Value::as_u64) {
+        Some(1) => {}
+        Some(v) => {
+            return Err(format!(
+                "This export is version {v}; this pitwall reads version 1."
+            ))
+        }
+        None => return Err("This isn't a Pitwall export: \"v\" should be 1.".into()),
+    }
+    let history = obj
+        .get("history")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "This export is damaged: \"history\" should be a list.".to_string())?;
+    for (i, r) in history.iter().enumerate() {
+        if !r.is_object() {
+            return Err(format!("History record {} isn't an object.", i + 1));
+        }
+        if !is_history(r) {
+            return Err(format!("History record {} has no id.", i + 1));
+        }
+    }
+    let health = obj
+        .get("health")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "This export is damaged: \"health\" should be a list.".to_string())?;
+    for (i, s) in health.iter().enumerate() {
+        if !is_health(s) {
+            return Err(format!(
+                "Health sample {} needs a target and a time (t).",
+                i + 1
+            ));
+        }
+    }
+    if let Some(cfg) = obj.get("config").filter(|c| !c.is_null()) {
+        let parsed: Config = serde_json::from_value(cfg.clone())
+            .map_err(|e| format!("The export's config isn't a Pitwall config: {e}"))?;
+        config::validate(&parsed).map_err(|e| format!("The export's config isn't valid: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Parse and check a bundle's text. A damaged bundle is one readable error.
+pub fn parse_bundle(text: &str) -> Result<Value, String> {
+    let bundle: Value =
+        serde_json::from_str(text).map_err(|e| format!("This isn't a Pitwall export: {e}"))?;
+    check_bundle(&bundle)?;
+    Ok(bundle)
+}
+
+/// Merge bundle history into the local records by id: a record already here is kept, and the
+/// bundle's copy only fills fields it is missing. Returns the records and how many were added
+/// or already there.
+fn merge_history(mut local: Vec<Value>, imported: &[Value]) -> (Vec<Value>, usize, usize) {
+    let mut index: BTreeMap<u64, usize> = BTreeMap::new();
+    for (i, r) in local.iter().enumerate() {
+        if let Some(id) = r.get("id").and_then(Value::as_u64) {
+            index.insert(id, i);
+        }
+    }
+    let (mut added, mut present) = (0, 0);
+    for rec in imported {
+        let Some(id) = rec.get("id").and_then(Value::as_u64) else {
+            continue;
+        };
+        match index.get(&id) {
+            Some(&i) => {
+                present += 1;
+                if let (Some(here), Some(theirs)) = (local[i].as_object_mut(), rec.as_object()) {
+                    for (k, v) in theirs {
+                        here.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+            }
+            None => {
+                index.insert(id, local.len());
+                local.push(rec.clone());
+                added += 1;
+            }
+        }
+    }
+    (local, added, present)
+}
+
+/// A health sample's identity: one target at one time.
+fn health_key(s: &Value) -> Option<(String, i64)> {
+    Some((s.get("target")?.as_str()?.to_string(), ms(s.get("t"))?))
+}
+
+/// Merge health samples by (target, t): the local sample is kept when both have one. Returns
+/// the samples and how many were added or already there.
+fn merge_health(mut local: Vec<Value>, imported: &[Value]) -> (Vec<Value>, usize, usize) {
+    let mut seen: HashSet<(String, i64)> = local.iter().filter_map(health_key).collect();
+    let (mut added, mut present) = (0, 0);
+    for s in imported {
+        let Some(key) = health_key(s) else {
+            continue;
+        };
+        if seen.contains(&key) {
+            present += 1;
+        } else {
+            seen.insert(key);
+            local.push(s.clone());
+            added += 1;
+        }
+    }
+    (local, added, present)
+}
+
+/// A history record's time for the keep window: when it finished, else when it was created,
+/// else 0 - the same rule as src/history.js.
+fn history_time(r: &Value) -> i64 {
+    ms(r.get("completed"))
+        .or_else(|| ms(r.get("created")))
+        .unwrap_or(0)
+}
+
+fn prune_history(records: Vec<Value>, now: i64) -> Vec<Value> {
+    records
+        .into_iter()
+        .filter(|r| history_time(r) >= now - HISTORY_KEEP_MS)
+        .collect()
+}
+
+fn prune_health(samples: Vec<Value>, now: i64) -> Vec<Value> {
+    samples
+        .into_iter()
+        .filter(|s| ms(s.get("t")).is_some_and(|t| t >= now - HEALTH_KEEP_MS))
+        .collect()
+}
+
+/// Write through a temporary file and rename, so a crash can't leave half a file.
+pub fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    let mut name = path
+        .file_name()
+        .ok_or_else(|| format!("{}: not a file", path.display()))?
+        .to_os_string();
+    name.push(".tmp");
+    let tmp = path.with_file_name(name);
+    std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Write `text` unless the file already holds it (and don't create an empty file just for an
+/// empty list).
+fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
+    match std::fs::read_to_string(path) {
+        Ok(old) if old == text => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && text.is_empty() => Ok(()),
+        _ => write_atomic(path, text),
+    }
+}
+
+/// One JSON object per line.
+fn write_jsonl(path: &Path, records: &[Value]) -> Result<(), String> {
+    let mut text = String::new();
+    for r in records {
+        text.push_str(&serde_json::to_string(r).map_err(|e| e.to_string())?);
+        text.push('\n');
+    }
+    write_if_changed(path, &text)
+}
+
+/// Merge a bundle into the local files. Nothing is written until the whole bundle is valid
+/// and, for the config, the question is answered yes.
+///
+/// History merges by id (the local record wins, the bundle's copy fills its gaps) and health
+/// by (target, t) (the local sample wins); both are then pruned to the app's keep windows.
+/// The config is only touched with `with_config`, after `config::validate` and `ask`.
+pub fn import_bundle(
+    bundle: &Value,
+    files: &SyncFiles,
+    with_config: bool,
+    yes: bool,
+    ask: impl FnOnce(&str, bool) -> Result<(), String>,
+    now: i64,
+) -> Result<Value, String> {
+    check_bundle(bundle)?;
+    let history_in = bundle["history"].as_array().cloned().unwrap_or_default();
+    let health_in = bundle["health"].as_array().cloned().unwrap_or_default();
+    let config = if with_config {
+        let value = bundle
+            .get("config")
+            .filter(|c| !c.is_null())
+            .ok_or("This export has no config to import.")?;
+        let cfg: Config = serde_json::from_value(value.clone())
+            .map_err(|e| format!("The export's config isn't a Pitwall config: {e}"))?;
+        config::validate(&cfg).map_err(|e| format!("The export's config isn't valid: {e}"))?;
+        ask(
+            &format!(
+                "Import the config ({} target{}) into {}",
+                cfg.targets.len(),
+                if cfg.targets.len() == 1 { "" } else { "s" },
+                files.config.display()
+            ),
+            yes,
+        )?;
+        Some(cfg)
+    } else {
+        None
+    };
+
+    let (history, h_added, h_present) =
+        merge_history(read_jsonl(&files.history, is_history)?, &history_in);
+    let (health, s_added, s_present) =
+        merge_health(read_jsonl(&files.health, is_health)?, &health_in);
+    let history = prune_history(history, now);
+    let health = prune_health(health, now);
+
+    write_jsonl(&files.history, &history)?;
+    write_jsonl(&files.health, &health)?;
+    let written = match config {
+        Some(cfg) => {
+            config::save(&files.config, &cfg)?;
+            true
+        }
+        None => false,
+    };
+    Ok(json!({
+        "v": 1,
+        "at": now,
+        "history": { "added": h_added, "present": h_present },
+        "health": { "added": s_added, "present": s_present },
+        "config": { "written": written },
+    }))
+}
+
 fn find_job(state: &State, job_id: u64) -> Result<JobView, String> {
     all_jobs(state)
         .into_iter()
@@ -1917,5 +2250,298 @@ mod tests {
         let e = p.fleet_apply(&path, true, |_| {}).unwrap_err();
         assert_eq!(e, DEMO_REFUSAL);
         cleanup(&path);
+    }
+
+    // ---------- Team sync ----------
+
+    fn sync_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pitwall-sync-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sync_files(dir: &Path) -> SyncFiles {
+        SyncFiles {
+            config: dir.join("config.json"),
+            history: dir.join("history.jsonl"),
+            health: dir.join("health.jsonl"),
+        }
+    }
+
+    fn write_lines(path: &Path, records: &[Value]) {
+        let text: String = records.iter().map(|r| format!("{r}\n")).collect();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn read_lines(path: &Path) -> Vec<Value> {
+        std::fs::read_to_string(path)
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect()
+    }
+
+    const NOW: i64 = 1_796_763_923_000;
+
+    fn a_config() -> Value {
+        json!({"targets": [{ "id": "pi", "name": "Pi", "hosts": ["tuttnpi"], "label": "pi-k3s",
+                             "slotsPerNode": null, "enabled": true }]})
+    }
+
+    #[test]
+    fn an_export_without_files_is_empty() {
+        let dir = sync_dir("empty");
+        let files = sync_files(&dir);
+        let b = export(&files, 5).unwrap();
+        assert_eq!(
+            b,
+            json!({"v": 1, "at": 5, "config": null, "history": [], "health": []})
+        );
+        assert!(!files.config.exists() && !files.history.exists() && !files.health.exists());
+        // The demo has fictional history to export, and reads no real file.
+        assert!(!demo_export(5)["history"].as_array().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_bundle_round_trips_into_empty_files() {
+        let from = sync_dir("round-from");
+        let files = sync_files(&from);
+        std::fs::write(&files.config, a_config().to_string()).unwrap();
+        write_lines(
+            &files.history,
+            &[
+                json!({"id": 1, "repo": "acme/app", "name": "tests", "completed": NOW - 1000}),
+                json!({"id": 2, "repo": "acme/app", "name": "lint", "created": NOW - 2000}),
+            ],
+        );
+        write_lines(
+            &files.health,
+            &[
+                json!({"t": NOW - 60_000, "target": "pi", "load": 0.5}),
+                json!({"t": NOW - 120_000, "target": "pi", "temp": 48}),
+            ],
+        );
+        let b = export(&files, NOW).unwrap();
+        let mut keys: Vec<&str> = b.as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        // Only the three files, version and time: no host-runner records, tokens or logs.
+        assert_eq!(keys, ["at", "config", "health", "history", "v"]);
+        assert_eq!(b["v"], 1);
+        assert_eq!(b["at"], NOW);
+        assert_eq!(b["config"], a_config());
+        assert_eq!(b["history"].as_array().unwrap().len(), 2);
+        assert_eq!(b["health"].as_array().unwrap().len(), 2);
+
+        let to = sync_dir("round-to");
+        let into = sync_files(&to);
+        let summary = import_bundle(&b, &into, true, true, |_, _| Ok(()), NOW).unwrap();
+        assert_eq!(summary["v"], 1);
+        assert_eq!(summary["at"], NOW);
+        assert_eq!(summary["history"], json!({"added": 2, "present": 0}));
+        assert_eq!(summary["health"], json!({"added": 2, "present": 0}));
+        assert_eq!(summary["config"], json!({"written": true}));
+        // config.json is saved as the app writes it: parsed back, the same targets.
+        let written: Config =
+            serde_json::from_str(&std::fs::read_to_string(&into.config).unwrap()).unwrap();
+        let want: Config = serde_json::from_value(a_config()).unwrap();
+        assert_eq!(
+            serde_json::to_value(written).unwrap(),
+            serde_json::to_value(want).unwrap()
+        );
+        assert_eq!(read_lines(&into.history), read_lines(&files.history));
+        assert_eq!(read_lines(&into.health), read_lines(&files.health));
+        // Importing the same bundle again adds nothing.
+        let again = import_bundle(&b, &into, false, false, |_, _| Ok(()), NOW).unwrap();
+        assert_eq!(again["history"], json!({"added": 0, "present": 2}));
+        assert_eq!(again["health"], json!({"added": 0, "present": 2}));
+        assert_eq!(again["config"], json!({"written": false}));
+        std::fs::remove_dir_all(&from).unwrap();
+        std::fs::remove_dir_all(&to).unwrap();
+    }
+
+    #[test]
+    fn import_merges_by_id_and_target_time() {
+        let dir = sync_dir("merge");
+        let files = sync_files(&dir);
+        write_lines(
+            &files.history,
+            &[
+                json!({"id": 1, "repo": "acme/app", "name": "kept", "started": 5}),
+                json!({"id": 2, "repo": "acme/app", "completed": NOW - 1000}),
+                json!({"id": 3, "repo": "old", "completed": NOW - HISTORY_KEEP_MS - 1}),
+            ],
+        );
+        write_lines(
+            &files.health,
+            &[
+                json!({"t": NOW - 100, "target": "pi", "load": 1}),
+                json!({"t": NOW - HEALTH_KEEP_MS - 1, "target": "pi", "load": 9}),
+            ],
+        );
+        let b = bundle(
+            Some(a_config()),
+            vec![
+                // Same id: the local record wins, the bundle only fills what it lacks.
+                json!({"id": 1, "repo": "acme/app", "name": "from bundle", "started": 99,
+                       "completed": NOW - 500}),
+                json!({"id": 4, "repo": "acme/app", "completed": NOW - 700}),
+                json!({"id": 4, "repo": "acme/app", "completed": NOW - 700}),
+            ],
+            vec![
+                json!({"t": NOW - 100, "target": "pi", "load": 2}),
+                json!({"t": NOW - 200, "target": "pi", "load": 3}),
+                json!({"t": NOW - 200, "target": "pi", "load": 4}),
+            ],
+            NOW,
+        );
+        let summary =
+            import_bundle(&b, &files, false, false, |_, _| panic!("no question"), NOW).unwrap();
+        assert_eq!(summary["history"], json!({"added": 1, "present": 2}));
+        assert_eq!(summary["health"], json!({"added": 1, "present": 2}));
+        assert_eq!(summary["config"], json!({"written": false}));
+        let history = read_lines(&files.history);
+        let ids: Vec<u64> = history.iter().map(|r| r["id"].as_u64().unwrap()).collect();
+        assert_eq!(ids, [1, 2, 4]);
+        assert_eq!(history[0]["name"], "kept");
+        assert_eq!(history[0]["started"], 5);
+        assert_eq!(history[0]["completed"], NOW - 500);
+        // Old records go, health by its own window.
+        let health = read_lines(&files.health);
+        assert_eq!(health.len(), 2);
+        assert_eq!(health[0]["load"], 1);
+        assert_eq!(health[1]["load"], 3);
+        assert!(!files.config.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_bundle_changes_nothing() {
+        let dir = sync_dir("damaged");
+        let files = sync_files(&dir);
+        let before_history = "{\"id\":1,\"repo\":\"a\",\"completed\":1}\n";
+        let before_health = "{\"t\":1,\"target\":\"pi\"}\n";
+        std::fs::write(&files.history, before_history).unwrap();
+        std::fs::write(&files.health, before_health).unwrap();
+        let cases = [
+            ("{nope".to_string(), "isn't a Pitwall export"),
+            (
+                json!({"v": 2, "history": [], "health": []}).to_string(),
+                "version 2",
+            ),
+            (
+                json!({"v": 1, "history": {}, "health": []}).to_string(),
+                "\"history\" should be a list",
+            ),
+            (
+                json!({"v": 1, "history": [], "health": {}}).to_string(),
+                "\"health\" should be a list",
+            ),
+            (
+                json!({"v": 1, "history": [1], "health": []}).to_string(),
+                "isn't an object",
+            ),
+            (
+                json!({"v": 1, "history": [{"repo": "a"}], "health": []}).to_string(),
+                "has no id",
+            ),
+            (
+                json!({"v": 1, "history": [], "health": [{"t": 1}]}).to_string(),
+                "needs a target and a time",
+            ),
+            (
+                json!({"v": 1, "history": [], "health": [],
+                       "config": {"targets": [{"id": "x", "name": "", "hosts": [],
+                                              "label": "", "enabled": true}]}})
+                .to_string(),
+                "config isn't valid",
+            ),
+        ];
+        for (text, why) in cases {
+            let e = parse_bundle(&text).unwrap_err();
+            assert!(e.contains(why), "{why}: {e}");
+            // import_bundle checks the same things before writing anything.
+            if let Ok(v) = serde_json::from_str::<Value>(&text) {
+                let e = import_bundle(&v, &files, true, true, |_, _| Ok(()), NOW).unwrap_err();
+                assert!(e.contains(why), "{why}: {e}");
+            }
+            assert_eq!(
+                std::fs::read_to_string(&files.history).unwrap(),
+                before_history
+            );
+            assert_eq!(
+                std::fs::read_to_string(&files.health).unwrap(),
+                before_health
+            );
+            assert!(!files.config.exists());
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_config_is_imported_only_with_a_yes() {
+        let dir = sync_dir("config");
+        let files = sync_files(&dir);
+        let b = bundle(Some(a_config()), vec![], vec![], NOW);
+
+        // No --config: no question, nothing written.
+        let summary = import_bundle(
+            &b,
+            &files,
+            false,
+            false,
+            |_, _| panic!("shouldn't ask"),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(summary["config"], json!({"written": false}));
+        assert!(!files.config.exists());
+
+        // --config asks; a no leaves everything alone.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let e = import_bundle(
+            &b,
+            &files,
+            true,
+            false,
+            |q, yes| {
+                asked.borrow_mut().push((q.to_string(), yes));
+                Err("Nothing changed.".into())
+            },
+            NOW,
+        )
+        .unwrap_err();
+        assert_eq!(e, "Nothing changed.");
+        assert_eq!(asked.borrow().len(), 1);
+        assert!(asked.borrow()[0].0.contains("Import the config"));
+        assert!(asked.borrow()[0].0.contains("1 target"));
+        assert!(!asked.borrow()[0].1);
+        assert!(!files.config.exists());
+
+        // --config --yes writes it.
+        let summary = import_bundle(
+            &b,
+            &files,
+            true,
+            true,
+            |q, yes| {
+                assert!(yes);
+                assert!(q.contains("1 target"));
+                Ok(())
+            },
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(summary["config"], json!({"written": true}));
+        let written: Config =
+            serde_json::from_str(&std::fs::read_to_string(&files.config).unwrap()).unwrap();
+        assert_eq!(written.targets[0].id, "pi");
+
+        // A bundle without a config has nothing to import.
+        let empty = bundle(None, vec![], vec![], NOW);
+        let e = import_bundle(&empty, &files, true, true, |_, _| Ok(()), NOW).unwrap_err();
+        assert!(e.contains("no config"), "{e}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

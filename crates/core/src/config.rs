@@ -55,8 +55,9 @@ pub fn valid_label(l: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
-/// Every target well formed, or the first problem in words.
-fn validate(config: &Config) -> Result<(), String> {
+/// Every target well formed, or the first problem in words. Also used by the CLI's
+/// `import --config`, which checks a bundle's config before writing it.
+pub fn validate(config: &Config) -> Result<(), String> {
     for t in &config.targets {
         if t.name.trim().is_empty() || t.name.chars().count() > 40 {
             return Err("Each target needs a name of up to 40 characters.".into());

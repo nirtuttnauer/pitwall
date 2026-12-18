@@ -35,6 +35,8 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
 | `pitwall audit [--limit N]` | The local audit log (`audit.jsonl` beside `config.json`): every applied change from the CLI, the MCP server and the browser version, newest first. `N` defaults to 20 (`0` for all); `--json` is the entries |
+| `pitwall export [--out FILE]` | One JSON bundle of the local data: `config.json`, `history.jsonl` and `health.jsonl`. `--out` picks the file (default `pitwall-export-YYYY-MM-DD.json` here, `-` for stdout) and `--json` prints it instead |
+| `pitwall import FILE [--config]` | Merge a bundle back: history by id, health by target and time, pruned to the usual windows. `--config` also imports the bundle's config (validated, then asks; `--yes` to skip) |
 | `pitwall log <job-id> [--lines N]` | The end of a job's log: live from the runner pod while it runs, from GitHub after |
 | `pitwall eta [owner/name] [--event E] [--brief]` | If you pushed now: when each job would get a runner, how long it runs, and when the push is done, with a quick-to-slow range. The repo defaults to the clone you're in |
 | `pitwall eta --install-hook` | Add a git pre-push hook to this clone that prints that estimate on every push (it never blocks one) |
@@ -84,6 +86,39 @@ the target and repo) with exit status 1. Without `--yes` it applies nothing: it 
 plan and stops. `--json` is the plan document plus `applied`, one
 `{ target, op, repo, ok, message | error }` per change (empty for a dry run). The demo plans
 but refuses to apply.
+
+### Team sync: export and import
+
+`pitwall export` writes one self-contained JSON bundle of the local data:
+
+```json
+{ "v": 1, "at": 1796763923000, "config": { "targets": [] }, "history": [], "health": [] }
+```
+
+`config` is the resolved `config.json` (or `null` when there isn't one), `history` is
+`history.jsonl` and `health` is `health.jsonl`, read from the same paths every command uses:
+`--config`/`$PITWALL_CONFIG`/... for the config, `history.jsonl` beside it (or `--history`), and
+`health.jsonl` beside it. **Only those three:** host-runner records, tokens and job logs are
+never in a bundle. `--out FILE` picks where it goes (default `pitwall-export-YYYY-MM-DD.json`,
+the UTC date, in this folder; `-` for stdout), and `--json` prints it instead of writing a file.
+
+`pitwall import FILE` merges a bundle back and prints what it did:
+
+- **History** merges by record `id`. A record that is already there is kept as it is, and the
+  bundle's copy only fills in fields it doesn't have (a gap, never an overwrite). The merged
+  list is then pruned to the same 90 days as the app: a record whose `completed` (else
+  `created`) time is older is dropped.
+- **Health** merges by `(target, t)`, de-duplicated: the local sample is kept when both have
+  one. It is pruned to the app's 30 days.
+- **Config** is imported only with `--config`: it is checked with the app's own validation,
+  then `pitwall` asks before writing `config.json` (atomically); `--yes` skips the question.
+  Without `--config` the config is untouched. A bare `--config` means "import it too";
+  `--config <file>` still names the config file to write.
+
+A damaged bundle - bad JSON, another version, a history or health entry that isn't one, a
+history record without an id, a config that doesn't validate - is one readable error, and
+nothing is written. Writes are atomic (a temporary file, then a rename), and nothing is written
+until the whole bundle has been checked (and, for the config, agreed to).
 
 ### How `eta` predicts a push
 

@@ -14,7 +14,7 @@ mod text;
 mod update;
 
 use ops::{Change, Pitwall};
-use pitwall_core::config;
+use pitwall_core::{config, format, now_ms};
 use serde_json::Value;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
@@ -88,6 +88,15 @@ UPDATES
       --check               only say whether there is a newer release
   version                   Show this build's version
 
+TEAM SYNC
+  export                    One JSON bundle of config.json, history.jsonl and health.jsonl
+                            (never host-runner records, tokens or logs); --json prints it
+      --out <file>          where to write it (default pitwall-export-YYYY-MM-DD.json,
+                            - for stdout)
+  import <file>             Merge a bundle back: history by id, health by target and time,
+                            pruned to the usual windows
+      --config              also import the bundle's config (asks first; --yes to skip)
+
 AGENTS
   mcp                       Run as an MCP server on stdio (read-only)
       --allow-write         also offer rerun, cancel and repo add/remove as tools
@@ -121,6 +130,8 @@ struct Args {
     check: bool,
     config: Option<PathBuf>,
     history: Option<PathBuf>,
+    out: Option<PathBuf>,
+    with_config: bool,
     status: Option<String>,
     event: Option<String>,
     brief: bool,
@@ -139,14 +150,18 @@ struct Args {
     accept_public: bool,
 }
 
+/// The value after an option, or a readable error.
+fn next_value(it: &mut impl Iterator<Item = String>, name: &str) -> Result<String, String> {
+    it.next().ok_or(format!("{name} needs a value"))
+}
+
 fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut a = Args {
         demo: std::env::var("PITWALL_DEMO").is_ok_and(|v| !v.is_empty() && v != "0"),
         ..Args::default()
     };
-    let mut it = raw;
+    let mut it = raw.peekable();
     while let Some(arg) = it.next() {
-        let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
         let number = |name: &str, v: String| {
             v.parse::<usize>()
                 .map_err(|_| format!("{name} takes a whole number"))
@@ -159,21 +174,34 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--check" => a.check = true,
             "--brief" => a.brief = true,
             "--install-hook" => a.install_hook = true,
-            "--event" => a.event = Some(value("--event")?),
-            "--config" => a.config = Some(value("--config")?.into()),
-            "--history" => a.history = Some(value("--history")?.into()),
-            "--status" => a.status = Some(value("--status")?),
-            "--repo" => a.repo = Some(value("--repo")?),
-            "--author" => a.author = Some(value("--author")?),
-            "--target" => a.target = Some(value("--target")?),
-            "--add-bays" => a.add_bays = Some(number("--add-bays", value("--add-bays")?)?),
-            "--limit" => a.limit = Some(number("--limit", value("--limit")?)?),
-            "--lines" => a.lines = Some(number("--lines", value("--lines")?)?),
-            "--org" => a.org = Some(value("--org")?),
-            "--group" => a.group = Some(value("--group")?),
-            "--watch" => a.watch = Some(value("--watch")?),
-            "--labels" => a.labels = Some(value("--labels")?),
-            "--name" => a.name = Some(value("--name")?),
+            "--event" => a.event = Some(next_value(&mut it, "--event")?),
+            // For `import`, a bare --config (nothing after it, or another option) means
+            // "import the bundle's config too"; with a value it still names the config file.
+            "--config" => {
+                let bare = a.command.first().is_some_and(|c| c.as_str() == "import")
+                    && it.peek().is_none_or(|v| v.starts_with('-'));
+                if bare {
+                    a.with_config = true;
+                } else {
+                    a.config = Some(next_value(&mut it, "--config")?.into());
+                }
+            }
+            "--history" => a.history = Some(next_value(&mut it, "--history")?.into()),
+            "--out" => a.out = Some(next_value(&mut it, "--out")?.into()),
+            "--status" => a.status = Some(next_value(&mut it, "--status")?),
+            "--repo" => a.repo = Some(next_value(&mut it, "--repo")?),
+            "--author" => a.author = Some(next_value(&mut it, "--author")?),
+            "--target" => a.target = Some(next_value(&mut it, "--target")?),
+            "--add-bays" => {
+                a.add_bays = Some(number("--add-bays", next_value(&mut it, "--add-bays")?)?)
+            }
+            "--limit" => a.limit = Some(number("--limit", next_value(&mut it, "--limit")?)?),
+            "--lines" => a.lines = Some(number("--lines", next_value(&mut it, "--lines")?)?),
+            "--org" => a.org = Some(next_value(&mut it, "--org")?),
+            "--group" => a.group = Some(next_value(&mut it, "--group")?),
+            "--watch" => a.watch = Some(next_value(&mut it, "--watch")?),
+            "--labels" => a.labels = Some(next_value(&mut it, "--labels")?),
+            "--name" => a.name = Some(next_value(&mut it, "--name")?),
             "--accept-public" => a.accept_public = true,
             "-h" | "--help" | "help" => {
                 print!("{HELP}");
@@ -249,6 +277,53 @@ pub(crate) fn ask(question: &str, yes: bool) -> Result<(), String> {
     }
 }
 
+/// `pitwall export`: one bundle of config.json, history.jsonl and health.jsonl.
+fn sync_export(args: &Args) -> Result<(), String> {
+    let at = now_ms();
+    let bundle = if args.demo {
+        ops::demo_export(at)
+    } else {
+        let files = ops::SyncFiles::resolve(args.config.clone(), args.history.clone());
+        ops::export(&files, at)?
+    };
+    let mut text = serde_json::to_string_pretty(&bundle).map_err(|e| e.to_string())?;
+    text.push('\n');
+    let out = args.out.clone().unwrap_or_else(|| {
+        PathBuf::from(format!("pitwall-export-{}.json", &format::iso(at)[..10]))
+    });
+    if args.json || out.as_os_str() == "-" {
+        print!("{text}");
+    } else {
+        ops::write_atomic(&out, &text)?;
+        println!("Exported to {}", out.display());
+    }
+    Ok(())
+}
+
+/// `pitwall import`: merge a bundle back into the local files.
+fn sync_import(args: &Args) -> Result<(), String> {
+    if args.demo {
+        return Err(ops::DEMO_REFUSAL.into());
+    }
+    let file = args
+        .command
+        .get(1)
+        .ok_or("import needs a bundle file: pitwall import <file>")?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let bundle = ops::parse_bundle(&text)?;
+    let files = ops::SyncFiles::resolve(args.config.clone(), args.history.clone());
+    let summary = ops::import_bundle(&bundle, &files, args.with_config, args.yes, ask, now_ms())?;
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&summary).expect("JSON serializes")
+        );
+    } else {
+        print!("{}", text::import_summary(&summary));
+    }
+    Ok(())
+}
+
 fn run(args: Args) -> Result<(), String> {
     let cmd: Vec<&str> = args.command.iter().map(String::as_str).collect();
     let Some(&first) = cmd.first() else {
@@ -268,6 +343,8 @@ fn run(args: Args) -> Result<(), String> {
         }
         "update" => return update::run(args.check, args.yes, args.json),
         "audit" => return show_audit(&args),
+        "export" => return sync_export(&args),
+        "import" => return sync_import(&args),
         "eta" if args.install_hook => return install_hook(),
         "host-runner" if args.demo => {
             return Err("This is the demo: nothing runs on this machine.".into())
@@ -542,6 +619,19 @@ mod tests {
         assert_eq!(a.command, ["eta", "acme/api"]);
         assert_eq!(a.event.as_deref(), Some("pull_request"));
         assert!(a.brief && !a.install_hook);
+        // `import --config` alone imports the bundle's config; with a value it is the file.
+        let a = parse("import bundle.json --config --yes");
+        assert_eq!(a.command, ["import", "bundle.json"]);
+        assert!(a.with_config && a.config.is_none() && a.yes);
+        let a = parse("--config mine.json import bundle.json");
+        assert_eq!(a.config.unwrap(), PathBuf::from("mine.json"));
+        assert!(!a.with_config);
+        let a = parse("import bundle.json --config mine.json");
+        assert_eq!(a.config.unwrap(), PathBuf::from("mine.json"));
+        assert!(!a.with_config);
+        let a = parse("export --out -");
+        assert_eq!(a.out.unwrap(), PathBuf::from("-"));
+        assert!(!a.json);
     }
 
     #[test]
