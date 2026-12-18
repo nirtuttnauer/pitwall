@@ -1425,6 +1425,31 @@ mod tests {
             })
             .collect();
         assert_eq!(target_repos, want_target_repos);
+        let target_vitals: Vec<Option<(String, f64, f64)>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.target
+                    .vitals
+                    .as_ref()
+                    .map(|v| (v.hostname.clone(), v.load, v.cpus))
+            })
+            .collect();
+        let want_target_vitals: Vec<Option<(String, f64, f64)>> = e["targetVitals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                v.as_array().map(|x| {
+                    (
+                        x[0].as_str().unwrap().to_string(),
+                        x[1].as_f64().unwrap(),
+                        x[2].as_f64().unwrap(),
+                    )
+                })
+            })
+            .collect();
+        assert_eq!(target_vitals, want_target_vitals);
         assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
             e["targetSlots"]

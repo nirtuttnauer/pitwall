@@ -471,6 +471,7 @@ test("the model summary matches the shared fixture", () => {
       podStarted: m.targets.map((T) => T.pods.map((p) => (p.startedAt ? Date.parse(p.startedAt) : null))),
       podUsage: m.targets.map((T) => T.pods.map((p) => (p.usage ? [p.usage.cpuM, p.usage.mem] : null))),
       targetCpu: m.targets.map((T) => [Number.isFinite(T.runnerCpuM) ? T.runnerCpuM : null, T.slotsPerNode ?? null]),
+      targetVitals: m.targets.map((T) => (T.vitals ? [T.vitals.hostname ?? null, T.vitals.load, T.vitals.cpus] : null)),
       targetRequests: m.targets.map((T) =>
         (T.runnerRequests ?? []).map((q) => [q.repo, q.cpuM ?? null, q.mem ?? null]),
       ),
