@@ -982,6 +982,35 @@ mod tests {
             })
             .collect();
         assert_eq!(lanes, want_lanes);
+        let lane_items: Vec<Vec<Vec<[i64; 2]>>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.lanes
+                    .iter()
+                    .map(|l| l.iter().map(|s| [s.start, s.end]).collect())
+                    .collect()
+            })
+            .collect();
+        let want_items: Vec<Vec<Vec<[i64; 2]>>> = e["laneItems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| {
+                        l.as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|s| [s[0].as_i64().unwrap(), s[1].as_i64().unwrap()])
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(lane_items, want_items);
         let bays: Vec<&Bay> = m
             .targets
             .iter()
