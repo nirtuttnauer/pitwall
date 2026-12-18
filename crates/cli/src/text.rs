@@ -521,8 +521,9 @@ pub fn audit(v: &Value) -> String {
     out
 }
 
-/// What an import did: history and health records added or already there, and whether the
-/// config was written.
+/// What an import did (or would do): history and health records added or already there,
+/// whether the config was written (or would be), and for a dry run the line saying nothing
+/// was written.
 pub fn import_summary(v: &Value) -> String {
     let mut out = String::new();
     let _ = writeln!(
@@ -542,10 +543,15 @@ pub fn import_summary(v: &Value) -> String {
         "Config: {}",
         if v["config"]["written"] == true {
             "written"
+        } else if v["config"]["wouldWrite"] == true {
+            "would be written (--dry-run)"
         } else {
             "not imported (pass --config to)"
         }
     );
+    if v["dryRun"] == true {
+        let _ = writeln!(out, "Nothing written (--dry-run).");
+    }
     out
 }
 

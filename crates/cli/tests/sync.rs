@@ -178,6 +178,59 @@ fn a_damaged_bundle_is_one_readable_error_and_changes_nothing() {
 }
 
 #[test]
+fn a_dry_run_import_writes_nothing_and_a_real_one_agrees() {
+    let d = dir("dry-run");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let bundle = json!({
+        "v": 1,
+        "at": now,
+        "config": config(),
+        "history": [{"id": 1, "repo": "acme/app", "name": "tests", "completed": now - 1000}],
+        "health": [{"t": now - 60_000, "target": "pi", "load": 0.5}],
+    });
+    std::fs::write(d.join("bundle.json"), bundle.to_string()).unwrap();
+
+    // --json says dryRun, and no file appears.
+    let out = ok(&d, &["import", "bundle.json", "--dry-run", "--json"]);
+    let dry: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(dry["dryRun"], true);
+    assert_eq!(
+        dry["config"],
+        json!({"written": false, "wouldWrite": false})
+    );
+    for f in ["config.json", "history.jsonl", "health.jsonl"] {
+        assert!(!d.join(f).exists(), "a dry run wrote {f}");
+    }
+
+    // --config asks nothing (stdin is null, so a real import would refuse) and writes nothing.
+    let out = ok(&d, &["import", "bundle.json", "--config", "--dry-run"]);
+    assert_eq!(
+        out,
+        "History: 1 added, 0 already there\nHealth: 1 added, 0 already there\n\
+         Config: would be written (--dry-run)\nNothing written (--dry-run).\n"
+    );
+    for f in ["config.json", "history.jsonl", "health.jsonl"] {
+        assert!(!d.join(f).exists(), "a dry run wrote {f}");
+    }
+
+    // The real import right after reports the same counts.
+    let out = ok(
+        &d,
+        &["import", "bundle.json", "--config", "--yes", "--json"],
+    );
+    let real: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(real["dryRun"], false);
+    assert_eq!(real["history"], dry["history"]);
+    assert_eq!(real["health"], dry["health"]);
+    assert_eq!(real["config"], json!({"written": true}));
+    assert_eq!(lines(&d.join("history.jsonl")).len(), 1);
+    assert_eq!(lines(&d.join("health.jsonl")).len(), 1);
+}
+
+#[test]
 fn the_demo_exports_and_refuses_to_import() {
     let d = dir("demo");
     let out = ok(&d, &["--demo", "export", "--json"]);

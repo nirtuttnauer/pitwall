@@ -22,6 +22,11 @@ Everything since 0.2.0. The first release published on GitHub.
   app's 90/30-day windows. `--config` also imports the bundle's config, validated first and
   written atomically after a `[y/N]` question (`--yes` skips it). A damaged bundle is one
   readable error and changes nothing. See `crates/cli/README.md`.
+- **A dry run for import.** `pitwall import FILE --dry-run` reads, checks and merges a bundle
+  exactly as a real import (history by id with gap fill and its 90-day prune, health by target
+  and time with 30 days, the config's validation with `--config`) and prints the same summary
+  plus `Nothing written (--dry-run).`, without writing any file or asking the config question.
+  `--json` adds `dryRun`; a dry run's config is `{ "written": false, "wouldWrite": ... }`.
 - **Wall layouts for the desk display.** `/api/display` takes `layout=fleet|wall|prs`:
   `fleet` is the summary it always served, `wall` is for a big screen (one line per target
   with its bays, queue, stuck runners and oldest wait, and `max` defaults to 12), and `prs`

@@ -96,6 +96,7 @@ TEAM SYNC
   import <file>             Merge a bundle back: history by id, health by target and time,
                             pruned to the usual windows
       --config              also import the bundle's config (asks first; --yes to skip)
+      --dry-run             show what it would do and write nothing (asks nothing)
 
 AGENTS
   mcp                       Run as an MCP server on stdio (read-only)
@@ -128,6 +129,7 @@ struct Args {
     yes: bool,
     allow_write: bool,
     check: bool,
+    dry_run: bool,
     config: Option<PathBuf>,
     history: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -172,6 +174,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "-y" | "--yes" => a.yes = true,
             "--allow-write" => a.allow_write = true,
             "--check" => a.check = true,
+            "--dry-run" => a.dry_run = true,
             "--brief" => a.brief = true,
             "--install-hook" => a.install_hook = true,
             "--event" => a.event = Some(next_value(&mut it, "--event")?),
@@ -312,7 +315,15 @@ fn sync_import(args: &Args) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let bundle = ops::parse_bundle(&text)?;
     let files = ops::SyncFiles::resolve(args.config.clone(), args.history.clone());
-    let summary = ops::import_bundle(&bundle, &files, args.with_config, args.yes, ask, now_ms())?;
+    let summary = ops::import_bundle(
+        &bundle,
+        &files,
+        args.with_config,
+        args.yes,
+        args.dry_run,
+        ask,
+        now_ms(),
+    )?;
     if args.json {
         println!(
             "{}",
@@ -629,6 +640,9 @@ mod tests {
         let a = parse("import bundle.json --config mine.json");
         assert_eq!(a.config.unwrap(), PathBuf::from("mine.json"));
         assert!(!a.with_config);
+        let a = parse("import bundle.json --dry-run");
+        assert!(a.dry_run);
+        assert!(!a.yes && !a.with_config);
         let a = parse("export --out -");
         assert_eq!(a.out.unwrap(), PathBuf::from("-"));
         assert!(!a.json);

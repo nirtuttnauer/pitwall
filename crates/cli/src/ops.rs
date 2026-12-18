@@ -1410,11 +1410,17 @@ fn write_jsonl(path: &Path, records: &[Value]) -> Result<(), String> {
 /// History merges by id (the local record wins, the bundle's copy fills its gaps) and health
 /// by (target, t) (the local sample wins); both are then pruned to the app's keep windows.
 /// The config is only touched with `with_config`, after `config::validate` and `ask`.
+///
+/// With `dry_run` it does all of that read-only: the same merge and prune are computed and the
+/// config is validated, but nothing is written and no question is asked. The summary is what a
+/// real import would report, with `dryRun: true` and the config's `wouldWrite` instead of
+/// `written`.
 pub fn import_bundle(
     bundle: &Value,
     files: &SyncFiles,
     with_config: bool,
     yes: bool,
+    dry_run: bool,
     ask: impl FnOnce(&str, bool) -> Result<(), String>,
     now: i64,
 ) -> Result<Value, String> {
@@ -1429,19 +1435,23 @@ pub fn import_bundle(
         let cfg: Config = serde_json::from_value(value.clone())
             .map_err(|e| format!("The export's config isn't a Pitwall config: {e}"))?;
         config::validate(&cfg).map_err(|e| format!("The export's config isn't valid: {e}"))?;
-        ask(
-            &format!(
-                "Import the config ({} target{}) into {}",
-                cfg.targets.len(),
-                if cfg.targets.len() == 1 { "" } else { "s" },
-                files.config.display()
-            ),
-            yes,
-        )?;
+        // A dry run changes nothing, so there is nothing to agree to.
+        if !dry_run {
+            ask(
+                &format!(
+                    "Import the config ({} target{}) into {}",
+                    cfg.targets.len(),
+                    if cfg.targets.len() == 1 { "" } else { "s" },
+                    files.config.display()
+                ),
+                yes,
+            )?;
+        }
         Some(cfg)
     } else {
         None
     };
+    let would_write = config.is_some();
 
     let (history, h_added, h_present) =
         merge_history(read_jsonl(&files.history, is_history)?, &history_in);
@@ -1450,21 +1460,31 @@ pub fn import_bundle(
     let history = prune_history(history, now);
     let health = prune_health(health, now);
 
-    write_jsonl(&files.history, &history)?;
-    write_jsonl(&files.health, &health)?;
-    let written = match config {
-        Some(cfg) => {
-            config::save(&files.config, &cfg)?;
-            true
+    let written = if dry_run {
+        false
+    } else {
+        write_jsonl(&files.history, &history)?;
+        write_jsonl(&files.health, &health)?;
+        match config {
+            Some(cfg) => {
+                config::save(&files.config, &cfg)?;
+                true
+            }
+            None => false,
         }
-        None => false,
+    };
+    let config_summary = if dry_run {
+        json!({ "written": false, "wouldWrite": would_write })
+    } else {
+        json!({ "written": written })
     };
     Ok(json!({
         "v": 1,
         "at": now,
+        "dryRun": dry_run,
         "history": { "added": h_added, "present": h_present },
         "health": { "added": s_added, "present": s_present },
-        "config": { "written": written },
+        "config": config_summary,
     }))
 }
 
@@ -2336,7 +2356,7 @@ mod tests {
 
         let to = sync_dir("round-to");
         let into = sync_files(&to);
-        let summary = import_bundle(&b, &into, true, true, |_, _| Ok(()), NOW).unwrap();
+        let summary = import_bundle(&b, &into, true, true, false, |_, _| Ok(()), NOW).unwrap();
         assert_eq!(summary["v"], 1);
         assert_eq!(summary["at"], NOW);
         assert_eq!(summary["history"], json!({"added": 2, "present": 0}));
@@ -2353,7 +2373,7 @@ mod tests {
         assert_eq!(read_lines(&into.history), read_lines(&files.history));
         assert_eq!(read_lines(&into.health), read_lines(&files.health));
         // Importing the same bundle again adds nothing.
-        let again = import_bundle(&b, &into, false, false, |_, _| Ok(()), NOW).unwrap();
+        let again = import_bundle(&b, &into, false, false, false, |_, _| Ok(()), NOW).unwrap();
         assert_eq!(again["history"], json!({"added": 0, "present": 2}));
         assert_eq!(again["health"], json!({"added": 0, "present": 2}));
         assert_eq!(again["config"], json!({"written": false}));
@@ -2396,8 +2416,16 @@ mod tests {
             ],
             NOW,
         );
-        let summary =
-            import_bundle(&b, &files, false, false, |_, _| panic!("no question"), NOW).unwrap();
+        let summary = import_bundle(
+            &b,
+            &files,
+            false,
+            false,
+            false,
+            |_, _| panic!("no question"),
+            NOW,
+        )
+        .unwrap();
         assert_eq!(summary["history"], json!({"added": 1, "present": 2}));
         assert_eq!(summary["health"], json!({"added": 1, "present": 2}));
         assert_eq!(summary["config"], json!({"written": false}));
@@ -2463,8 +2491,21 @@ mod tests {
             assert!(e.contains(why), "{why}: {e}");
             // import_bundle checks the same things before writing anything.
             if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                let e = import_bundle(&v, &files, true, true, |_, _| Ok(()), NOW).unwrap_err();
+                let e =
+                    import_bundle(&v, &files, true, true, false, |_, _| Ok(()), NOW).unwrap_err();
                 assert!(e.contains(why), "{why}: {e}");
+                // A dry run fails the same way, without asking anything.
+                let e = import_bundle(
+                    &v,
+                    &files,
+                    true,
+                    false,
+                    true,
+                    |_, _| panic!("a dry run asks nothing"),
+                    NOW,
+                )
+                .unwrap_err();
+                assert!(e.contains(why), "dry run {why}: {e}");
             }
             assert_eq!(
                 std::fs::read_to_string(&files.history).unwrap(),
@@ -2480,6 +2521,126 @@ mod tests {
     }
 
     #[test]
+    fn a_dry_run_writes_nothing_and_reports_what_an_import_would() {
+        let dir = sync_dir("dry-run");
+        let files = sync_files(&dir);
+        let before_history = format!(
+            "{}\n{}\n",
+            json!({"id": 1, "repo": "acme/app", "started": 5}),
+            json!({"id": 2, "repo": "acme/app", "completed": NOW - HISTORY_KEEP_MS - 1})
+        );
+        let before_health = format!(
+            "{}\n{}\n",
+            json!({"t": NOW - 100, "target": "pi", "load": 1}),
+            json!({"t": NOW - HEALTH_KEEP_MS - 1, "target": "pi", "load": 9})
+        );
+        std::fs::write(&files.history, &before_history).unwrap();
+        std::fs::write(&files.health, &before_health).unwrap();
+        let b = bundle(
+            Some(a_config()),
+            vec![
+                json!({"id": 1, "repo": "acme/app", "name": "from bundle",
+                       "completed": NOW - 500}),
+                json!({"id": 3, "repo": "acme/app", "completed": NOW - 700}),
+            ],
+            vec![
+                json!({"t": NOW - 100, "target": "pi", "load": 2}),
+                json!({"t": NOW - 200, "target": "pi", "load": 3}),
+            ],
+            NOW,
+        );
+
+        let dry = import_bundle(
+            &b,
+            &files,
+            true,
+            false,
+            true,
+            |_, _| panic!("a dry run asks nothing"),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(dry["dryRun"], true);
+        assert_eq!(dry["history"], json!({"added": 1, "present": 1}));
+        assert_eq!(dry["health"], json!({"added": 1, "present": 1}));
+        assert_eq!(dry["config"], json!({"written": false, "wouldWrite": true}));
+        // Byte for byte, nothing changed - and no config was created.
+        assert_eq!(
+            std::fs::read_to_string(&files.history).unwrap(),
+            before_history
+        );
+        assert_eq!(
+            std::fs::read_to_string(&files.health).unwrap(),
+            before_health
+        );
+        assert!(!files.config.exists());
+        assert_eq!(
+            crate::text::import_summary(&dry),
+            "History: 1 added, 1 already there\nHealth: 1 added, 1 already there\n\
+             Config: would be written (--dry-run)\nNothing written (--dry-run).\n"
+        );
+
+        // The real import right after reports the same counts, and writes.
+        let real = import_bundle(&b, &files, true, true, false, |_, _| Ok(()), NOW).unwrap();
+        assert_eq!(real["dryRun"], false);
+        assert_eq!(real["history"], dry["history"]);
+        assert_eq!(real["health"], dry["health"]);
+        assert_eq!(real["config"], json!({"written": true}));
+        assert!(files.config.exists());
+        // The dry run's prune is the real one's: the old records are gone now.
+        assert_eq!(read_lines(&files.history).len(), 2);
+        assert_eq!(read_lines(&files.health).len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_dry_run_creates_no_files() {
+        let dir = sync_dir("dry-run-empty");
+        let files = sync_files(&dir);
+        let b = bundle(
+            Some(a_config()),
+            vec![json!({"id": 1, "repo": "acme/app", "completed": NOW})],
+            vec![json!({"t": NOW, "target": "pi", "load": 1})],
+            NOW,
+        );
+        let dry = import_bundle(
+            &b,
+            &files,
+            true,
+            false,
+            true,
+            |_, _| panic!("a dry run asks nothing"),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(dry["config"], json!({"written": false, "wouldWrite": true}));
+        assert!(!files.config.exists() && !files.history.exists() && !files.health.exists());
+
+        // Without --config it reads as a real import without one would.
+        let dry = import_bundle(
+            &b,
+            &files,
+            false,
+            false,
+            true,
+            |_, _| panic!("a dry run asks nothing"),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(
+            dry["config"],
+            json!({"written": false, "wouldWrite": false})
+        );
+        assert_eq!(
+            crate::text::import_summary(&dry),
+            "History: 1 added, 0 already there\nHealth: 1 added, 0 already there\n\
+             Config: not imported (pass --config to)\nNothing written (--dry-run).\n"
+        );
+        assert!(!files.config.exists() && !files.history.exists() && !files.health.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn the_config_is_imported_only_with_a_yes() {
         let dir = sync_dir("config");
         let files = sync_files(&dir);
@@ -2489,6 +2650,7 @@ mod tests {
         let summary = import_bundle(
             &b,
             &files,
+            false,
             false,
             false,
             |_, _| panic!("shouldn't ask"),
@@ -2504,6 +2666,7 @@ mod tests {
             &b,
             &files,
             true,
+            false,
             false,
             |q, yes| {
                 asked.borrow_mut().push((q.to_string(), yes));
@@ -2525,6 +2688,7 @@ mod tests {
             &files,
             true,
             true,
+            false,
             |q, yes| {
                 assert!(yes);
                 assert!(q.contains("1 target"));
@@ -2540,7 +2704,7 @@ mod tests {
 
         // A bundle without a config has nothing to import.
         let empty = bundle(None, vec![], vec![], NOW);
-        let e = import_bundle(&empty, &files, true, true, |_, _| Ok(()), NOW).unwrap_err();
+        let e = import_bundle(&empty, &files, true, true, false, |_, _| Ok(()), NOW).unwrap_err();
         assert!(e.contains("no config"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
     }

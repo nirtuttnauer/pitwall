@@ -36,7 +36,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
 | `pitwall audit [--limit N]` | The local audit log (`audit.jsonl` beside `config.json`): every applied change from the CLI, the MCP server and the browser version, newest first. `N` defaults to 20 (`0` for all); `--json` is the entries |
 | `pitwall export [--out FILE]` | One JSON bundle of the local data: `config.json`, `history.jsonl` and `health.jsonl`. `--out` picks the file (default `pitwall-export-YYYY-MM-DD.json` here, `-` for stdout) and `--json` prints it instead |
-| `pitwall import FILE [--config]` | Merge a bundle back: history by id, health by target and time, pruned to the usual windows. `--config` also imports the bundle's config (validated, then asks; `--yes` to skip) |
+| `pitwall import FILE [--config] [--dry-run]` | Merge a bundle back: history by id, health by target and time, pruned to the usual windows. `--config` also imports the bundle's config (validated, then asks; `--yes` to skip). `--dry-run` does all of it read-only: no question, no write |
 | `pitwall log <job-id> [--lines N]` | The end of a job's log: live from the runner pod while it runs, from GitHub after |
 | `pitwall eta [owner/name] [--event E] [--brief]` | If you pushed now: when each job would get a runner, how long it runs, and when the push is done, with a quick-to-slow range. The repo defaults to the clone you're in |
 | `pitwall eta --install-hook` | Add a git pre-push hook to this clone that prints that estimate on every push (it never blocks one) |
@@ -119,6 +119,13 @@ A damaged bundle - bad JSON, another version, a history or health entry that isn
 history record without an id, a config that doesn't validate - is one readable error, and
 nothing is written. Writes are atomic (a temporary file, then a rename), and nothing is written
 until the whole bundle has been checked (and, for the config, agreed to).
+
+`--dry-run` does everything except write: it reads and checks the bundle, computes the same
+merged and pruned history and health (and validates the config with `--config`), and prints the
+same summary plus `Nothing written (--dry-run).`. No file changes, and `--config` asks nothing.
+`--json` adds `dryRun` (`true`, or `false` for a real import); a dry run's config is
+`{ "written": false, "wouldWrite": ... }`, and its text line says the config "would be written
+(--dry-run)" when it would be imported.
 
 ### How `eta` predicts a push
 
