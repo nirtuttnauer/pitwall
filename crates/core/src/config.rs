@@ -56,7 +56,7 @@ pub fn valid_label(l: &str) -> bool {
 }
 
 /// Every target well formed, or the first problem in words.
-pub fn validate(config: &Config) -> Result<(), String> {
+fn validate(config: &Config) -> Result<(), String> {
     for t in &config.targets {
         if t.name.trim().is_empty() || t.name.chars().count() > 40 {
             return Err("Each target needs a name of up to 40 characters.".into());
@@ -128,7 +128,7 @@ pub fn resolve(flag: Option<PathBuf>) -> PathBuf {
 }
 
 /// The desktop app's identifier (src-tauri/tauri.conf.json), which names its config folder.
-pub const APP_ID: &str = "dev.pitwall.desktop";
+const APP_ID: &str = "dev.pitwall.desktop";
 
 /// Where the desktop app keeps its config.json, so the terminal UI can read the same targets:
 /// ~/Library/Application Support/<id> on macOS, %APPDATA%\<id> on Windows,
