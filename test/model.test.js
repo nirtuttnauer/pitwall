@@ -487,6 +487,7 @@ test("the model summary matches the shared fixture", () => {
             .filter((b) => b.job || b.pod)
             .map((b) => ({
               job: b.job?.id ?? null,
+              name: b.job?.name ?? null,
               pod: b.pod?.name ?? null,
               since: b.since ?? null,
               repo: b.repo ?? null,

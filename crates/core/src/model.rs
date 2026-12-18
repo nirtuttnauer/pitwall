@@ -1776,6 +1776,10 @@ mod tests {
         assert_eq!(bays.len(), want_bays.len());
         for (b, w) in bays.iter().zip(want_bays) {
             assert_eq!(b.job.as_ref().map(|j| j.job.id), w["job"].as_u64());
+            assert_eq!(
+                b.job.as_ref().map(|j| j.job.name.as_str()),
+                w["name"].as_str()
+            );
             assert_eq!(b.pod.as_ref().map(|p| p.name.as_str()), w["pod"].as_str());
             assert_eq!(b.since, w["since"].as_i64());
             assert_eq!(b.repo.as_deref(), w["repo"].as_str());

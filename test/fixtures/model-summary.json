@@ -216,12 +216,14 @@
     "bays": [
       {
         "job": 3,
+        "name": "test",
         "pod": "r-1",
         "since": 1796990100000,
         "repo": "web"
       },
       {
         "job": null,
+        "name": null,
         "pod": "r-2",
         "since": 1796988600000,
         "repo": "web"
