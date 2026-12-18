@@ -454,7 +454,7 @@ test("the model summary matches the shared fixture", () => {
   const data = {
     targets: [t],
     repos: t.repos.map((r) => ({ ...r, targetIds: ["t1"] })),
-    jobs: {},
+    jobs: c.jobs,
     github: { ok: true, checkedAt: c.now },
   };
   const m = buildModel(data, c.now, c.windowMs);
@@ -467,6 +467,16 @@ test("the model summary matches the shared fixture", () => {
       targetSlots: m.targets.map((T) => T.slots),
       targetRunning: m.targets.map((T) => T.runningCount),
       activeRepos: m.activeRepos.length,
+      metrics: {
+        jobs: m.metrics.jobs,
+        failed: m.metrics.failed,
+        finished: m.metrics.finished,
+        passRate: m.metrics.passRate,
+        waitP50: m.metrics.waitP50,
+        waitP90: m.metrics.waitP90,
+        runP50: m.metrics.runP50,
+      },
+      queueStarts: m.targets.flatMap((T) => T.queue.map((q) => q.startsAt)),
     },
     c.expect,
   );

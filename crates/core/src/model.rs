@@ -785,9 +785,27 @@ mod tests {
         };
         let mut t = crate::poller::blank_target(&cfg, None);
         crate::poller::apply_snapshot(&mut t, "pi", &c["snapshot"], now).unwrap();
+        // The fixture's jobs are in the page's shape (ISO times): turn them into the core's.
+        let mut jobs = std::collections::BTreeMap::new();
+        if let Some(map) = c["jobs"].as_object() {
+            for (full, list) in map {
+                let mut out = Vec::new();
+                for j in list.as_array().into_iter().flatten() {
+                    let mut j = j.clone();
+                    for k in ["createdAt", "startedAt", "completedAt"] {
+                        if let Some(s) = j[k].as_str() {
+                            j[k] = serde_json::json!(crate::poller::parse_time(s));
+                        }
+                    }
+                    out.push(serde_json::from_value::<Job>(j).unwrap());
+                }
+                jobs.insert(full.clone(), out);
+            }
+        }
         let state = State {
             targets: vec![t.clone()],
             repos: t.repos.clone(),
+            jobs,
             ..State::default()
         };
         let m = build(&state, now, c["windowMs"].as_i64().unwrap(), &[]);
@@ -808,7 +826,34 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![e["targetRunning"][0].as_u64().unwrap() as usize]
         );
-        assert_eq!(m.active_repos.len(), 0);
+        assert_eq!(m.active_repos.len(), want("activeRepos"));
+        assert_eq!(
+            m.metrics.jobs,
+            e["metrics"]["jobs"].as_u64().unwrap() as usize
+        );
+        assert_eq!(
+            m.metrics.failed,
+            e["metrics"]["failed"].as_u64().unwrap() as usize
+        );
+        assert_eq!(m.metrics.pass_rate, e["metrics"]["passRate"].as_f64());
+        assert_eq!(m.metrics.wait_p50, e["metrics"]["waitP50"].as_f64());
+        assert_eq!(m.metrics.wait_p90, e["metrics"]["waitP90"].as_f64());
+        assert_eq!(m.metrics.run_p50, e["metrics"]["runP50"].as_f64());
+        let starts: Vec<f64> = m
+            .targets
+            .iter()
+            .flat_map(|t| t.queue.iter().map(|q| q.starts_at))
+            .collect();
+        let want_starts: Vec<f64> = e["queueStarts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect();
+        assert_eq!(starts.len(), want_starts.len());
+        for (a, b) in starts.iter().zip(&want_starts) {
+            assert!((a - b).abs() < 1e-6, "{a} vs {b}");
+        }
     }
 
     #[test]

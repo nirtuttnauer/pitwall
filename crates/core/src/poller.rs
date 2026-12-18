@@ -124,7 +124,7 @@ pub struct GithubState {
     pub paused_until: Option<i64>,
 }
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Step {
     pub name: String,
@@ -133,7 +133,7 @@ pub struct Step {
     pub ms: Option<i64>,
 }
 
-#[derive(Serialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: u64,

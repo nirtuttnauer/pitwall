@@ -1,9 +1,9 @@
 //! Who is behind a run: a person, a bot or an AI coding agent. A port of src/authors.js;
 //! keep the two lists in step.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthorKind {
     #[default]
@@ -31,7 +31,7 @@ impl AuthorKind {
     }
 }
 
-#[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Author {
     pub kind: AuthorKind,
     /// "Claude", "Dependabot", or the person's login.
