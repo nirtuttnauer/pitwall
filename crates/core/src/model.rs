@@ -1871,6 +1871,27 @@ mod tests {
             .map(|x| x.as_u64().unwrap())
             .collect();
         assert_eq!(queue_job, want_job);
+        let queue_info: Vec<(String, String)> = m
+            .targets
+            .iter()
+            .flat_map(|t| {
+                t.queue
+                    .iter()
+                    .map(|q| (q.job.job.name.clone(), q.job.job.status.clone()))
+            })
+            .collect();
+        let want_info: Vec<(String, String)> = e["queueInfo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| {
+                (
+                    x[0].as_str().unwrap().to_string(),
+                    x[1].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        assert_eq!(queue_info, want_info);
         let queue_since: Vec<Option<i64>> = m
             .targets
             .iter()

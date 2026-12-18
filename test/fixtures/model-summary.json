@@ -276,7 +276,8 @@
     "podUsage": [[[900, 1073741824], null, null], []],
     "podWhere": [[["web", "arc-web"], ["web", "arc-web"], ["web", "arc-web"]], []],
     "spanNames": ["test", "test", "test"],
-    "targetRepos": [[["acme", "web", "https://github.com/acme/web"]], []]
+    "targetRepos": [[["acme", "web", "https://github.com/acme/web"]], []],
+    "queueInfo": [["test", "queued"]]
   },
   "jobs": {
     "acme/web": [
