@@ -10,10 +10,10 @@
  * @property {number} id
  * @property {string} [name]
  * @property {string} [repo]
- * @property {string} [branch]
- * @property {string} [result]
- * @property {number} [started]
- * @property {number} [completed]
+ * @property {string | null} [branch]
+ * @property {string | null} [result]
+ * @property {number | null} [started]
+ * @property {number | null} [completed]
  * @property {[string, number][]} [steps]
  */
 
@@ -36,7 +36,7 @@
  * @typedef {Object} Ghost
  * @property {number} id
  * @property {number} ms
- * @property {string} branch
+ * @property {string | null} branch
  * @property {number} completed
  * @property {boolean} sameBranch
  * @property {[string, number][]} steps
@@ -79,7 +79,11 @@ const runTime = (r) => r.completed - r.started;
  * @returns {r is PassingRun}
  */
 const passed = (r) =>
-  r.result === "success" && !!r.started && r.completed !== undefined && r.completed > r.started && !!r.steps?.length;
+  r.result === "success" &&
+  !!r.started &&
+  typeof r.completed === "number" &&
+  r.completed > r.started &&
+  !!r.steps?.length;
 
 /**
  * The fastest passing run of `job` in history (repo and job name match), preferring runs on the

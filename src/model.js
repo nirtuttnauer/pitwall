@@ -17,9 +17,9 @@ import { bestRun } from "./ghost.js";
 /**
  * Who is behind a run (see authors.js).
  * @typedef {Object} Author
- * @property {AuthorKind} [kind]
+ * @property {AuthorKind} kind
  * @property {string} name
- * @property {string} [login]
+ * @property {string} login
  */
 
 /**
@@ -35,20 +35,21 @@ import { bestRun } from "./ghost.js";
  * @typedef {Object} RawJob
  * @property {number} id
  * @property {number} runId
+ * @property {string} url
  * @property {string} name
  * @property {string} status
  * @property {string | null} conclusion
  * @property {string} createdAt
  * @property {string | null} startedAt
  * @property {string | null} completedAt
- * @property {string} [branch]
+ * @property {string} branch
  * @property {string} [repo]
  * @property {string} [repoFull]
  * @property {string} [targetId]
  * @property {string} [runner]
  * @property {string} [workflow]
- * @property {string} [event]
- * @property {string} [title]
+ * @property {string} event
+ * @property {string} title
  * @property {number | null} [pr]
  * @property {Step[]} [steps]
  * @property {Author} [author]
@@ -65,10 +66,10 @@ import { bestRun } from "./ghost.js";
  * @property {number} id
  * @property {string} repo
  * @property {string} name
- * @property {string} [branch]
- * @property {string} [result]
- * @property {number} started
- * @property {number} completed
+ * @property {string | null} [branch]
+ * @property {string | null} [result]
+ * @property {number | null} [started]
+ * @property {number | null} [completed]
  * @property {[string, number][]} [steps]
  */
 
@@ -77,25 +78,29 @@ import { bestRun } from "./ghost.js";
  * @typedef {Object} Pod
  * @property {string} name
  * @property {string} [phase]
- * @property {string} [node]
+ * @property {string | null} [node]
  * @property {string} [repo]
- * @property {string} [startedAt]
+ * @property {string | null} [startedAt]
  */
 
 /**
- * The host's vitals; the model only reads the hostname (see Vitals in src/ui/types.ts).
- * @typedef {{ hostname?: string, [key: string]: unknown }} Vitals
+ * The host's vitals; the model reads the hostname and passes the rest to the page (see
+ * Vitals in src/ui/types.ts).
+ * @typedef {{ hostname?: string, load: number, cpus: number, tempMilliC?: number, memTotal?: number, memAvailable?: number, uptime?: number, throttled?: string | null, k3sRestarts?: number | null, disk?: [number, number] | null, swap?: [number, number] | null, freqKHz?: number | null }} Vitals
  */
 
 /**
  * A node as the poller sends it (see NodeInfo in src/ui/types.ts).
  * @typedef {Object} RawNode
  * @property {string} name
- * @property {boolean} [ready]
- * @property {boolean} [schedulable]
+ * @property {string} [arch]
+ * @property {boolean} ready
+ * @property {boolean} schedulable
  * @property {number} cpuM
+ * @property {number} mem
  * @property {number} [slotsFixed]
  * @property {boolean} [runner]
+ * @property {{ cpuM: number, mem: number, cpuSeries?: number[] } | null} [usage]
  */
 
 /**
@@ -114,8 +119,8 @@ import { bestRun } from "./ghost.js";
  * @property {Pod} [pod]
  * @property {string} [repo]
  * @property {boolean} [muted]
- * @property {number} [since]
- * @property {number} [expected]
+ * @property {number} since
+ * @property {number} expected
  * @property {import("./ghost.js").Ghost | null} [ghost]
  * @property {boolean} [starting]
  * @property {boolean} [stuck]
@@ -127,23 +132,32 @@ import { bestRun } from "./ghost.js";
  *   slots: number,
  *   occupants: Occupant[],
  *   vitals: Vitals | null,
- *   bays?: Bay[],
- *   busy?: number,
+ *   bays: Bay[],
+ *   busy: number,
  * }} Node
  */
 
 /**
  * A stretch of timeline: a job, or a runner pod holding a bay without one.
- * @typedef {Object} Span
- * @property {Job} [job]
+ * @typedef {Object} JobSpan
+ * @property {Job} job
+ * @property {number} start
+ * @property {number} end
+ * @property {undefined} [starting]
+ * @property {boolean} [muted]
+ */
+/**
+ * @typedef {Object} HoldSpan
+ * @property {undefined} [job]
  * @property {Pod} [pod]
  * @property {string} [repo]
  * @property {number} start
  * @property {number} end
- * @property {boolean} [starting]
+ * @property {true} starting
  * @property {boolean} [stuck]
  * @property {boolean} [muted]
  */
+/** @typedef {JobSpan | HoldSpan} Span */
 
 /**
  * A waiting job, the bay expected to take it and when.
@@ -164,9 +178,9 @@ import { bestRun } from "./ghost.js";
  * @property {number} runId
  * @property {string} repo
  * @property {string} repoFull
- * @property {string} [branch]
+ * @property {string} branch
  * @property {number | null} pr
- * @property {string} [title]
+ * @property {string} title
  * @property {Job[]} queued
  * @property {Job[]} running
  */
@@ -176,10 +190,10 @@ import { bestRun } from "./ghost.js";
  * @typedef {Object} Target
  * @property {string} id
  * @property {string} name
- * @property {string} [source]
- * @property {string} [label]
- * @property {string[]} [hosts]
- * @property {boolean} [ok]
+ * @property {"ssh" | "github"} [source]
+ * @property {string} label
+ * @property {string[]} hosts
+ * @property {boolean} ok
  * @property {string | null} [error]
  * @property {number} [checkedAt]
  * @property {number | null} [lastOkAt]
@@ -194,7 +208,7 @@ import { bestRun } from "./ghost.js";
 
 /**
  * A target with its view: nodes and bays, the queue and timeline lanes.
- * @typedef {Target & {
+ * @typedef {Omit<Target, "nodes"> & {
  *   nodes: Node[],
  *   waiting: Occupant[],
  *   queue: QueueItem[],
@@ -448,6 +462,8 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
     ...n,
     slots: nodeSlots(T, n),
     occupants: [],
+    bays: [],
+    busy: 0,
     vitals: T.vitals && (T.vitals.hostname === n.name || T.nodes.length === 1) ? T.vitals : null,
   }));
   /** @type {Map<string, Node>} */
@@ -480,7 +496,7 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
     );
     n.bays = Array.from({ length: Math.max(n.slots, n.occupants.length) }, (_, i) => {
       const o = n.occupants[i];
-      if (!o) return { idle: true, lastDone };
+      if (!o) return { idle: true, lastDone, since: NaN, expected: NaN };
       const since = t(o.job?.startedAt) || t(o.pod?.startedAt);
       // A runner with no job yet. Only data that is still fresh can say it's stuck.
       const starting = !o.job;
@@ -745,7 +761,7 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
       const k = `${r.repo.split("/")[1]}::${r.name}`;
       /** @type {HistoryRun[]} */ (passedBy.get(k) ?? passedBy.set(k, []).get(k)).push(r);
     }
-    const d = r.completed - r.started;
+    const d = (r.completed ?? 0) - (r.started ?? 0);
     if (r.started && d > 0 && (r.result === "success" || r.result === "failure")) note(r.repo.split("/")[1], r.name, d);
   }
   for (const j of all) {

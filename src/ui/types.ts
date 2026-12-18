@@ -72,7 +72,7 @@ export interface Pod {
 export interface Ghost {
   id: number;
   ms: number;
-  branch: string;
+  branch: string | null;
   completed: number;
   sameBranch: boolean;
   steps: [string, number][];
@@ -125,7 +125,7 @@ export interface NodeInfo {
   local?: boolean;
   ready: boolean;
   schedulable: boolean;
-  usage?: Usage;
+  usage?: Usage | null;
   vitals: Vitals | null;
   slots: number;
   busy: number;
@@ -179,13 +179,13 @@ export type Span = JobSpan | HoldSpan;
 export interface Target {
   id: string;
   name: string;
-  host?: string;
+  host?: string | null;
   hosts: string[];
   /** "github": plain self-hosted runners read from GitHub, with no cluster or SSH. */
   source?: "ssh" | "github";
   label: string;
   ok: boolean;
-  error?: string;
+  error?: string | null;
   checkedAt?: number;
   /** When it last answered with a snapshot. */
   lastOkAt?: number | null;
@@ -276,17 +276,17 @@ export interface RawState {
   targets: {
     id: string;
     name: string;
-    ok?: boolean;
-    error?: string | null;
+    ok: boolean;
+    error: string | null;
     checkedAt?: number;
     lastOkAt?: number | null;
     askedAt?: number | null;
     host?: string | null;
-    source?: string;
-    label?: string;
-    hosts?: string[];
+    source?: "ssh" | "github";
+    label: string;
+    hosts: string[];
     slotsPerNode?: number | null;
-    vitals?: unknown;
+    vitals?: Vitals | null;
     nodes: {
       name: string;
       cpuM: number;
@@ -303,7 +303,7 @@ export interface RawState {
       repo: string;
       phase: string;
       node?: string | null;
-      startedAt?: number | null;
+      startedAt?: string | null;
       usage?: { cpuM: number; mem: number; cpuSeries?: number[] } | null;
     }[];
     runnerCpuM: number;
