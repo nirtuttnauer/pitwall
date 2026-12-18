@@ -273,9 +273,43 @@ export interface GitHubState {
 export interface RawState {
   now: number;
   github: GitHubState;
-  targets: { id?: string; name: string; ok?: boolean; error?: string; checkedAt?: number; lastOkAt?: number | null }[];
+  targets: {
+    id: string;
+    name: string;
+    ok?: boolean;
+    error?: string | null;
+    checkedAt?: number;
+    lastOkAt?: number | null;
+    askedAt?: number | null;
+    host?: string | null;
+    source?: string;
+    label?: string;
+    hosts?: string[];
+    slotsPerNode?: number | null;
+    vitals?: unknown;
+    nodes: {
+      name: string;
+      cpuM: number;
+      mem: number;
+      ready: boolean;
+      control: boolean;
+      arch?: string;
+      schedulable: boolean;
+      usage?: { cpuM: number; mem: number } | null;
+    }[];
+    pods: {
+      name: string;
+      namespace: string;
+      repo: string;
+      phase: string;
+      node?: string | null;
+      startedAt?: number | null;
+      usage?: { cpuM: number; mem: number; cpuSeries?: number[] } | null;
+    }[];
+    runnerCpuM: number;
+  }[];
   jobs: Record<string, Job[]>;
-  repos: unknown[];
+  repos: { owner: string; name: string; url: string }[];
 }
 
 /** A GitHub repo that could get runners (registry.js). */

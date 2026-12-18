@@ -16,7 +16,7 @@
  * @typedef {Object} Target
  * @property {string} [id]
  * @property {string} [source]
- * @property {string} [host]
+ * @property {string | null} [host]
  * @property {string[]} [hosts]
  * @property {{ name: string, namespace: string }[]} [pods]
  */
