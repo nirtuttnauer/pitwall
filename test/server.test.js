@@ -121,6 +121,32 @@ test("the API answers only this machine's own page", async () => {
   assert.equal(await status("/api/history", { headers: { Origin: `http://localhost:${port}` } }), 200);
 });
 
+test("a day of Replay exports as one HTML file, and a bad day is refused", async () => {
+  const day = Date.now() - 86_400_000;
+  const res = await fetch(`${base}/api/replay/export?day=${day}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "text/html; charset=utf-8");
+  assert.match(
+    res.headers.get("content-disposition"),
+    /^attachment; filename="pitwall-replay-\d{4}-\d{2}-\d{2}\.html"$/,
+  );
+  const html = await res.text();
+  assert.match(html, /^<!doctype html>/i);
+  assert.match(html, /id="replay-data"/);
+  assert.match(html, /<title>Pitwall replay · /);
+
+  for (const query of ["", "?day=", "?day=abc", "?day=Infinity"]) {
+    const bad = await fetch(`${base}/api/replay/export${query}`);
+    assert.equal(bad.status, 400, query || "no day at all");
+    assert.match((await bad.json()).error, /day must be a finite moment/);
+  }
+
+  // The same Host rule as the rest of the API.
+  const port = new URL(base).port;
+  const other = await httpRequest(port, `/api/replay/export?day=${day}`, { headers: { Host: `evil.example:${port}` } });
+  assert.equal(other.status, 403);
+});
+
 test("/api/display answers this machine, and nobody else without the display token", async () => {
   const res = await fetch(`${base}/api/display`);
   assert.equal(res.status, 200);

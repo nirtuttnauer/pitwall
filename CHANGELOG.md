@@ -14,6 +14,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Export a replay.** The browser version serves a day of Replay as one self-contained HTML
+  file (`GET /api/replay/export?day=<epoch ms>`, downloaded as `pitwall-replay-YYYY-MM-DD.html`).
+  It carries the frames (one a minute), the summary (jobs, failures, the peak queue) and a small
+  vanilla-JS viewer with play/pause, a scrubber and a speed control; no server, script or
+  stylesheet is needed to open it. See `docs/replay-export.md`.
 - **Predict the queue with more bays.** `pitwall predict [--add-bays N] [--target <id>]`
   replays each target's queue with `N` extra free bays (0..64) and shows the waits before and
   after: wait p50/p90, when the last job starts and the queue is done, and a line per waiting

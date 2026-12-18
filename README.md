@@ -138,6 +138,10 @@ drains, and a red mark above the scrubber flags every failure (click one to jump
 hours are skipped, so a whole day plays in under a minute. `Space` plays and pauses, `←` `→`
 step a minute. In the browser version, **Copy link** shares the exact moment.
 
+**Export** a day as one HTML file with `GET /api/replay/export?day=<epoch ms>`: it opens
+anywhere, with no server, and plays back with a scrubber and speed control. See
+[docs/replay-export.md](docs/replay-export.md).
+
 ### And around the edges
 
 - **Menu bar**: `running · queued` at a glance, with a panel on click. Closing the window

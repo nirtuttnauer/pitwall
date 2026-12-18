@@ -27,10 +27,12 @@ import { parseLines, prune, toLines } from "./src/history.js";
 import { createHostRunners, STEP_MS } from "./src/hostrunner-local.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
 import { CONTENT_TYPE as METRICS_TYPE, prometheusText } from "./src/metrics.js";
+import { nodeSlots } from "./src/model.js";
 import { extraHosts, isOwnHost, isOwnOrigin } from "./src/origin.js";
 import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
 import { addableRepos, checkRepoChange, lineSplitter, REPO_CHANGE_TIMEOUT_MS, repoCommand } from "./src/registry.js";
+import { replayFileName, replayHtml } from "./src/replay-export.js";
 import { checksDisabled, newerRelease } from "./src/updates.js";
 
 /**
@@ -621,6 +623,34 @@ function sendDisplay(req, res, url) {
 }
 
 /**
+ * A day of history as one self-contained HTML file (src/replay-export.js), to keep or share.
+ * @param {Res} res
+ * @param {URL} url
+ */
+function replayExport(res, url) {
+  const raw = url.searchParams.get("day");
+  const day = Number(raw);
+  if (raw === null || raw.trim() === "" || !Number.isFinite(day))
+    return json(res, 400, { error: "day must be a finite moment in milliseconds, like ?day=1765400000000." });
+  const now = Date.now();
+  // In the demo, the demo's history and targets; otherwise what this server has seen.
+  const state = DEMO ? demoState(now) : poller.state;
+  const targets = state.targets.map((t) => ({
+    id: t.id,
+    name: t.name,
+    slots: t.nodes.reduce((n, node) => n + nodeSlots(t, node), 0),
+  }));
+  const body = replayHtml(DEMO ? demoHistory(now) : history, day, now, targets);
+  res.writeHead(200, {
+    ...SECURITY,
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Disposition": `attachment; filename="${replayFileName(day)}"`,
+    "Cache-Control": "no-store",
+  });
+  return res.end(body);
+}
+
+/**
  * Job log: text, last part only. The repo must be one a target serves.
  * @param {Res} res
  * @param {URL} url
@@ -882,6 +912,9 @@ const server = createServer(async (req, res) => {
   ];
   for (const [method, p, prefix, handler] of pluginRoutes)
     if ((prefix ? path.startsWith(p) : path === p) && (method === "*" || req.method === method)) return handler();
+
+  // A day of Replay as one HTML file, in the demo too (src/replay-export.js).
+  if (path === "/api/replay/export" && req.method === "GET") return replayExport(res, url);
 
   if (DEMO) {
     // The demo's answers, as rows: [path, method (null: any), status, kind, handler].
