@@ -508,6 +508,8 @@ test("the model summary matches the shared fixture", () => {
         runP50: r.runP50,
         waitP50: r.waitP50,
       })),
+      lastJob: m.activeRepos.map((r) => r.last?.id ?? null),
+      lastAt: m.activeRepos.map((r) => (Number.isFinite(r.lastAt) ? r.lastAt : null)),
     },
     c.expect,
   );

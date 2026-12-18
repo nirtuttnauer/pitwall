@@ -1086,6 +1086,20 @@ mod tests {
             assert_eq!(r.run_p50, w["runP50"].as_f64());
             assert_eq!(r.wait_p50, w["waitP50"].as_f64());
         }
+        for (r, (want_last, want_at)) in m.active_repos.iter().zip(
+            e["lastJob"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(e["lastAt"].as_array().unwrap()),
+        ) {
+            assert_eq!(
+                r.last.as_ref().map(|j| j.job.id),
+                want_last.as_u64(),
+                "last job"
+            );
+            assert_eq!(r.last_at, want_at.as_i64(), "lastAt");
+        }
     }
 
     #[test]

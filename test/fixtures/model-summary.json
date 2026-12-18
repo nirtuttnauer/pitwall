@@ -177,7 +177,9 @@
         []
       ]
     ],
-    "bayExpected": [420000, null]
+    "bayExpected": [420000, null],
+    "lastJob": [3],
+    "lastAt": [1796990280000]
   },
   "jobs": {
     "acme/web": [
