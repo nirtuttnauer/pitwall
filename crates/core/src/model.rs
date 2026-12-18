@@ -1550,6 +1550,18 @@ mod tests {
                 assert!((got - want).abs() < 1e-6, "{key}: {got} vs {want}");
             }
         }
+        let queue_since: Vec<Option<i64>> = m
+            .targets
+            .iter()
+            .flat_map(|t| t.queue.iter().map(|q| q.since))
+            .collect();
+        let want_since: Vec<Option<i64>> = e["queueSince"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_i64())
+            .collect();
+        assert_eq!(queue_since, want_since);
         let queue_run: Vec<f64> = m
             .targets
             .iter()

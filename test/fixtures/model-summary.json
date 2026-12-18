@@ -214,7 +214,8 @@
     "repoInfo": [["acme", "https://github.com/acme/web"]],
     "targetState": [[1796990400000, null]],
     "nodeFlags": [[[true, true], [false, true]]],
-    "bayOrder": [[["job:3", "free", "free"], ["pod:r-2", "free", "free"]]]
+    "bayOrder": [[["job:3", "free", "free"], ["pod:r-2", "free", "free"]]],
+    "queueSince": [1796990280000]
   },
   "jobs": {
     "acme/web": [
