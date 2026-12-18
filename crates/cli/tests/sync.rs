@@ -1,5 +1,5 @@
-//! `pitwall export` and `pitwall import` end to end: the real binary in a temp folder, with
-//! no cluster or GitHub behind it.
+//! `pitwall export`, `import` and `bundle inspect` end to end: the real binary in a temp
+//! folder, with no cluster or GitHub behind it.
 
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -538,4 +538,116 @@ fn encrypt_without_a_passphrase_source_is_one_readable_error() {
     .unwrap();
     let err = failed(&d, &["import", "bundle.json.age"]);
     assert!(err.contains("PITWALL_BUNDLE_PASSPHRASE"), "{err}");
+}
+
+// ---------- Inspecting a bundle ----------
+
+#[test]
+fn bundle_inspect_summarizes_and_writes_nothing() {
+    let d = dir("inspect");
+    let now = now_ms();
+    let bundle = json!({
+        "v": 1,
+        "at": now,
+        "config": config(),
+        "history": [
+            {"id": 1, "repo": "acme/app", "completed": now - 86_400_000},
+            {"id": 2, "repo": "acme/web", "completed": now - 1000},
+        ],
+        "health": [
+            {"t": now - 86_400_000, "target": "pi", "load": 0.5},
+            {"t": now - 1000, "target": "pi", "temp": 48},
+        ],
+    });
+    std::fs::write(d.join("bundle.json"), bundle.to_string()).unwrap();
+
+    // --json is the summary document, and nothing is written beside it.
+    let out = ok(&d, &["bundle", "inspect", "bundle.json", "--json"]);
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["v"], 1);
+    assert_eq!(
+        doc["config"]["targets"],
+        json!([{"id": "pi", "name": "Pi"}])
+    );
+    assert_eq!(doc["history"]["count"], 2);
+    assert_eq!(doc["history"]["repos"], 2);
+    assert_eq!(doc["health"]["count"], 2);
+    assert_eq!(doc["health"]["targets"], 1);
+    for f in ["config.json", "history.jsonl", "health.jsonl"] {
+        assert!(!d.join(f).exists(), "inspect wrote {f}");
+    }
+
+    // The text names the file and each part.
+    let out = ok(&d, &["bundle", "inspect", "bundle.json"]);
+    assert!(out.starts_with("bundle.json (v1, "), "{out}");
+    assert!(out.contains("Config: 1 target (pi \"Pi\")"), "{out}");
+    assert!(out.contains("History: 2 records, 2 repos, "), "{out}");
+    assert!(out.contains("Health: 2 samples, 1 target, "), "{out}");
+
+    // A missing or damaged file is one readable error.
+    let err = failed(&d, &["bundle", "inspect", "nope.json"]);
+    assert!(err.contains("nope.json"), "{err}");
+    std::fs::write(d.join("bad.json"), "{nope").unwrap();
+    let err = failed(&d, &["bundle", "inspect", "bad.json"]);
+    assert!(err.contains("isn't a Pitwall export"), "{err}");
+
+    // Encrypted: the same kind of bundle, sealed, reads with the passphrase.
+    std::fs::write(d.join("config.json"), config().to_string()).unwrap();
+    std::fs::write(
+        d.join("history.jsonl"),
+        format!(
+            "{}\n",
+            json!({"id": 1, "repo": "acme/app", "completed": now - 1000})
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        d.join("health.jsonl"),
+        format!("{}\n", json!({"t": now - 1000, "target": "pi"})),
+    )
+    .unwrap();
+    ok_env(
+        &d,
+        &["export", "--encrypt", "--out", "sealed.json.age"],
+        &passphrase(),
+    );
+    let out = ok_env(
+        &d,
+        &["bundle", "inspect", "sealed.json.age", "--json"],
+        &passphrase(),
+    );
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["history"]["count"], 1);
+    assert_eq!(doc["health"]["count"], 1);
+    // A wrong passphrase is the import's error, and nothing is written.
+    let before = std::fs::read_to_string(d.join("history.jsonl")).unwrap();
+    let err = failed_env(
+        &d,
+        &["bundle", "inspect", "sealed.json.age"],
+        &[("PITWALL_BUNDLE_PASSPHRASE", "not the passphrase")],
+    );
+    assert!(
+        err.contains("wrong passphrase, or the file is damaged"),
+        "{err}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.join("history.jsonl")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn the_demo_bundle_inspects() {
+    let d = dir("inspect-demo");
+    let out = ok(&d, &["--demo", "bundle", "inspect"]);
+    assert!(out.contains("Config: none"), "{out}");
+    assert!(out.contains("History: "), "{out}");
+    assert!(!out.contains("History: none"), "{out}");
+    // The demo bundle goes through a temporary file, not this folder.
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0);
+    // And --json is the same document as any other bundle's.
+    let out = ok(&d, &["--demo", "bundle", "inspect", "--json"]);
+    let doc: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(doc["config"], Value::Null);
+    assert!(doc["history"]["count"].as_u64().unwrap() > 0);
 }

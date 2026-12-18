@@ -40,6 +40,13 @@ Everything since 0.2.0. The first release published on GitHub.
   notices an encrypted bundle, decrypts it with the same source, and then merges it exactly
   as before (`--config` and `--dry-run` included); plain bundles are unchanged. A wrong
   passphrase or a damaged file is one readable error and changes nothing.
+- **Inspect a bundle before importing it.** `pitwall bundle inspect FILE` reads a bundle
+  exactly as `import` does (plain or age-encrypted, with the same validation) and prints what
+  it holds instead of merging it: its version and time, the config's targets, the history
+  records (count, distinct repos, oldest and newest) and the health samples (count, distinct
+  targets, oldest and newest) - a few lines, or `--json` for the document
+  `{ v, at, config, history, health }`. It writes nothing. With `--demo` and no file it
+  inspects the demo bundle.
 - **Wall layouts for the desk display.** `/api/display` takes `layout=fleet|wall|prs`:
   `fleet` is the summary it always served, `wall` is for a big screen (one line per target
   with its bays, queue, stuck runners and oldest wait, and `max` defaults to 12), and `prs`

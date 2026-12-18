@@ -555,6 +555,103 @@ pub fn import_summary(v: &Value) -> String {
     out
 }
 
+/// A bundle's summary: the file, its version and time, then what it holds - the config's
+/// targets, the history records (count, repos, oldest..newest) and the health samples.
+pub fn bundle(name: &str, v: &Value) -> String {
+    let mut out = String::new();
+    let at = match v["at"].as_str() {
+        Some(at) => format!(", {}", stamp(at)),
+        None => String::new(),
+    };
+    let _ = writeln!(out, "{name} (v{}{at})", n(&v["v"]));
+    match v["config"].as_object() {
+        None => out.push_str("Config: none\n"),
+        Some(cfg) => {
+            let targets = cfg["targets"].as_array().cloned().unwrap_or_default();
+            let mut line = format!(
+                "Config: {}",
+                plural(targets.len() as u64, "target", "targets")
+            );
+            if !targets.is_empty() {
+                let names: Vec<String> = targets
+                    .iter()
+                    .map(|t| format!("{} \"{}\"", s(&t["id"]), s(&t["name"])))
+                    .collect();
+                let _ = write!(line, " ({})", names.join(", "));
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+    out.push_str(&summary(
+        "History",
+        "record",
+        "records",
+        "repos",
+        &v["history"],
+    ));
+    out.push_str(&summary(
+        "Health",
+        "sample",
+        "samples",
+        "targets",
+        &v["health"],
+    ));
+    out
+}
+
+/// "History: 412 records, 3 repos, 2026-10-01 .. 2026-12-18", or "History: none".
+fn summary(what: &str, one: &str, many: &str, field: &str, v: &Value) -> String {
+    let count = n(&v["count"]);
+    if count == 0 {
+        return format!("{what}: none\n");
+    }
+    let mut line = format!(
+        "{what}: {}, {}",
+        plural(count, one, many),
+        plural(n(&v[field]), field.trim_end_matches('s'), field)
+    );
+    if let Some(span) = span(&v["oldest"], &v["newest"]) {
+        let _ = write!(line, ", {span}");
+    }
+    line.push('\n');
+    line
+}
+
+/// "1 target" or "2 targets".
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", thousands(n), if n == 1 { one } else { many })
+}
+
+/// 1204 as 1,204.
+fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// "2026-10-01 .. 2026-12-18", one date when both are the same day, or none.
+fn span(oldest: &Value, newest: &Value) -> Option<String> {
+    let day = |v: &Value| v.as_str().map(|t| t.chars().take(10).collect::<String>());
+    let (a, b) = (day(oldest)?, day(newest)?);
+    Some(if a == b { a } else { format!("{a} .. {b}") })
+}
+
+/// An ISO time as the CLI's usual stamp: 2026-12-18T02:41:00Z -> 2026-12-18 02:41.
+fn stamp(iso: &str) -> String {
+    iso.replace('T', " ")
+        .trim_end_matches('Z')
+        .chars()
+        .take(16)
+        .collect()
+}
+
 /// A fleet plan: each target, the repos to add (+) and remove (-), and how many stay.
 pub fn fleet_plan(v: &Value) -> String {
     if n(&v["add"]) == 0 && n(&v["remove"]) == 0 {

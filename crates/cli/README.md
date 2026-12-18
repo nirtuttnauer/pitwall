@@ -37,6 +37,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall audit [--limit N]` | The local audit log (`audit.jsonl` beside `config.json`): every applied change from the CLI, the MCP server and the browser version, newest first. `N` defaults to 20 (`0` for all); `--json` is the entries |
 | `pitwall export [--out FILE] [--encrypt]` | One JSON bundle of the local data: `config.json`, `history.jsonl` and `health.jsonl`. `--out` picks the file (default `pitwall-export-YYYY-MM-DD.json` here, `-` for stdout) and `--json` prints it instead. `--encrypt` seals it with a passphrase instead: age's binary format, `.json.age` by default |
 | `pitwall import FILE [--config] [--dry-run]` | Merge a bundle back: history by id, health by target and time, pruned to the usual windows. An encrypted bundle is decrypted first, with the same passphrase source. `--config` also imports the bundle's config (validated, then asks; `--yes` to skip). `--dry-run` does all of it read-only: no question, no write |
+| `pitwall bundle inspect FILE` | What a bundle holds, without importing it: version and time, the config's targets, history records (count, distinct repos, oldest and newest), health samples (count, distinct targets, oldest and newest). An encrypted bundle is decrypted the same way as `import`. `--json` is the summary document; nothing is written |
 | `pitwall log <job-id> [--lines N]` | The end of a job's log: live from the runner pod while it runs, from GitHub after |
 | `pitwall eta [owner/name] [--event E] [--brief]` | If you pushed now: when each job would get a runner, how long it runs, and when the push is done, with a quick-to-slow range. The repo defaults to the clone you're in |
 | `pitwall eta --install-hook` | Add a git pre-push hook to this clone that prints that estimate on every push (it never blocks one) |
@@ -136,6 +137,26 @@ same summary plus `Nothing written (--dry-run).`. No file changes, and `--config
 `--json` adds `dryRun` (`true`, or `false` for a real import); a dry run's config is
 `{ "written": false, "wouldWrite": ... }`, and its text line says the config "would be written
 (--dry-run)" when it would be imported.
+
+`pitwall bundle inspect FILE` reads a bundle exactly as `import` does - plain, or encrypted and
+decrypted with the same passphrase source - and prints what it holds instead of merging it:
+its version and time, the config's targets (`none` when there is no config), the history
+records (count, distinct repos, the oldest and newest `completed`-or-`created` time) and the
+health samples (count, distinct targets, the oldest and newest `t`):
+
+```console
+$ pitwall bundle inspect pitwall-export-2026-12-18.json
+pitwall-export-2026-12-18.json (v1, 2026-12-18 02:41)
+Config: 2 targets (pi "Pi", mini "Mac mini")
+History: 412 records, 3 repos, 2026-10-01 .. 2026-12-18
+Health: 1,204 samples, 1 target, 2026-12-11 .. 2026-12-18
+```
+
+Nothing is written, and a damaged bundle is the import's one readable error. `--json` is
+`{ v, at, config, history, health }`: `config` is `{ "targets": [{ "id", "name" }] }` or `null`,
+each of `history` and `health` has `count` and `oldest`/`newest` ISO times (plus `repos` or
+`targets`), and `at` is the bundle's time. With `--demo` and no file, it inspects the demo
+bundle.
 
 ### How `eta` predicts a push
 

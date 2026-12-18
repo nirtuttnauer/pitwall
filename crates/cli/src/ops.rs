@@ -1304,6 +1304,71 @@ pub fn parse_bundle(text: &str) -> Result<Value, String> {
     Ok(bundle)
 }
 
+/// What a bundle holds, as one document: its version and time, the config's targets, a
+/// summary of the history records (count, distinct repos, oldest and newest) and of the health
+/// samples (count, distinct targets, oldest and newest). It only reads the bundle it is given:
+/// nothing is written and nothing local is touched. Times are ISO 8601, or null when a record
+/// has none.
+pub fn inspect_bundle(bundle: &Value) -> Result<Value, String> {
+    check_bundle(bundle)?;
+    let config = match bundle.get("config").filter(|c| !c.is_null()) {
+        Some(value) => {
+            let cfg: Config = serde_json::from_value(value.clone())
+                .map_err(|e| format!("The export's config isn't a Pitwall config: {e}"))?;
+            let targets: Vec<Value> = cfg
+                .targets
+                .iter()
+                .map(|t| json!({ "id": t.id, "name": t.name }))
+                .collect();
+            json!({ "targets": targets })
+        }
+        None => Value::Null,
+    };
+    let (mut h_oldest, mut h_newest) = (None::<i64>, None::<i64>);
+    let history = bundle["history"].as_array().cloned().unwrap_or_default();
+    let mut repos = HashSet::new();
+    for r in &history {
+        if let Some(repo) = r.get("repo").and_then(Value::as_str) {
+            // GitHub names ignore case: the same repo in two spellings is one.
+            repos.insert(repo.to_lowercase());
+        }
+        extend_span(&mut h_oldest, &mut h_newest, history_at(r));
+    }
+    let (mut s_oldest, mut s_newest) = (None::<i64>, None::<i64>);
+    let health = bundle["health"].as_array().cloned().unwrap_or_default();
+    let mut targets = HashSet::new();
+    for sample in &health {
+        if let Some(target) = sample.get("target").and_then(Value::as_str) {
+            targets.insert(target.to_string());
+        }
+        extend_span(&mut s_oldest, &mut s_newest, ms(sample.get("t")));
+    }
+    Ok(json!({
+        "v": bundle["v"],
+        "at": ms(bundle.get("at")).map(iso),
+        "config": config,
+        "history": {
+            "count": history.len(),
+            "repos": repos.len(),
+            "oldest": h_oldest.map(iso),
+            "newest": h_newest.map(iso),
+        },
+        "health": {
+            "count": health.len(),
+            "targets": targets.len(),
+            "oldest": s_oldest.map(iso),
+            "newest": s_newest.map(iso),
+        },
+    }))
+}
+
+/// Grow the oldest..newest span with one more time, when there is one.
+fn extend_span(oldest: &mut Option<i64>, newest: &mut Option<i64>, t: Option<i64>) {
+    let Some(t) = t else { return };
+    *oldest = Some(oldest.map_or(t, |o| o.min(t)));
+    *newest = Some(newest.map_or(t, |n| n.max(t)));
+}
+
 // ---------- Team sync: encrypted bundles ----------
 
 /// The first line of every age file (the age spec's magic): how an encrypted bundle is
@@ -1394,12 +1459,15 @@ fn merge_health(mut local: Vec<Value>, imported: &[Value]) -> (Vec<Value>, usize
     (local, added, present)
 }
 
-/// A history record's time for the keep window: when it finished, else when it was created,
-/// else 0 - the same rule as src/history.js.
+/// A history record's time: when it finished, else when it was created. None when an old
+/// record has neither - the same rule as src/history.js.
+fn history_at(r: &Value) -> Option<i64> {
+    ms(r.get("completed")).or_else(|| ms(r.get("created")))
+}
+
+/// The same for the keep window, where no time counts as 0 (and so is pruned).
 fn history_time(r: &Value) -> i64 {
-    ms(r.get("completed"))
-        .or_else(|| ms(r.get("created")))
-        .unwrap_or(0)
+    history_at(r).unwrap_or(0)
 }
 
 fn prune_history(records: Vec<Value>, now: i64) -> Vec<Value> {
@@ -2361,6 +2429,15 @@ mod tests {
                              "slotsPerNode": null, "enabled": true }]})
     }
 
+    fn two_targets() -> Value {
+        json!({"targets": [
+            { "id": "pi", "name": "Pi", "hosts": ["tuttnpi"], "label": "pi-k3s",
+              "slotsPerNode": null, "enabled": true },
+            { "id": "mini", "name": "Mac mini", "hosts": ["mac-mini"], "label": "mac",
+              "slotsPerNode": null, "enabled": true },
+        ]})
+    }
+
     #[test]
     fn an_export_without_files_is_empty() {
         let dir = sync_dir("empty");
@@ -2795,5 +2872,158 @@ mod tests {
         let e = import_bundle(&empty, &files, true, true, false, |_, _| Ok(()), NOW).unwrap_err();
         assert!(e.contains("no config"), "{e}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_bundle_inspects_what_it_holds() {
+        let b = bundle(
+            Some(two_targets()),
+            vec![
+                json!({"id": 1, "repo": "acme/app", "completed": NOW - 90_000}),
+                json!({"id": 2, "repo": "acme/app", "created": NOW - 10_000}),
+                json!({"id": 3, "repo": "Acme/Web", "completed": NOW - 50_000}),
+                json!({"id": 4, "repo": "acme/web", "completed": NOW - 60_000}),
+                // An old record with no time still counts, but not in the dates.
+                json!({"id": 5, "repo": "acme/app"}),
+            ],
+            vec![
+                json!({"t": NOW - 60_000, "target": "pi"}),
+                json!({"t": NOW - 120_000, "target": "pi"}),
+                json!({"t": NOW - 30_000, "target": "mini"}),
+            ],
+            NOW,
+        );
+        let doc = inspect_bundle(&b).unwrap();
+        // The document agents depend on: exactly these keys.
+        let mut want = keys(&doc);
+        want.sort_unstable();
+        assert_eq!(want, ["at", "config", "health", "history", "v"]);
+        assert_eq!(doc["v"], 1);
+        assert_eq!(doc["at"], iso(NOW));
+        assert_eq!(
+            doc["config"],
+            json!({"targets": [
+                {"id": "pi", "name": "Pi"},
+                {"id": "mini", "name": "Mac mini"},
+            ]})
+        );
+        assert_eq!(
+            doc["history"],
+            json!({"count": 5, "repos": 2, "oldest": iso(NOW - 90_000), "newest": iso(NOW - 10_000)})
+        );
+        assert_eq!(
+            doc["health"],
+            json!({"count": 3, "targets": 2, "oldest": iso(NOW - 120_000),
+                   "newest": iso(NOW - 30_000)})
+        );
+    }
+
+    #[test]
+    fn an_inspected_bundle_reads_as_a_few_lines() {
+        let b = bundle(
+            Some(two_targets()),
+            vec![
+                json!({"id": 1, "repo": "acme/app", "completed": NOW - 30 * 86_400_000}),
+                json!({"id": 2, "repo": "acme/web", "completed": NOW}),
+            ],
+            vec![
+                json!({"t": NOW - 7 * 86_400_000, "target": "pi"}),
+                json!({"t": NOW, "target": "pi"}),
+            ],
+            NOW,
+        );
+        let doc = inspect_bundle(&b).unwrap();
+        assert_eq!(
+            crate::text::bundle("bundle.json", &doc),
+            "bundle.json (v1, 2026-12-08 21:05)\n\
+             Config: 2 targets (pi \"Pi\", mini \"Mac mini\")\n\
+             History: 2 records, 2 repos, 2026-11-08 .. 2026-12-08\n\
+             Health: 2 samples, 1 target, 2026-12-01 .. 2026-12-08\n"
+        );
+    }
+
+    #[test]
+    fn an_empty_bundle_inspects_as_none() {
+        let doc = inspect_bundle(&bundle(None, vec![], vec![], NOW)).unwrap();
+        assert!(doc["config"].is_null());
+        assert_eq!(
+            doc["history"],
+            json!({"count": 0, "repos": 0, "oldest": null, "newest": null})
+        );
+        assert_eq!(
+            doc["health"],
+            json!({"count": 0, "targets": 0, "oldest": null, "newest": null})
+        );
+        assert_eq!(
+            crate::text::bundle("empty.json", &doc),
+            "empty.json (v1, 2026-12-08 21:05)\nConfig: none\nHistory: none\nHealth: none\n"
+        );
+        // A bundle with no time still inspects: the header just has the version.
+        let doc = inspect_bundle(&json!({"v": 1, "history": [], "health": []})).unwrap();
+        assert!(doc["at"].is_null());
+        assert_eq!(
+            crate::text::bundle("old.json", &doc),
+            "old.json (v1)\nConfig: none\nHistory: none\nHealth: none\n"
+        );
+        // A config with no targets still reads as a config.
+        let doc =
+            inspect_bundle(&bundle(Some(json!({"targets": []})), vec![], vec![], NOW)).unwrap();
+        assert_eq!(doc["config"], json!({"targets": []}));
+        assert!(crate::text::bundle("x.json", &doc).contains("Config: 0 targets\n"));
+    }
+
+    #[test]
+    fn an_encrypted_bundle_inspects_the_same() {
+        let b = bundle(
+            Some(a_config()),
+            vec![json!({"id": 1, "repo": "acme/app", "completed": NOW})],
+            vec![json!({"t": NOW, "target": "pi"})],
+            NOW,
+        );
+        let text = serde_json::to_string_pretty(&b).unwrap();
+        let sealed = encrypt_bundle(&text, "a test passphrase").unwrap();
+        let opened = decrypt_bundle(&sealed, "a test passphrase").unwrap();
+        let doc = inspect_bundle(&parse_bundle(&opened).unwrap()).unwrap();
+        assert_eq!(
+            doc["config"],
+            json!({"targets": [{"id": "pi", "name": "Pi"}]})
+        );
+        assert_eq!(doc["history"]["count"], 1);
+        assert_eq!(doc["health"]["count"], 1);
+        // A wrong passphrase is the import's one error, and nothing is inspected.
+        let e = decrypt_bundle(&sealed, "another passphrase").unwrap_err();
+        assert!(e.contains("wrong passphrase"), "{e}");
+    }
+
+    #[test]
+    fn a_damaged_bundle_cannot_be_inspected() {
+        for (b, why) in [
+            (json!({"v": 2, "history": [], "health": []}), "version 2"),
+            (
+                json!({"v": 1, "history": {}, "health": []}),
+                "\"history\" should be a list",
+            ),
+            (
+                json!({"v": 1, "history": [1], "health": []}),
+                "isn't an object",
+            ),
+            (
+                json!({"v": 1, "history": [{"repo": "a"}], "health": []}),
+                "has no id",
+            ),
+            (
+                json!({"v": 1, "history": [], "health": [{"t": 1}]}),
+                "needs a target and a time",
+            ),
+            (
+                json!({"v": 1, "history": [], "health": [],
+                       "config": {"targets": [{"id": "x", "name": "", "hosts": [],
+                                              "label": "", "enabled": true}]}}),
+                "config isn't valid",
+            ),
+        ] {
+            let e = inspect_bundle(&b).unwrap_err();
+            assert!(e.contains(why), "{why}: {e}");
+        }
     }
 }

@@ -17,7 +17,7 @@ use ops::{Change, Pitwall};
 use pitwall_core::{config, format, now_ms};
 use serde_json::Value;
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Write text to stdout, treating a closed pipe (`| head`, a reader that went away) as done:
 /// there is no one left to report to. Other write errors come back for the caller to report.
@@ -121,6 +121,9 @@ TEAM SYNC
                             first, with the same passphrase source
       --config              also import the bundle's config (asks first; --yes to skip)
       --dry-run             show what it would do and write nothing (asks nothing)
+  bundle inspect <file>     What a bundle holds - its version and time, the config's targets,
+                            history and health counts and dates - read only, nothing written
+                            (--json is the summary document)
 
 AGENTS
   mcp                       Run as an MCP server on stdio (read-only)
@@ -381,6 +384,21 @@ fn sync_export(args: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// A bundle file's document, exactly as `import` reads it: plain JSON text, or an age file
+/// decrypted with $PITWALL_BUNDLE_PASSPHRASE (else a prompt), then the same checks.
+fn read_bundle(file: &Path) -> Result<Value, String> {
+    let bytes = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    // Auto-detect: age's header means encrypted; anything else is read as plain JSON text.
+    let text = if ops::is_encrypted(&bytes) {
+        let passphrase = bundle_passphrase(&file.display().to_string())?;
+        ops::decrypt_bundle(&bytes, &passphrase).map_err(|e| format!("{}: {e}", file.display()))?
+    } else {
+        String::from_utf8(bytes)
+            .map_err(|_| format!("{}: isn't a Pitwall export (not JSON text)", file.display()))?
+    };
+    ops::parse_bundle(&text)
+}
+
 /// `pitwall import`: merge a bundle back into the local files, decrypting an encrypted one.
 fn sync_import(args: &Args) -> Result<(), String> {
     if args.demo {
@@ -395,16 +413,7 @@ fn sync_import(args: &Args) -> Result<(), String> {
         .command
         .get(1)
         .ok_or("import needs a bundle file: pitwall import <file>")?;
-    let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-    // Auto-detect: age's header means encrypted; anything else is read as plain JSON text.
-    let text = if ops::is_encrypted(&bytes) {
-        let passphrase = bundle_passphrase(file)?;
-        ops::decrypt_bundle(&bytes, &passphrase).map_err(|e| format!("{file}: {e}"))?
-    } else {
-        String::from_utf8(bytes)
-            .map_err(|_| format!("{file}: isn't a Pitwall export (not JSON text)"))?
-    };
-    let bundle = ops::parse_bundle(&text)?;
+    let bundle = read_bundle(Path::new(file))?;
     let files = ops::SyncFiles::resolve(args.config.clone(), args.history.clone());
     let summary = ops::import_bundle(
         &bundle,
@@ -424,6 +433,51 @@ fn sync_import(args: &Args) -> Result<(), String> {
         say(&text::import_summary(&summary))?;
     }
     Ok(())
+}
+
+/// `pitwall bundle ...`: the subcommands that only read a bundle.
+fn bundle_command(args: &Args) -> Result<(), String> {
+    match args.command.get(1).map(String::as_str) {
+        Some("inspect") => bundle_inspect(args),
+        Some(other) => Err(format!(
+            "Unknown bundle command {other:?}: use `bundle inspect <file>`."
+        )),
+        None => Err("bundle inspect <file>: what a bundle holds, without importing it".into()),
+    }
+}
+
+/// `pitwall bundle inspect FILE`: what a bundle holds, read-only. An encrypted bundle is read
+/// exactly as `import` reads it. With --demo and no file, the demo bundle goes to a temporary
+/// file first, so the same path is read, and is removed after.
+fn bundle_inspect(args: &Args) -> Result<(), String> {
+    match args.command.get(2) {
+        Some(file) => show_bundle(Path::new(file), args.json),
+        None if args.demo => {
+            let path = std::env::temp_dir()
+                .join(format!("pitwall-demo-bundle-{}.json", std::process::id()));
+            let mut text = serde_json::to_string_pretty(&ops::demo_export(now_ms()))
+                .map_err(|e| e.to_string())?;
+            text.push('\n');
+            ops::write_atomic(&path, &text)?;
+            let shown = show_bundle(&path, args.json);
+            let _ = std::fs::remove_file(&path);
+            shown
+        }
+        None => Err("bundle inspect needs a bundle file: pitwall bundle inspect <file>".into()),
+    }
+}
+
+/// Print one bundle file's summary: the document as JSON, or the few text lines.
+fn show_bundle(file: &Path, json: bool) -> Result<(), String> {
+    let doc = ops::inspect_bundle(&read_bundle(file)?)?;
+    if json {
+        say(&format!(
+            "{}\n",
+            serde_json::to_string_pretty(&doc).expect("JSON serializes")
+        ))
+    } else {
+        say(&text::bundle(&file.display().to_string(), &doc))
+    }
 }
 
 fn run(args: Args) -> Result<(), String> {
@@ -447,6 +501,7 @@ fn run(args: Args) -> Result<(), String> {
         "audit" => return show_audit(&args),
         "export" => return sync_export(&args),
         "import" => return sync_import(&args),
+        "bundle" => return bundle_command(&args),
         "eta" if args.install_hook => return install_hook(),
         "host-runner" if args.demo => {
             return Err("This is the demo: nothing runs on this machine.".into())
@@ -753,6 +808,9 @@ mod tests {
         let a = parse("export --encrypt --out bundle.json.age");
         assert!(a.encrypt);
         assert_eq!(a.out.unwrap(), PathBuf::from("bundle.json.age"));
+        let a = parse("bundle inspect bundle.json --json");
+        assert_eq!(a.command, ["bundle", "inspect", "bundle.json"]);
+        assert!(a.json);
     }
 
     #[test]
