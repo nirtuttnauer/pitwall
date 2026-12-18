@@ -12,14 +12,14 @@ const MIN = 60_000;
  * @property {number} id
  * @property {string} repo
  * @property {string} name
- * @property {number} [created]
- * @property {number} [started]
- * @property {number} [completed]
- * @property {string} [result]
- * @property {string} [branch]
- * @property {string} [sha]
+ * @property {number | null} [created]
+ * @property {number | null} [started]
+ * @property {number | null} [completed]
+ * @property {string | null} [result]
+ * @property {string | null} [branch]
+ * @property {string | null} [sha]
  * @property {string} [target]
- * @property {string} [failed]
+ * @property {string | null} [failed]
  */
 
 /**
@@ -116,7 +116,7 @@ export const SPEEDS = [
 ];
 
 /** The kind a finished record is drawn as (the same words the live screens use). */
-/** @param {string | undefined} result @returns {"success" | "failure" | "skipped" | "cancelled"} */
+/** @param {string | null | undefined} result @returns {"success" | "failure" | "skipped" | "cancelled"} */
 export function resultKind(result) {
   if (result === "success") return "success";
   if (result === "failure" || result === "timed_out" || result === "startup_failure") return "failure";
@@ -125,7 +125,12 @@ export function resultKind(result) {
 }
 
 /** @param {HistoryLine} r @returns {boolean} */
-const usable = (r) => r.created !== undefined && r.completed !== undefined && r.completed >= r.created;
+const usable = (r) =>
+  typeof r.created === "number" &&
+  Number.isFinite(r.created) &&
+  typeof r.completed === "number" &&
+  Number.isFinite(r.completed) &&
+  r.completed >= r.created;
 
 /**
  * The days that have something to replay, newest first: [{ day, jobs, failed }]. `day` is
@@ -179,7 +184,7 @@ export function buildReplay(history, from, to, targets = [], buckets = 240) {
       id: r.id,
       repo: r.repo,
       name: r.name,
-      branch: r.branch,
+      branch: r.branch ?? undefined,
       sha: r.sha ?? null,
       target: r.target ?? (targets.length === 1 ? targets[0].id : "unknown"),
       kind: resultKind(r.result),

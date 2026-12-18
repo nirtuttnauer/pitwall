@@ -104,14 +104,8 @@ export const replayDays = rewind.replayDays as (
   now: number,
   max?: number,
 ) => { day: number; jobs: number; failed: number }[];
-export const replayDay = rewind.replayDay as unknown as (
-  history: HistoryRecord[],
-  day: number,
-  now: number,
-  targets?: { id: string; name: string; slots: number }[],
-) => ReplayData;
 export { healthLines, healthSince, parseHealth, pruneHealth } from "../health.js";
-export { advance, firstMoment, frameAt } from "../replay.js";
+export { advance, firstMoment, frameAt, replayDay } from "../replay.js";
 
 export const dayStart = rewind.dayStart as (t: number) => number;
 export const replayHash = rewind.replayHash as (t: number) => string;
