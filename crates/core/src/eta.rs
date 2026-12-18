@@ -182,7 +182,7 @@ fn find_repo(data: &State, repo: &str) -> Result<String, String> {
         .iter()
         .filter(|f| {
             let f = f.to_lowercase();
-            f == want || f.split('/').nth(1) == Some(want.as_str())
+            f == want || f.rsplit('/').next() == Some(want.as_str())
         })
         .collect();
     match hits.as_slice() {

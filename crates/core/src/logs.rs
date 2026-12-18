@@ -23,7 +23,7 @@ pub fn fetch(state: &State, j: &JobView) -> Result<String, String> {
     let raw = match runner_pod(state, j) {
         Some((hosts, ns, name)) => ssh::live_log(&hosts, &ns, &name)?,
         None => {
-            let (owner, repo) = j.repo_full.split_once('/').unwrap_or(("", ""));
+            let (owner, repo) = j.repo_full.rsplit_once('/').unwrap_or(("", ""));
             gh::job_log(owner, repo, j.job.id)?
         }
     };

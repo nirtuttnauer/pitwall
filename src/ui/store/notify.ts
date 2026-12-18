@@ -103,7 +103,7 @@ export function notifyFinished(data: RawState) {
   const quiet = new Set<number>();
   if (state.followed) {
     const all = Object.entries(data.jobs).flatMap(([full, jobs]) =>
-      jobs.map((j) => ({ ...j, repoFull: full, repo: full.split("/")[1], kind: kind(j) }) as Job),
+      jobs.map((j) => ({ ...j, repoFull: full, repo: full.split("/").at(-1) ?? full, kind: kind(j) }) as Job),
     );
     const followed = groupChanges(all).find((c) => c.key === state.followed);
     const run = followed?.runs[0];
@@ -153,7 +153,7 @@ export function notifyFinished(data: RawState) {
       };
       const why = k === "failure" ? failureReasons([...state.history, record], state.health).get(j.id) : undefined;
       notify(
-        `${k === "success" ? "Passed" : "Failed"}: ${full.split("/")[1]} · ${j.name}`,
+        `${k === "success" ? "Passed" : "Failed"}: ${full.split("/").at(-1)} · ${j.name}`,
         k === "failure" && failedAt
           ? `Failed at ${failedAt}${why ? ` (${REASON_LABEL[why]})` : ""} · ${j.branch}`
           : `${j.branch} · ran ${dur(runMs(j))}`,

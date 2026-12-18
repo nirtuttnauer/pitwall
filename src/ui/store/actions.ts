@@ -120,7 +120,7 @@ export function latestJob(repoFull: string, name: string, failedOnly = false): J
   const j = (state.data?.jobs[repoFull] ?? []).find(
     (x) => x.name === name && x.startedAt && x.completedAt && (!failedOnly || kind(x) === "failure"),
   );
-  return j ? ({ ...j, repoFull, repo: repoFull.split("/")[1], kind: kind(j) } as Job) : null;
+  return j ? ({ ...j, repoFull, repo: repoFull.split("/").at(-1) ?? repoFull, kind: kind(j) } as Job) : null;
 }
 
 /** Open a link in the default browser; inside the app a plain link would load in the window. */

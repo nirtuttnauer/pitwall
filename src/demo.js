@@ -244,7 +244,7 @@ export function demoState(now) {
 
   const repos = REPOS.map((full) => ({
     owner: "acme",
-    name: full.split("/")[1],
+    name: full.split("/").at(-1),
     url: `https://github.com/${full}`,
     targetIds: ["demo"],
   }));

@@ -7,7 +7,7 @@
 // or plain self-hosted runners (no Kubernetes), read from GitHub's runner list for the repos named:
 //   { id, name, source: "github", repos: ["owner/name"], label, slotsPerNode, enabled }
 // or GitLab project, group and instance runners, read from a GitLab instance (gitlab.com unless host says otherwise):
-//   { id, name, source: "gitlab", host: "https://gitlab.com", repos: ["group/project"], group: "platform/team", instance: true, label, slotsPerNode, enabled }
+//   { id, name, source: "gitlab", host: "https://gitlab.com", repos: ["group/subgroup/project"], group: "platform/team", instance: true, label, slotsPerNode, enabled }
 
 // SSH destinations: alias, host name or user@host. Never starts with "-", so it can't be read as an ssh option.
 const HOST = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
@@ -18,8 +18,8 @@ const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const SLUG = "[A-Za-z0-9_][A-Za-z0-9._-]{0,99}";
 const SLUG_RE = new RegExp(`^${SLUG}$`);
 const REPO_RE = new RegExp(`^${SLUG}/${SLUG}$`);
-// One segment of a GitLab group path. Checked character by character, because a regex `$`
-// also matches before a trailing newline and that must not pass.
+// One segment of a GitLab group or project path. Checked character by character, because a
+// regex `$` also matches before a trailing newline and that must not pass.
 /**
  * @param {string} s
  * @returns {boolean}
@@ -73,6 +73,18 @@ export const isValidRepo = (r) => typeof r === "string" && REPO_RE.test(r) && !r
 export const isValidGitLabGroup = (g) => {
   if (typeof g !== "string") return false;
   const parts = g.split("/");
+  return parts.length <= 5 && parts.every(isGroupSegment);
+};
+
+/**
+ * A GitLab project path, like a group path: 1-5 segments (group/subgroup/project), each a
+ * slug, joined by "/". A GitHub repo stays owner/name (isValidRepo).
+ * @param {unknown} r
+ * @returns {r is string}
+ */
+export const isValidGitLabProject = (r) => {
+  if (typeof r !== "string") return false;
+  const parts = r.split("/");
   return parts.length <= 5 && parts.every(isGroupSegment);
 };
 
@@ -133,8 +145,8 @@ export function validateConfig(input) {
       source === "ssh"
         ? []
         : [...new Set(list(t.repos).map((r) => (source === "github" ? r.replace(/^https:\/\/github\.com\//, "") : r)))];
-    // GitLab subgroups are not supported as projects yet: owner/name is the project path.
-    // A GitLab group, though, may be a subgroup path.
+    // A GitLab project is a full path (group/subgroup/project); a GitHub repo is owner/name.
+    // A GitLab group, too, may be a subgroup path.
     const host =
       source === "gitlab"
         ? String(t.host ?? "")
@@ -171,9 +183,9 @@ export function validateConfig(input) {
             ? "Add at least one repo, a group or instance runners."
             : "Add at least one repo, like octo-org/app.";
       else if (repos.length > MAX_REPOS) errors[`${i}.repos`] = `Up to ${MAX_REPOS} repos.`;
-      else if (!repos.every(isValidRepo))
+      else if (!repos.every(source === "gitlab" ? isValidGitLabProject : isValidRepo))
         errors[`${i}.repos`] =
-          `Use owner/name, like ${source === "gitlab" ? "group/project" : "octo-org/app"}, separated by commas.`;
+          `Use ${source === "gitlab" ? "a GitLab project path like group/project, up to 5 parts" : "owner/name, like octo-org/app"}, separated by commas.`;
       if (source === "gitlab") {
         if (group && !isValidGitLabGroup(group))
           errors[`${i}.group`] = "Use a group path like platform or platform/team, up to 5 parts.";

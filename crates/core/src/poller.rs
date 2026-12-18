@@ -411,16 +411,20 @@ pub(crate) fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>
         let base = t.gitlab_host().trim_end_matches('/');
         t.repos
             .iter()
-            .filter_map(|r| r.split_once('/'))
-            .map(|(owner, name)| Repo {
-                owner: owner.into(),
-                name: name.into(),
-                url: if t.is_gitlab() {
-                    format!("{base}/{owner}/{name}")
-                } else {
-                    format!("https://github.com/{owner}/{name}")
-                },
-                target_ids: vec![],
+            .map(|r| {
+                // A GitHub repo is owner/name; a GitLab project may be group/subgroup/project.
+                // The owner is every segment but the last, so full() stays the path GitLab knows.
+                let (owner, name) = r.rsplit_once('/').unwrap_or(("", r.as_str()));
+                Repo {
+                    owner: owner.into(),
+                    name: name.into(),
+                    url: if t.is_gitlab() {
+                        format!("{base}/{r}")
+                    } else {
+                        format!("https://github.com/{r}")
+                    },
+                    target_ids: vec![],
+                }
             })
             .collect()
     };
@@ -2519,6 +2523,71 @@ printf '%s' '{"ars":{"items":[]},"nodes":{"items":[]},"pods":{"items":[]}}'
         );
         assert!(
             seen[1].to_lowercase().contains("private-token: gl-token"),
+            "{}",
+            seen[1]
+        );
+    }
+
+    #[test]
+    fn gitlab_subgroup_project_is_one_path() {
+        let full = "group/sub/project";
+        let (base, server) = serve(vec![
+            (
+                200,
+                vec![],
+                json!([{"id": 1, "description": "nested-1", "online": true}]).to_string(),
+            ),
+            (
+                200,
+                vec![],
+                json!([gitlab_job(
+                    1,
+                    json!({"project": {"path_with_namespace": full}})
+                )])
+                .to_string(),
+            ),
+            (200, vec![], "[]".into()),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &[full]),
+            "gl-token",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok);
+            assert_eq!(t.error, None);
+            assert_eq!(
+                t.nodes.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+                ["nested-1"],
+                "the nested project's runners are the target's nodes"
+            );
+            let r = &state.repos[0];
+            assert_eq!(
+                (r.owner.as_str(), r.name.as_str(), r.full()),
+                ("group/sub", "project", full.to_string()),
+                "owner is every segment but the last, so the full path is unchanged"
+            );
+            assert_eq!(r.url, format!("{base}/{full}"));
+            let js = &state.jobs[full];
+            assert_eq!(js.len(), 1);
+            assert_eq!(
+                crate::model::views(full, js)[0].repo,
+                "project",
+                "the short name is the last segment"
+            );
+        }
+        let seen = server.join().unwrap();
+        assert!(
+            seen[0].starts_with("GET /api/v4/projects/group%2Fsub%2Fproject/runners?per_page=100 "),
+            "the whole path is one encoded segment: {}",
+            seen[0]
+        );
+        assert!(
+            seen[1].starts_with("GET /api/v4/projects/group%2Fsub%2Fproject/jobs?per_page=100 "),
             "{}",
             seen[1]
         );

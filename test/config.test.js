@@ -4,6 +4,7 @@ import {
   isSlug,
   isValidGitLabGroup,
   isValidGitLabHost,
+  isValidGitLabProject,
   isValidHost,
   isValidRepo,
   newTarget,
@@ -154,11 +155,25 @@ test("GitLab runners: group/project repos, an optional https host, no SSH hosts"
   const errs = (repos) =>
     validateConfig({ targets: [{ name: "x", label: "l", source: "gitlab", repos }] }).errors["0.repos"];
   assert.ok(errs([]));
-  assert.ok(errs(["group"]));
-  // GitLab subgroups are not supported as projects yet: one slash, group/project.
-  assert.ok(errs(["group/sub/project"]));
+  // A project path is 1-5 segments: group/project and group/subgroup/project both work.
+  assert.deepEqual(errs(["group"]), undefined);
+  assert.deepEqual(errs(["group/sub/project"]), undefined);
+  assert.deepEqual(errs(["a/b/c/d/e"]), undefined);
+  for (const bad of ["a/b/c/d/e/f", "-a/project", "group/", "group//project", "/group/project"])
+    assert.ok(errs([bad]), bad);
   assert.ok(errs(["group/app; rm -rf /"]));
   assert.ok(errs(Array.from({ length: 51 }, (_, i) => `g/p${i}`)));
+  // The same rule as a group path, one segment at a time.
+  for (const ok of ["group", "group/sub/project", "a/b/c/d/e", "_x", "Group.Name-1"])
+    assert.ok(isValidGitLabProject(ok), ok);
+  for (const bad of ["a/b/c/d/e/f", "-a/b", "a/", "a//b", "a b/c", "a;b", null, 7])
+    assert.ok(!isValidGitLabProject(bad), String(bad));
+  // A GitHub target still takes exactly owner/name.
+  assert.ok(
+    validateConfig({
+      targets: [{ name: "x", label: "l", source: "github", repos: ["group/sub/project"] }],
+    }).errors["0.repos"],
+  );
   // The usual label and bays checks apply.
   const bad = validateConfig({
     targets: [{ name: "x", label: "a b", source: "gitlab", repos: ["g/p"], slotsPerNode: 33 }],
@@ -231,5 +246,5 @@ test("GitLab groups: 1-5 path segments, subgroups included, and a repo, a group 
   assert.ok(check({ group: "platform", host: "http://gitlab.com" }).errors["0.host"]);
   assert.ok(check({ group: "platform", host: "https://gitlab.example.com:8443" }).errors["0.host"] === undefined);
   // Repos are still checked when given beside a group.
-  assert.ok(check({ group: "platform", repos: ["group"] }).errors["0.repos"]);
+  assert.ok(check({ group: "platform", repos: ["group/"] }).errors["0.repos"]);
 });

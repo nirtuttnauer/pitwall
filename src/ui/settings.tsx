@@ -188,11 +188,11 @@ function TargetDialog() {
                   className="font-mono text-[13px]"
                   value={draft.repos}
                   onChange={(e) => edit({ repos: e.target.value })}
-                  placeholder={gitlab ? "group/project, group/other" : "octo-org/app, octo-org/api"}
+                  placeholder={gitlab ? "group/project, group/subgroup/project" : "octo-org/app, octo-org/api"}
                   error={errors.repos}
                   hint={
                     gitlab
-                      ? "group/project of each GitLab project whose runners and jobs these are, separated by commas. Subgroups aren't supported as projects yet."
+                      ? "Path of each GitLab project whose runners and jobs these are, like group/project or group/subgroup/project (up to 5 parts), separated by commas."
                       : "owner/name of each repo whose jobs run on these runners, separated by commas."
                   }
                 />

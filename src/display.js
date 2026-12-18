@@ -104,7 +104,7 @@ export function mainFailing(js) {
 /** Repos whose latest run on main (or master) has a failed job, by short name. @param {Record<string, any[]>} jobs @returns {string[]} */
 function brokenRepos(jobs) {
   const broken = [];
-  for (const [full, js] of Object.entries(jobs)) if (mainFailing(js)) broken.push(full.split("/")[1]);
+  for (const [full, js] of Object.entries(jobs)) if (mainFailing(js)) broken.push(full.split("/").at(-1) ?? full);
   return broken.sort();
 }
 

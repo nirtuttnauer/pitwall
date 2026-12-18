@@ -391,7 +391,7 @@ export interface TargetConfig {
   /** Missing in configs written before plain runners: "ssh". */
   source?: "ssh" | "github" | "gitlab";
   hosts: string[];
-  /** owner/name, for a "github" or "gitlab" target. */
+  /** owner/name for a "github" target; a GitLab project path (group/subgroup/project) for a "gitlab" one. */
   repos?: string[];
   /** A "gitlab" target's group path (subgroups too); its runners are read as well. */
   group?: string;

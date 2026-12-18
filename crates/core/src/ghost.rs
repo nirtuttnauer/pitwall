@@ -50,11 +50,13 @@ fn pick<'a>(mine: &[&'a HistoryRecord], branch: &str) -> Option<&'a HistoryRecor
 /// the job's own branch, then main (or master), then any branch. None when there is none.
 /// `repo_full` is the job's "owner/name".
 pub fn best_run(history: &[HistoryRecord], repo_full: &str, job: &Job) -> Option<Ghost> {
-    let short = repo_full.split('/').nth(1).unwrap_or(repo_full);
+    let short = repo_full.rsplit('/').next().unwrap_or(repo_full);
     let mine: Vec<&HistoryRecord> = history
         .iter()
         .filter(|r| r.id != job.id && r.name == job.name)
-        .filter(|r| r.repo == repo_full || r.repo.split('/').nth(1) == Some(short))
+        .filter(|r| {
+            r.repo == repo_full || (r.repo.contains('/') && r.repo.rsplit('/').next() == Some(short))
+        })
         .filter(|r| passed(r))
         .collect();
     if mine.is_empty() {

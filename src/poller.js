@@ -666,9 +666,13 @@ export function createPoller({
    */
   const configRepos = (t) =>
     (t.repos ?? []).map((full) => {
-      const [owner, name] = full.split("/");
+      // A GitHub repo is owner/name; a GitLab project may be group/subgroup/project. The
+      // owner is every segment but the last, so full() stays the path GitLab knows.
+      const parts = full.split("/");
+      const name = parts.pop() ?? full;
+      const owner = parts.join("/");
       const base = t.source === "gitlab" ? (t.host || GITLAB_HOST).replace(/\/+$/, "") : "https://github.com";
-      return { owner, name, url: `${base}/${owner}/${name}` };
+      return { owner, name, url: `${base}/${full}` };
     });
 
   /**

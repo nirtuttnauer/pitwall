@@ -149,7 +149,7 @@ fn instance_name(base: &str, repo: &str, several: bool) -> String {
     if !several {
         return base.into();
     }
-    let short = repo.split('/').nth(1).unwrap_or(repo);
+    let short = repo.rsplit('/').next().unwrap_or(repo);
     format!("{base}-{short}").chars().take(64).collect()
 }
 

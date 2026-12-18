@@ -146,7 +146,7 @@ export function checkRequest(input = {}, hostname = "") {
 }
 
 /** @param {string} base @param {string} repo @param {boolean} several @returns {string} */
-const instanceName = (base, repo, several) => (several ? `${base}-${repo.split("/")[1]}`.slice(0, 64) : base);
+const instanceName = (base, repo, several) => (several ? `${base}-${repo.split("/").at(-1)}`.slice(0, 64) : base);
 
 /**
  * The runners a request makes: one per repo, or one for the organization.

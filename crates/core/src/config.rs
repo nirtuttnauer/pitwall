@@ -18,7 +18,8 @@ pub struct Target {
     pub source: String,
     #[serde(default)]
     pub hosts: Vec<String>,
-    /// owner/name of each repo a "github" or "gitlab" target watches.
+    /// owner/name of each repo a "github" target watches, or a GitLab project path
+    /// (group/subgroup/project, up to 5 parts) for a "gitlab" one.
     #[serde(default)]
     pub repos: Vec<String>,
     /// A "gitlab" target's group path (subgroups too), whose runners are read as well. Empty
@@ -73,21 +74,31 @@ pub fn valid_repo(r: &str) -> bool {
         .is_some_and(|(o, n)| valid_slug(o) && valid_slug(n))
 }
 
+/// One segment of a GitLab group or project path: 1–100 characters, starting with a letter,
+/// digit or '_', then letters, digits, '.', '_' or '-'. GitLab's path rule allows a trailing
+/// ".git" here, unlike a GitHub slug.
+fn gitlab_segment(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 100
+        && p.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && p.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+}
+
 /// A GitLab group path: 1–5 segments, each a slug, joined by "/" (a subgroup is just a longer
 /// path). The same rule as src/config.js, checked before the path reaches a URL or a shell.
-/// Unlike a repo name, a segment may end in ".git": GitLab's path rule allows it.
 pub fn valid_gitlab_group(g: &str) -> bool {
     let parts: Vec<&str> = g.split('/').collect();
-    (1..=5).contains(&parts.len())
-        && parts.iter().all(|p| {
-            !p.is_empty()
-                && p.len() <= 100
-                && p.chars()
-                    .next()
-                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
-                && p.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
-        })
+    (1..=5).contains(&parts.len()) && parts.iter().all(|p| gitlab_segment(p))
+}
+
+/// A GitLab project path, like a group path: 1–5 segments (group/subgroup/project), each a
+/// slug, joined by "/". A GitHub repo stays owner/name (valid_repo).
+pub fn valid_gitlab_project(r: &str) -> bool {
+    let parts: Vec<&str> = r.split('/').collect();
+    (1..=5).contains(&parts.len()) && parts.iter().all(|p| gitlab_segment(p))
 }
 
 /// A GitLab host: https, a host name (and maybe a port), and no path beyond "/".
@@ -151,9 +162,9 @@ pub fn validate(config: &Config) -> Result<(), String> {
             }
             if t.is_gitlab() {
                 let group = t.group.trim();
-                if t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r)) {
+                if t.repos.len() > 50 || !t.repos.iter().all(|r| valid_gitlab_project(r)) {
                     return Err(format!(
-                        "{}: repos must be up to 50 owner/name pairs.",
+                        "{}: repos must be up to 50 GitLab project paths (group/project).",
                         t.name
                     ));
                 }
@@ -400,8 +411,30 @@ mod tests {
             r#","group":"platform","host":"http://gitlab.com""#
         ))
         .is_err());
-        // Subgroups are not supported as projects yet: one slash, group/project.
-        assert!(validate(&parse_from(no_repos, r#","repos":["group/sub/project"]"#)).is_err());
+        // A GitLab project may be a subgroup path (up to 5 parts); each part follows the
+        // group segment rule.
+        assert!(validate(&parse_from(no_repos, r#","repos":["group/sub/project"]"#)).is_ok());
+        assert!(validate(&parse_from(
+            no_repos,
+            r#","repos":["a/b/c/d/e","group/app"]"#
+        ))
+        .is_ok());
+        for bad in [
+            r#","repos":["a/b/c/d/e/f"]"#,
+            r#","repos":["-a/project"]"#,
+            r#","repos":["group/"]"#,
+            r#","repos":["group//project"]"#,
+            r#","repos":["/group/project"]"#,
+            r#","repos":["group/project; rm -rf /"]"#,
+        ] {
+            assert!(
+                validate(&parse_from(no_repos, bad)).is_err(),
+                "repo {bad:?}"
+            );
+        }
+        // A GitHub target keeps the two-part owner/name rule.
+        let gh = r#"{"id":"gh","name":"GitHub","source":"github","repos":["group/sub/project"],"label":"gl","slotsPerNode":null,"enabled":true"#;
+        assert!(validate(&parse_from(gh, "")).is_err());
         let many = format!(
             r#","repos":{:?}"#,
             (0..51).map(|i| format!("g/p{i}")).collect::<Vec<_>>()

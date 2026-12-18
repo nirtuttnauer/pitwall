@@ -466,7 +466,7 @@ pub fn what_if(t: &TargetView, extra_bays: usize, times: &RunTimes, now: i64) ->
 }
 
 pub fn views(full: &str, jobs: &[Job]) -> Vec<JobView> {
-    let repo = full.split('/').nth(1).unwrap_or(full).to_string();
+    let repo = full.rsplit('/').next().unwrap_or(full).to_string();
     jobs.iter()
         .map(|j| JobView {
             repo: repo.clone(),
@@ -848,7 +848,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
             let ok = matches!(r.result.as_deref(), Some("success" | "failure"));
             if c > s && ok {
                 times.note(
-                    r.repo.split('/').nth(1).unwrap_or(&r.repo),
+                    r.repo.rsplit('/').next().unwrap_or(&r.repo),
                     &r.name,
                     (c - s) as f64,
                 );

@@ -39,7 +39,7 @@ import type {
   Target,
 } from "./types";
 
-const repoName = (full: string) => full.split("/")[1] ?? full;
+const repoName = (full: string) => full.split("/").at(-1) ?? full;
 /** A short duration for an axis: 45s, 3m, 1.5h. */
 const minutes = (ms: number) =>
   ms < 60e3 ? `${Math.round(ms / 1000)}s` : ms < 3600e3 ? `${Math.round(ms / 60e3)}m` : `${(ms / 3600e3).toFixed(1)}h`;

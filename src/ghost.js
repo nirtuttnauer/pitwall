@@ -96,7 +96,12 @@ const passed = (r) =>
 export function bestRun(history, job) {
   const repo = job.repoFull ?? job.repo;
   const mine = history
-    .filter((r) => r.id !== job.id && r.name === job.name && (r.repo === repo || r.repo?.split("/")[1] === job.repo))
+    .filter(
+      (r) =>
+        r.id !== job.id &&
+        r.name === job.name &&
+        (r.repo === repo || (r.repo?.includes("/") && r.repo.split("/").at(-1) === job.repo)),
+    )
     .filter(passed);
   if (!mine.length) return null;
   /**

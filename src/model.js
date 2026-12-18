@@ -745,7 +745,7 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
   /** @param {Job} j @returns {boolean} */
   const shown = (j) => authorMatches(j, filter);
   const all = Object.entries(data.jobs).flatMap(([full, js]) =>
-    js.map((j) => ({ ...j, repo: full.split("/")[1], repoFull: full, kind: kind(j) })),
+    js.map((j) => ({ ...j, repo: full.split("/").at(-1) ?? full, repoFull: full, kind: kind(j) })),
   );
 
   // Run times per job name, falling back to the repo's, for estimates. Stored history has
@@ -766,11 +766,12 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
   for (const r of history) {
     inHistory.add(r.id);
     if (r.result === "success") {
-      const k = `${r.repo.split("/")[1]}::${r.name}`;
+      const k = `${r.repo.split("/").at(-1) ?? r.repo}::${r.name}`;
       /** @type {HistoryRun[]} */ (passedBy.get(k) ?? passedBy.set(k, []).get(k)).push(r);
     }
     const d = (r.completed ?? 0) - (r.started ?? 0);
-    if (r.started && d > 0 && (r.result === "success" || r.result === "failure")) note(r.repo.split("/")[1], r.name, d);
+    if (r.started && d > 0 && (r.result === "success" || r.result === "failure"))
+      note(r.repo.split("/").at(-1) ?? r.repo, r.name, d);
   }
   for (const j of all) {
     const d = runMs(j);

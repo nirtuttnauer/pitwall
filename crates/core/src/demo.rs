@@ -350,7 +350,7 @@ pub fn state(now: i64) -> State {
         .iter()
         .map(|full| Repo {
             owner: "acme".into(),
-            name: full.split('/').nth(1).unwrap().into(),
+            name: full.rsplit('/').next().unwrap().into(),
             url: format!("https://github.com/{full}"),
             target_ids: vec!["demo".into()],
         })

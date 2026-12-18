@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { buildModel } from "../src/model.js";
 import { createPoller } from "../src/poller.js";
 import { fakeGitHub, runsPath, T0 } from "./helpers.js";
 
@@ -1086,4 +1087,62 @@ test("GitLab instance runners follow x-next-page too", async () => {
     "runners from both pages",
   );
   assert.equal(gl.calls[1].url, `${base}&page=2`, "the second page keeps the query string");
+});
+
+test("a nested GitLab project path polls whole: owner is the namespace, name the last segment", async () => {
+  const full = "group/sub/project";
+  const { poller, gl } = setup({
+    config: { targets: [target({ repos: [full] })] },
+    routes: {
+      [runnersPath("https://gitlab.com", full)]: [runner(1, { description: "nested-1" })],
+      [jobsPath("https://gitlab.com", full)]: [job(1)],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.equal(t.error, null);
+  assert.deepEqual(
+    t.nodes.map((n) => n.name),
+    ["nested-1"],
+    "the nested project's runners are the target's nodes",
+  );
+  assert.deepEqual(Object.keys(poller.state.jobs), [full], "its jobs stay under the whole path");
+  const [repo] = poller.state.repos;
+  assert.deepEqual(
+    [repo.owner, repo.name, `${repo.owner}/${repo.name}`, repo.url],
+    ["group/sub", "project", full, `https://gitlab.com/${full}`],
+    "owner is every segment but the last, so the full path is unchanged",
+  );
+  assert.deepEqual(
+    gl.calls.map((c) => c.url),
+    [
+      runnersPath("https://gitlab.com", full),
+      jobsPath("https://gitlab.com", full),
+      runnerJobsPath("https://gitlab.com", 1),
+    ],
+  );
+  assert.ok(
+    gl.calls[0].url.includes("/projects/group%2Fsub%2Fproject/"),
+    "the whole path is one encoded segment, slashes included",
+  );
+  const model = buildModel(poller.state, T0, 6 * 3600_000);
+  assert.equal(model.activeRepos[0].name, "project", "the short name is the last segment");
+  assert.equal(model.activeRepos[0].jobs[0].repo, "project");
+});
+
+test("a two-part GitLab project path is still group/project", async () => {
+  const full = "group/proj";
+  const { poller } = setup({
+    routes: {
+      [runnersPath("https://gitlab.com", full)]: [runner(1)],
+      [jobsPath("https://gitlab.com", full)]: [],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
+    },
+  });
+  await poller.pollOnce();
+  const [repo] = poller.state.repos;
+  assert.deepEqual([repo.owner, repo.name], ["group", "proj"]);
+  assert.equal(poller.state.targets[0].ok, true);
 });

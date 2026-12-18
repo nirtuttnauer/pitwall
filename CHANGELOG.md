@@ -92,6 +92,12 @@ Everything since 0.2.0. The first release published on GitHub.
   page of 100; a group still reads at most 50 projects after paging. A page that fails fails
   that source like a first-page failure: it is named in the warning, no half list is kept, and
   the other sources still update.
+- **GitLab subgroup projects.** A GitLab target's `repos` may now be full project paths of 1–5
+  segments, like `group/subgroup/project`: the whole path is encoded for the API
+  (`group%2Fsubgroup%2Fproject`), the last segment is the short name on the dashboard, and the
+  namespace before it is the owner (`group/subgroup`), so the project keeps one entry in the
+  union of repos and its jobs stay under its full path. A GitHub target's repos remain exactly
+  `owner/name`. Checked in both languages with the same per-segment rule as a group path.
 - **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
   same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts
   bay-hours: each job that both started and finished holds a bay for

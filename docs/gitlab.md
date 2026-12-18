@@ -18,7 +18,7 @@ In **Settings**, add a target and pick **GitLab**:
 | Field | Meaning |
 | --- | --- |
 | Name | What the dashboard calls it |
-| Repos | `group/project` of each project to watch, separated by commas (up to 50). Optional when a group or instance runners are given |
+| Repos | Path of each GitLab project to watch, like `group/project` or `group/subgroup/project` (up to 5 parts), separated by commas (up to 50). Optional when a group or instance runners are given |
 | Group | A GitLab group path whose runners and projects' jobs to watch too, like `platform` or `platform/team`. Optional when repos or instance runners are given |
 | Instance runners | A checkbox: list every runner the instance shows your token, from `GET /api/v4/runners`. Optional when repos or a group are given |
 | GitLab host | Leave empty for `https://gitlab.com`, or give your instance's https URL with no path |
@@ -47,10 +47,11 @@ In `config.json` the same target reads:
 
 `host` may be left out, and `hosts` (the SSH hosts of a cluster target) must be empty. At least
 one of `repos`, `group` and `instance` is needed (`instance` is `true` or left out). A repo is a
-`group/project` path: GitLab subgroups are not supported as projects yet, so
-`group/subgroup/project` is refused. A group is 1 to 5 path segments (each letters, digits, `.`,
-`_` and `-`, starting with a letter, digit or `_`), joined by `/`, so a subgroup is just a longer
-path; it is checked before it reaches a URL or a shell.
+GitLab project path: 1 to 5 segments joined by `/`, so `group/project`, `group/subgroup/project`
+and deeper subgroups work. Each segment is letters, digits, `.`, `_` and `-`, starting with a
+letter, digit or `_` (the same rule as a group path, checked before it reaches a URL or a
+shell). A group is 1 to 5 such segments too, so a subgroup is just a longer path. A GitHub
+target's repos stay `owner/name`, exactly two parts.
 
 ## What you see
 
@@ -60,7 +61,9 @@ path; it is checked before it reaches a URL or a shell.
   description (or `runner-<id>` when it has none). A runner listed by more than one of them
   counts once, by its id. An offline runner shows as offline and offers no bay.
 - **The projects' jobs**, from `GET /api/v4/projects/{group%2Fproject}/jobs?per_page=100` for
-  each repo and each of the group's projects, under each project's full name. GitLab's fields
+  each repo and each of the group's projects, under each project's full name. A project path
+  is encoded whole for the API, slashes included: `group/subgroup/project` is
+  `group%2Fsubgroup%2Fproject`. GitLab's fields
   become the dashboard's:
   - the pipeline's id is the run and the stage is the workflow; the ref is the branch (the
     pipeline's ref when the job has none, else empty), and the title is the commit's title

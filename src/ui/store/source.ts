@@ -157,8 +157,10 @@ async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
     },
     doAction: (req) => runAction(poller, req),
     fetchLog: (repo, jobId) => {
-      const [owner, name] = repo.split("/");
-      return invoke("job_log", { owner, repo: name, jobId });
+      // owner is every segment but the last: the same split as the poller's Repo.
+      const parts = repo.split("/");
+      const name = parts.pop() ?? repo;
+      return invoke("job_log", { owner: parts.join("/"), repo: name, jobId });
     },
     fetchLiveLog: async (jobId) => invoke("live_log", runnerPodFor(poller.state, jobId)),
     addableRepos: (targetId) => registry.addableRepos(poller.get, poller.state, targetId) as Promise<AddableRepo[]>,
