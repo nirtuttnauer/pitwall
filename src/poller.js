@@ -1,3 +1,4 @@
+// @ts-check
 // Shared data layer for Pitwall, used by both the Node server and the Tauri app.
 //
 // The caller supplies what differs between them:
@@ -14,10 +15,324 @@ import { EVERY_MS as HEALTH_EVERY_MS, healthSample } from "./health.js";
 import { withLocal } from "./hostrunner.js";
 import { buildModel } from "./model.js";
 
+// ---------- Types ----------
+
+/**
+ * A repo a target serves; in the poller's union of repos, also which targets serve it.
+ * @typedef {Object} Repo
+ * @property {string} owner
+ * @property {string} name
+ * @property {string} url
+ * @property {string[]} [targetIds]
+ */
+
+/**
+ * A node as the page shows it: a Kubernetes node, or a self-hosted runner shown as one.
+ * @typedef {Object} NodeInfo
+ * @property {string} name
+ * @property {number} cpuM
+ * @property {number} mem
+ * @property {boolean} ready
+ * @property {boolean} control
+ * @property {string | undefined} arch
+ * @property {boolean} schedulable
+ * @property {{ cpuM: number, mem: number } | null} usage
+ * @property {number} [slotsFixed]
+ * @property {boolean} [runner]
+ * @property {boolean} [local]
+ */
+
+/**
+ * A runner pod as the page shows it.
+ * @typedef {Object} PodInfo
+ * @property {string} name
+ * @property {string} namespace
+ * @property {string} repo
+ * @property {string} phase
+ * @property {string | null} node
+ * @property {string | null | undefined} startedAt
+ * @property {{ cpuM: number, mem: number, cpuSeries: number[] } | null} usage
+ */
+
+/**
+ * One target the poller watches, as it sends it to the page (see Target in model.js).
+ * @typedef {Object} Target
+ * @property {string} id
+ * @property {string} name
+ * @property {"ssh" | "github"} source
+ * @property {string} label
+ * @property {string[]} hosts
+ * @property {number | null} slotsPerNode
+ * @property {boolean} ok
+ * @property {string | null} error
+ * @property {number | null} checkedAt
+ * @property {number | null} lastOkAt
+ * @property {number | null} askedAt
+ * @property {string | null} host
+ * @property {NodeInfo[]} nodes
+ * @property {PodInfo[]} pods
+ * @property {import("./health.js").Vitals | null} vitals
+ * @property {number} runnerCpuM
+ * @property {{ repo: string, cpuM: number | null, mem: number | null }[]} runnerRequests
+ * @property {Repo[]} repos
+ */
+
+/**
+ * GitHub's side of the poller: the last pass and any rate-limit pause.
+ * @typedef {Object} GithubStatus
+ * @property {boolean} ok
+ * @property {string | null} error
+ * @property {string | null} warning
+ * @property {number | null} checkedAt
+ * @property {number | null} rateRemaining
+ * @property {number | null} pausedUntil
+ */
+
+/**
+ * One step of a job, as GitHub reports it and as the poller keeps it.
+ * @typedef {Object} JobStep
+ * @property {string} name
+ * @property {string} status
+ * @property {string | null} conclusion
+ * @property {string | null} at
+ * @property {number | null} ms
+ */
+
+/**
+ * A job from GitHub, with its run's fields and its author, before its target label is matched.
+ * @typedef {Object} RawJob
+ * @property {number} id
+ * @property {number} runId
+ * @property {string} name
+ * @property {string} workflow
+ * @property {string} title
+ * @property {number | null} pr
+ * @property {string} branch
+ * @property {string | null} sha
+ * @property {number} attempt
+ * @property {string} event
+ * @property {string | undefined} actor
+ * @property {import("./authors.js").Author} author
+ * @property {string[]} labels
+ * @property {string} status
+ * @property {string | null} conclusion
+ * @property {string} createdAt
+ * @property {string | null} startedAt
+ * @property {string | null} completedAt
+ * @property {string | null} runner
+ * @property {string} url
+ * @property {JobStep[]} steps
+ */
+
+/**
+ * A job with the target its label belongs to (see Job in model.js).
+ * @typedef {RawJob & { label: string, targetId: string }} Job
+ */
+
+/**
+ * The poller's state, what the page reads (see Data in model.js).
+ * @typedef {Object} PollerState
+ * @property {Target[]} targets
+ * @property {GithubStatus} github
+ * @property {(Repo & { targetIds: string[] })[]} repos
+ * @property {Record<string, Job[]>} jobs
+ */
+
+/**
+ * A runner pod's sampled usage while it runs: CPU (millicores) summed and peaked, memory peak (bytes).
+ * @typedef {{ cpuSum: number, n: number, cpuPeak: number, memPeak: number }} Usage
+ */
+
+/**
+ * What the poller keeps per runner pod: its samples so far, and when it was last seen.
+ * @typedef {{ n: number, cpuSum: number, cpuPeak: number, memPeak: number, seen: number, series: number[] }} RunnerUsage
+ */
+
+/**
+ * A finished job as kept in history: small, flat, times in ms (see historyRecord).
+ * @typedef {Object} HistoryRecord
+ * @property {number} id
+ * @property {string} repo
+ * @property {string} name
+ * @property {string} branch
+ * @property {string | null} sha
+ * @property {string} target
+ * @property {number} attempt
+ * @property {string | null} result
+ * @property {string | null} failed
+ * @property {number | null} created
+ * @property {number | null} started
+ * @property {number | null} completed
+ * @property {[string, number | null][]} steps
+ * @property {import("./authors.js").Author} [author]
+ * @property {number} [eta]
+ * @property {number} [baysBusy]
+ * @property {number} [cpuAvg]
+ * @property {number} [cpuPeak]
+ * @property {number} [memPeak]
+ */
+
+/**
+ * A runner scale set as a snapshot reports it (the fields read here).
+ * @typedef {Object} ScaleSet
+ * @property {{ namespace: string }} metadata
+ * @property {{ githubConfigUrl: string, template?: { spec?: WorkloadSpec } }} spec
+ */
+
+/**
+ * What a runner pod's workload reserves, pod level or per container.
+ * @typedef {Object} WorkloadSpec
+ * @property {{ requests?: Record<string, string> }} [resources]
+ * @property {{ resources?: { requests?: Record<string, string> } }[]} [containers]
+ */
+
+/**
+ * A node in a snapshot.
+ * @typedef {Object} SnapshotNode
+ * @property {{ name: string, labels?: Record<string, string> }} metadata
+ * @property {{ allocatable: { cpu: string, memory: string }, conditions?: { type: string, status: string }[] }} status
+ * @property {{ unschedulable?: boolean }} spec
+ */
+
+/**
+ * A pod in a snapshot.
+ * @typedef {Object} SnapshotPod
+ * @property {{ name: string, namespace: string, creationTimestamp?: string }} metadata
+ * @property {{ phase: string, startTime?: string }} status
+ * @property {{ nodeName?: string }} spec
+ */
+
+/**
+ * One node's usage reading.
+ * @typedef {{ metadata: { name: string }, usage: { cpu: string, memory: string } }} NodeMetric
+ */
+
+/**
+ * One pod's usage reading, summed over its containers.
+ * @typedef {{ metadata: { name: string }, containers: { usage: { cpu: string, memory: string } }[] }} PodMetric
+ */
+
+/**
+ * A cluster snapshot, as piSnapshot gives it (the parts applySnapshot reads).
+ * @typedef {Object} Snapshot
+ * @property {{ items: ScaleSet[] }} ars
+ * @property {{ items: SnapshotNode[] }} nodes
+ * @property {{ items: SnapshotPod[] }} pods
+ * @property {{ items: NodeMetric[] }} [nodeMetrics]
+ * @property {{ items: PodMetric[] }} [podMetrics]
+ * @property {import("./health.js").Vitals | null} [vitals]
+ */
+
+/**
+ * The slow-changing part of a target's last full snapshot.
+ * @typedef {{ ars: { items: ScaleSet[] }, nodes: { items: SnapshotNode[] }, at: number }} Shape
+ */
+
+/**
+ * What applySnapshot needs from the poller: its caches and clock.
+ * @typedef {Object} SnapshotCtx
+ * @property {Map<string, Shape>} shapes
+ * @property {Map<string, RunnerUsage>} usageByRunner
+ * @property {Record<string, Repo[]>} cache
+ * @property {((cache: Record<string, Repo[]>) => void) | undefined} [onRepos]
+ * @property {() => number} now
+ */
+
+/**
+ * A self-hosted runner as GitHub lists it.
+ * @typedef {Object} GHRunner
+ * @property {number} id
+ * @property {string} name
+ * @property {string} [status]
+ * @property {string} [os]
+ * @property {{ name: string }[]} [labels]
+ */
+
+/**
+ * A pull request, as far as matching runs to them goes.
+ * @typedef {Object} Pull
+ * @property {number} number
+ * @property {{ repo?: { full_name?: string }, ref: string, sha?: string }} [head]
+ */
+
+/**
+ * A workflow run as GitHub lists it.
+ * @typedef {Object} WorkflowRun
+ * @property {number} id
+ * @property {string} name
+ * @property {string} display_title
+ * @property {{ number: number }[]} [pull_requests]
+ * @property {string} head_sha
+ * @property {string} head_branch
+ * @property {number} [run_attempt]
+ * @property {string} event
+ * @property {{ login?: string, type?: string }} [actor]
+ * @property {{ message?: string }} [head_commit]
+ * @property {string} created_at
+ * @property {string} status
+ */
+
+/**
+ * A job as GitHub reports it.
+ * @typedef {Object} GHJob
+ * @property {number} id
+ * @property {string} name
+ * @property {string[]} [labels]
+ * @property {string} status
+ * @property {string | null} conclusion
+ * @property {string} created_at
+ * @property {string | null} started_at
+ * @property {string | null} completed_at
+ * @property {string} [runner_name]
+ * @property {string} html_url
+ * @property {{ name: string, status: string, conclusion: string | null, started_at?: string | null, completed_at?: string | null }[]} [steps]
+ */
+
+/**
+ * This machine's runners and readings, from hostrunner.js.
+ * @typedef {Object} HostRunners
+ * @property {{ name: string, label: string }[]} runners
+ * @property {{ cores: number, busy?: number | null, mem: number, memUsed: number }} [usage]
+ */
+
+/**
+ * What createPoller is given: the caller's snapshot, token, config and optional hooks.
+ * The rest override DEFAULTS (poll intervals and timeouts).
+ * @typedef {Object} PollerOptions
+ * @property {(hosts: string[], opts: { full: boolean }) => Promise<{ host: string | null, stdout: string }>} piSnapshot
+ * @property {() => Promise<string>} ghToken
+ * @property {() => { targets?: import("./config.js").Target[] } | null | undefined} getConfig
+ * @property {typeof globalThis.fetch} [fetch]
+ * @property {() => number} [now]
+ * @property {Record<string, string>} [headers]
+ * @property {Record<string, Repo[]>} [repoCache]
+ * @property {(cache: Record<string, Repo[]>) => void} [onRepos]
+ * @property {number[]} [recorded]
+ * @property {(records: HistoryRecord[]) => void} [onHistory]
+ * @property {() => import("./model.js").HistoryRun[]} [getHistory]
+ * @property {(samples: import("./health.js").HealthEntry[]) => void} [onHealth]
+ * @property {() => Promise<HostRunners | null>} [hostRunners]
+ * @property {number} [runsPerRepo]
+ * @property {number} [piEveryMs]
+ * @property {number} [fullEveryMs]
+ * @property {number} [ghEveryMs]
+ * @property {number} [rateFloor]
+ * @property {number} [piTimeoutMs]
+ * @property {number} [ghTimeoutMs]
+ */
+
 /** "Run actions/checkout@3d3c…" -> "actions/checkout" */
+/**
+ * @param {string} name
+ * @returns {string}
+ */
 export const stepName = (name) => name.replace(/^Run (\S+?)@[0-9a-f]{7,}$/, "$1").replace(/^Run (\S+?)@v[\d.]+$/, "$1");
 
 /** Kubernetes quantities -> millicores / bytes */
+/**
+ * @param {unknown} q
+ * @returns {number}
+ */
 export function cpuM(q) {
   if (q == null) return NaN;
   const s = String(q),
@@ -27,11 +342,16 @@ export function cpuM(q) {
   if (s.endsWith("m")) return n;
   return n * 1000;
 }
+/**
+ * @param {unknown} q
+ * @returns {number}
+ */
 export function bytes(q) {
   if (q == null) return NaN;
   // One number, one optional unit: "1.5.5Gi" and "1ki" are not Kubernetes quantities.
   const m = String(q).match(/^(\d+(?:\.\d+)?)([KMGTE]i?|[kmgte])?$/);
   if (!m) return NaN;
+  /** @type {Record<string, number>} */
   const pow = { K: 1, M: 2, G: 3, T: 4, E: 5, k: 1, m: 2, g: 3, t: 4, e: 5 };
   const unit = m[2] ?? "";
   return Number(m[1]) * (unit ? (unit.endsWith("i") ? 1024 : 1000) ** pow[unit[0]] : 1);
@@ -58,10 +378,20 @@ class TimedOut extends Error {}
 /**
  * Settles like `promise`, or rejects with TimedOut once `ms` have passed: by a timer, or by
  * the clock `now` (checked every second), whichever notices first.
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {number} ms
+ * @param {() => number} now
+ * @param {string} message
+ * @returns {Promise<T>}
  */
 export function withDeadline(promise, ms, now, message) {
   const start = now();
-  let timer, check;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let timer;
+  /** @type {ReturnType<typeof setInterval> | undefined} */
+  let check;
+  /** @type {Promise<never>} */
   const late = new Promise((_, reject) => {
     const fail = () => reject(new TimedOut(message));
     timer = setTimeout(fail, ms);
@@ -75,8 +405,16 @@ export function withDeadline(promise, ms, now, message) {
   });
 }
 
-/** Runs `fn` over `items`, `n` at a time, keeping the results in order. */
+/**
+ * Runs `fn` over `items`, `n` at a time, keeping the results in order.
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} n
+ * @param {(item: T) => Promise<R>} fn
+ * @returns {Promise<R[]>}
+ */
 async function limit(items, n, fn) {
+  /** @type {R[]} */
   const out = [];
   let i = 0;
   await Promise.all(
@@ -91,6 +429,7 @@ async function limit(items, n, fn) {
 }
 
 class RateLimited extends Error {
+  /** @param {number} until */
   constructor(until) {
     super("GitHub rate limit reached");
     this.until = until;
@@ -100,9 +439,15 @@ class RateLimited extends Error {
 /**
  * A finished job as kept in history: small, flat, times in ms.
  * usage is the runner pod's sampled CPU (millicores) and memory (bytes), when it was seen running.
+ * seen: { eta, baysBusy } — the start time first predicted for it, and how many bays were busy when it started.
+ * @param {string} repo
+ * @param {Job} j
+ * @param {Usage | null | undefined} usage
+ * @param {{ eta?: number, baysBusy?: number }} [seen]
+ * @returns {HistoryRecord}
  */
-/** seen: { eta, baysBusy } — the start time first predicted for it, and how many bays were busy when it started. */
 export function historyRecord(repo, j, usage, seen = {}) {
+  /** @param {string | null | undefined} s @returns {number | null} */
   const t = (s) => (s ? Date.parse(s) : null);
   return {
     id: j.id,
@@ -116,13 +461,16 @@ export function historyRecord(repo, j, usage, seen = {}) {
     failed: j.steps.find((s) => s.conclusion === "failure")?.name ?? null,
     // A re-run keeps the first attempt's creation time; its own wait starts when it was re-queued,
     // which GitHub doesn't report, so it is counted from its start (a wait of zero, not a negative one).
-    created: t(j.startedAt) !== null && t(j.startedAt) < t(j.createdAt) ? t(j.startedAt) : t(j.createdAt),
+    created:
+      t(j.startedAt) !== null && /** @type {number} */ (t(j.startedAt)) < /** @type {number} */ (t(j.createdAt))
+        ? t(j.startedAt)
+        : t(j.createdAt),
     started: t(j.startedAt),
     completed: t(j.completedAt),
-    steps: j.steps.filter((s) => s.ms > 0).map((s) => [s.name, s.ms]),
+    steps: j.steps.filter((s) => /** @type {number} */ (s.ms) > 0).map((s) => [s.name, s.ms]),
     // Who ran it (authors.js), so per-author numbers (failure rate, compute, loops) work over time.
     ...(j.author ? { author: { kind: j.author.kind, name: j.author.name, login: j.author.login } } : {}),
-    ...(Number.isFinite(seen.eta) ? { eta: Math.round(seen.eta) } : {}),
+    ...(Number.isFinite(seen.eta) ? { eta: Math.round(/** @type {number} */ (seen.eta)) } : {}),
     ...(Number.isFinite(seen.baysBusy) ? { baysBusy: seen.baysBusy } : {}),
     ...(usage
       ? {
@@ -136,6 +484,10 @@ export function historyRecord(repo, j, usage, seen = {}) {
 
 /** The repo a scale set serves. An org-level scale set names none, and a broken URL names
  * nothing usable: those are skipped, not turned into a repo called "undefined". */
+/**
+ * @param {ScaleSet} s
+ * @returns {Repo | null}
+ */
 const repoOf = (s) => {
   let parts;
   try {
@@ -147,17 +499,32 @@ const repoOf = (s) => {
   return name ? { owner, name, url: s.spec.githubConfigUrl } : null;
 };
 
+/**
+ * @param {Target} t
+ * @param {string | null} host
+ * @param {Snapshot} data
+ * @param {SnapshotCtx} ctx
+ * @returns {void}
+ */
 export function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onRepos, now }) {
   // A light snapshot leaves out the scale sets and nodes: fill them in from the last full one.
   if (data.ars && data.nodes) shapes.set(t.id, { ars: data.ars, nodes: data.nodes, at: now() });
   else data = { ...data, ...shapes.get(t.id) };
-  const arsEntries = data.ars.items.map((s) => ({ s, r: repoOf(s) })).filter(({ r }) => r);
+  const arsEntries = /** @type {{ s: ScaleSet, r: Repo }[]} */ (
+    data.ars.items.map((s) => ({ s, r: repoOf(s) })).filter(({ r }) => r)
+  );
   const repos = arsEntries
     .map(({ r }) => r)
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   const nsToRepo = Object.fromEntries(arsEntries.map(({ s, r }) => [s.metadata.namespace, r.name]));
   // What one runner pod reserves: pod-level resources, else the sum of its containers.
   // Per repo's scale set, memory too: what Insights' right-sizing compares use against.
+  /**
+   * @param {WorkloadSpec} spec
+   * @param {string} key
+   * @param {(q: unknown) => number} parse
+   * @returns {number | null}
+   */
   const request = (spec, key, parse) => {
     const pod = parse(spec.resources?.requests?.[key]);
     if (Number.isFinite(pod)) return pod;
@@ -168,7 +535,11 @@ export function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onR
     const spec = s.spec.template?.spec ?? {};
     return { repo: `${r.owner}/${r.name}`, cpuM: request(spec, "cpu", cpuM), mem: request(spec, "memory", bytes) };
   });
-  const runnerCpuM = runnerRequests.reduce((max, r) => (Number.isFinite(r.cpuM) ? Math.max(max, r.cpuM) : max), 0);
+  const runnerCpuM = runnerRequests.reduce(
+    (max, r) => (Number.isFinite(r.cpuM) ? Math.max(max, /** @type {number} */ (r.cpuM)) : max),
+    0,
+  );
+  /** @type {Record<string, { cpuM: number, mem: number }>} */
   const usage = Object.fromEntries(
     (data.nodeMetrics?.items ?? []).map((m) => [
       m.metadata.name,
@@ -188,8 +559,9 @@ export function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onR
       schedulable: !n.spec.unschedulable,
       usage: usage[n.metadata.name] ?? null,
     }))
-    .sort((a, b) => b.control - a.control || a.name.localeCompare(b.name));
+    .sort((a, b) => /** @type {any} */ (b.control) - /** @type {any} */ (a.control) || a.name.localeCompare(b.name));
   // Live usage per runner pod (all its containers), also sampled for the job's history record.
+  /** @type {Record<string, { cpuM: number, mem: number }>} */
   const podUse = Object.fromEntries(
     (data.podMetrics?.items ?? []).map((m) => [
       m.metadata.name,
@@ -200,6 +572,7 @@ export function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onR
     ]),
   );
   for (const [name, u] of Object.entries(podUse)) {
+    /** @type {RunnerUsage} */
     const s = usageByRunner.get(name) ?? { n: 0, cpuSum: 0, cpuPeak: 0, memPeak: 0, seen: 0, series: [] };
     s.n++;
     s.cpuSum += u.cpuM;
@@ -243,6 +616,9 @@ export function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onR
   }
 }
 
+/**
+ * @param {PollerOptions} options
+ */
 export function createPoller({
   piSnapshot,
   ghToken,
@@ -260,6 +636,7 @@ export function createPoller({
   ...opts
 }) {
   const cfg = { ...DEFAULTS, ...opts };
+  /** @type {PollerState} */
   const state = {
     targets: [], // one entry per enabled target, in config order
     // warning: some repos failed but others loaded; pausedUntil: waiting out GitHub's rate limit
@@ -275,24 +652,39 @@ export function createPoller({
     jobs: {}, // "owner/name" -> [job]
   };
   const cache = { ...repoCache }; // targetId -> repos, so GitHub can start before the first SSH returns
+  /** @type {Map<string, RunnerUsage>} */
   const usageByRunner = new Map(); // runner pod name -> CPU/memory samples while it ran
   const inHistory = new Set(recorded); // job ids already written to history
+  /** @type {Map<number, number>} */
   const firstEta = new Map(); // job id -> the start time predicted when it was first seen waiting
+  /** @type {Map<number, number>} */
   const busyAtStart = new Map(); // job id -> bays busy on its target when it was first seen running
+  /** @type {Map<string, { t: number, vitals: import("./health.js").Vitals | null }>} */
   const healthAt = new Map(); // targetId -> { t, vitals } at its last health sample, for rates since then
+  /** @type {Map<string, Shape>} */
   const shapes = new Map(); // targetId -> { ars, nodes, at }: the slow-changing part of its last full snapshot
+  /** @type {SnapshotCtx} */
   const snapshotCtx = { shapes, usageByRunner, cache, onRepos, now };
+  /** @type {Map<string, number>} */
   const asked = new Map(); // targetId -> number of the latest snapshot asked for, so a late answer can't overwrite a newer one
 
   // ---------- Targets ----------
 
   /** A GitHub target's repos, from its config: they serve no scale sets to read them from. */
+  /**
+   * @param {import("./config.js").Target} t
+   * @returns {Repo[]}
+   */
   const configRepos = (t) =>
     (t.repos ?? []).map((full) => {
       const [owner, name] = full.split("/");
       return { owner, name, url: `https://github.com/${owner}/${name}` };
     });
 
+  /**
+   * @param {import("./config.js").Target} t
+   * @returns {Target}
+   */
   function blankTarget(t) {
     const github = t.source === "github";
     return {
@@ -331,6 +723,7 @@ export function createPoller({
     });
   }
 
+  /** @returns {Promise<void>} */
   async function pollTargets() {
     syncTargets();
     // This machine's own runners and readings, once a pass, for the GitHub targets that show them.
@@ -356,13 +749,19 @@ export function createPoller({
           const last = healthAt.get(t.id);
           if (onHealth && now() - (last?.t ?? 0) >= HEALTH_EVERY_MS) {
             // Rates over more than a few minutes (the app was asleep) would smear a spike flat.
-            const sample = healthSample(t, now(), last && now() - last.t < 5 * HEALTH_EVERY_MS ? last : null);
+            const sample = healthSample(
+              t,
+              now(),
+              last && now() - last.t < 5 * HEALTH_EVERY_MS
+                ? /** @type {{ t: number, vitals?: import("./health.js").Vitals }} */ (last)
+                : null,
+            );
             healthAt.set(t.id, { t: now(), vitals: t.vitals });
             if (sample) onHealth([sample]);
           }
         } catch (e) {
           if (asked.get(t.id) !== seq) return;
-          const error = String(e?.message ?? e);
+          const error = String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e);
           Object.assign(t, {
             ok: false,
             error: e instanceof TimedOut ? `${t.hosts.join(", ")}: ${error}` : error,
@@ -374,10 +773,12 @@ export function createPoller({
       }),
     );
     // Union of repos, remembering which targets serve each.
+    /** @type {Map<string, Repo & { targetIds: string[] }>} */
     const byKey = new Map();
     for (const t of state.targets) {
       for (const r of t.repos) {
         const key = `${r.owner}/${r.name}`;
+        /** @type {Repo & { targetIds: string[] }} */
         const entry = byKey.get(key) ?? { ...r, targetIds: [] };
         entry.targetIds.push(t.id);
         byKey.set(key, entry);
@@ -395,6 +796,9 @@ export function createPoller({
    * target is one node of "Bays per node" bays (one when unset), filled from the jobs GitHub
    * reports running there. No SSH, so no host vitals, live usage or live logs, except for
    * runners on this very machine (`local`, see hostrunner.js), whose CPU and memory are read here.
+   * @param {Target} t
+   * @param {HostRunners | null} [local]
+   * @returns {Promise<void>}
    */
   async function pollRunners(t, local = null) {
     if (state.github.pausedUntil && now() < state.github.pausedUntil) return; // rate limited: keep the last list
@@ -402,16 +806,24 @@ export function createPoller({
     try {
       const lists = await limit(t.repos, 3, async (r) => {
         try {
-          return (await gh(`/repos/${r.owner}/${r.name}/actions/runners?per_page=100`)).runners ?? [];
+          return /** @type {GHRunner[]} */ (
+            (await gh(`/repos/${r.owner}/${r.name}/actions/runners?per_page=100`)).runners ?? []
+          );
         } catch (e) {
           if (e instanceof RateLimited) throw e;
           return []; // no admin rights there, or no such repo (its jobs say which)
         }
       });
+      /** @type {Map<number, GHRunner>} */
       const byId = new Map();
       for (const r of lists.flat())
         if ((r.labels ?? []).some((l) => l.name === t.label) && !byId.has(r.id)) byId.set(r.id, r);
       const runners = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      /**
+       * @param {string} name
+       * @param {Record<string, any>} [extra]
+       * @returns {NodeInfo}
+       */
       const node = (name, extra) => ({
         name,
         cpuM: NaN,
@@ -435,7 +847,11 @@ export function createPoller({
     } catch (e) {
       // Rate limited: keep what was shown; the GitHub status explains the pause.
       t.checkedAt = now();
-      if (!(e instanceof RateLimited)) Object.assign(t, { ok: false, error: String(e?.message ?? e) });
+      if (!(e instanceof RateLimited))
+        Object.assign(t, {
+          ok: false,
+          error: String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e),
+        });
     } finally {
       t.askedAt = null;
     }
@@ -443,15 +859,25 @@ export function createPoller({
 
   // ---------- GitHub ----------
 
+  /** @type {string | null} */
   let token = null;
   let rateReset = 0; // when GitHub's hourly allowance refills
+  /** @type {Map<string, { etag: string, body: any }>} */
   const etags = new Map(); // url -> { etag, body }
+  /** @type {Map<number, { done: boolean, attempt?: number, jobs: RawJob[] }>} */
   const jobCache = new Map(); // runId -> { done, jobs }
   // What the current GitHub pass asked for, so the two caches can drop everything else afterwards.
+  /** @type {Set<string>} */
   let askedUrls = new Set();
+  /** @type {Set<number>} */
   let listedRuns = new Set();
 
   /** fetch, given up on after ghTimeoutMs (a request that hangs would stall every later poll). */
+  /**
+   * @param {string} url
+   * @param {RequestInit} [init]
+   * @returns {Promise<Response>}
+   */
   function withFetchDeadline(url, init) {
     const ctl = typeof AbortController === "function" ? new AbortController() : null;
     return withDeadline(
@@ -466,6 +892,10 @@ export function createPoller({
   }
 
   /** The headers every GitHub call carries, plus what this one needs. */
+  /**
+   * @param {Record<string, string>} [extra]
+   * @returns {Record<string, string>}
+   */
   const ghHeaders = (extra = {}) => ({
     Authorization: `Bearer ${token}`,
     Accept: "application/vnd.github+json",
@@ -474,6 +904,11 @@ export function createPoller({
     ...extra,
   });
 
+  /**
+   * A GitHub API GET, with ETag caching and rate-limit accounting.
+   * @param {string} path
+   * @returns {Promise<any>}
+   */
   async function gh(path) {
     if (!token) token = (await ghToken()).trim();
     const url = `https://api.github.com${path}`;
@@ -494,7 +929,7 @@ export function createPoller({
     if ((res.status === 403 || res.status === 429) && (remaining === "0" || retryAfter > 0)) {
       const reset = Number(res.headers.get("x-ratelimit-reset")) * 1000;
       state.github.pausedUntil = retryAfter > 0 ? now() + retryAfter * 1000 : reset > now() ? reset : now() + 60_000;
-      throw new RateLimited(state.github.pausedUntil);
+      throw new RateLimited(/** @type {number} */ (state.github.pausedUntil));
     }
     if (!res.ok) throw new Error(`GitHub ${res.status} on ${path}`);
     const body = await res.json();
@@ -504,6 +939,11 @@ export function createPoller({
   }
 
   /** A write to GitHub (POST and friends). Resolves when GitHub accepts it. */
+  /**
+   * @param {string} method
+   * @param {string} path
+   * @returns {Promise<void>}
+   */
   async function request(method, path) {
     if (!token) token = (await ghToken()).trim();
     const res = await withFetchDeadline(`https://api.github.com${path}`, {
@@ -521,14 +961,24 @@ export function createPoller({
   }
 
   /** Every job of the repo's recent runs, with its labels; filtered by target label later. */
+  /**
+   * @param {Repo} repo
+   * @returns {Promise<RawJob[]>}
+   */
   async function repoJobs({ owner, name }) {
-    const { workflow_runs: runs } = await gh(`/repos/${owner}/${name}/actions/runs?per_page=${cfg.runsPerRepo}`);
+    const { workflow_runs: runs } = /** @type {{ workflow_runs: WorkflowRun[] }} */ (
+      await gh(`/repos/${owner}/${name}/actions/runs?per_page=${cfg.runsPerRepo}`)
+    );
     // Pull requests by head branch: GitHub often leaves a run's own pull_requests list empty.
     // Most recently updated wins when a branch has had more than one.
+    /** @type {Map<string, number>} */
     const prByBranch = new Map();
+    /** @type {Map<string, number>} */
     const prBySha = new Map(); // a commit names its pull request exactly; a branch can have had several
     try {
-      const pulls = await gh(`/repos/${owner}/${name}/pulls?state=all&sort=updated&direction=desc&per_page=50`);
+      const pulls = /** @type {Pull[]} */ (
+        await gh(`/repos/${owner}/${name}/pulls?state=all&sort=updated&direction=desc&per_page=50`)
+      );
       const full = `${owner}/${name}`;
       // Iterate in reverse without mutating `pulls` (which may be cached in `etags` for 304s).
       for (let i = pulls.length - 1; i >= 0; i--) {
@@ -546,7 +996,9 @@ export function createPoller({
       const hit = jobCache.get(r.id);
       // Finished runs never change, unless re-run: that bumps run_attempt.
       if (hit?.done && r.status === "completed" && hit.attempt === r.run_attempt) return hit.jobs;
-      const { jobs } = await gh(`/repos/${owner}/${name}/actions/runs/${r.id}/jobs?per_page=100`);
+      const { jobs } = /** @type {{ jobs: GHJob[] }} */ (
+        await gh(`/repos/${owner}/${name}/actions/runs/${r.id}/jobs?per_page=100`)
+      );
       const mapped = jobs.map((j) => ({
         id: j.id,
         runId: r.id,
@@ -606,10 +1058,16 @@ export function createPoller({
         !firstEta.has(j.id),
     );
     if (needsEta) {
-      const m = buildModel(state, now(), 6 * 3600_000, getHistory?.() ?? []);
+      const m = buildModel(
+        /** @type {import("./model.js").Data} */ (/** @type {unknown} */ (state)),
+        now(),
+        6 * 3600_000,
+        getHistory?.() ?? [],
+      );
       for (const T of m.targets)
         for (const q of T.queue) if (!firstEta.has(q.job.id)) firstEta.set(q.job.id, q.startsAt);
     }
+    /** @type {Map<string, number>} */
     const busyByTarget = new Map();
     for (const j of jobs) {
       if (j.status === "in_progress") busyByTarget.set(j.targetId, (busyByTarget.get(j.targetId) ?? 0) + 1);
@@ -624,6 +1082,7 @@ export function createPoller({
 
   /** Hand each newly finished job to history once, with its runner's sampled usage. */
   function recordFinished() {
+    /** @type {HistoryRecord[]} */
     const fresh = [];
     for (const [repo, jobs] of Object.entries(state.jobs)) {
       for (const j of jobs) {
@@ -644,9 +1103,11 @@ export function createPoller({
     if (fresh.length) onHistory?.(fresh);
   }
 
+  /** @param {number} until @returns {string} */
   const pausedMessage = (until) =>
     `GitHub's hourly request limit is nearly used up. Pitwall will try again at ${new Date(until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.`;
 
+  /** @returns {Promise<void>} */
   async function pollGitHub() {
     if (!state.repos.length) {
       state.jobs = {}; // no targets left: drop their old jobs
@@ -656,7 +1117,9 @@ export function createPoller({
     state.github.pausedUntil = null;
 
     // Each repo stands alone: one that fails keeps its last good jobs and is named in a warning.
+    /** @type {{ name: string, error: string }[]} */
     const failed = [];
+    /** @type {RateLimited | null} */
     let limited = null;
     askedUrls = new Set();
     listedRuns = new Set();
@@ -664,19 +1127,28 @@ export function createPoller({
       const key = `${r.owner}/${r.name}`;
       if (limited) return [key, state.jobs[key] ?? []];
       try {
+        /** @type {Map<string, string>} */
         const labelToTarget = new Map(
-          state.targets.filter((t) => r.targetIds.includes(t.id)).map((t) => [t.label, t.id]),
+          state.targets
+            .filter((t) => r.targetIds.includes(t.id))
+            .map((t) => /** @type {[string, string]} */ ([t.label, t.id])),
         );
-        const jobs = (await repoJobs(r))
-          .map((j) => {
-            const label = j.labels.find((l) => labelToTarget.has(l));
-            return label ? { ...j, label, targetId: labelToTarget.get(label) } : null;
-          })
-          .filter(Boolean);
+        const jobs = /** @type {Job[]} */ (
+          (await repoJobs(r))
+            .map((j) => {
+              const label = j.labels.find((l) => labelToTarget.has(l));
+              return label ? { ...j, label, targetId: /** @type {string} */ (labelToTarget.get(label)) } : null;
+            })
+            .filter(Boolean)
+        );
         return [key, jobs];
       } catch (e) {
         if (e instanceof RateLimited) limited = e;
-        else failed.push({ name: r.name, error: String(e?.message ?? e) });
+        else
+          failed.push({
+            name: r.name,
+            error: String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e),
+          });
         return [key, state.jobs[key] ?? []];
       }
     });
@@ -687,7 +1159,13 @@ export function createPoller({
       for (const url of etags.keys()) if (!askedUrls.has(url)) etags.delete(url);
     }
     const base = { ...state.github, checkedAt: now() };
-    if (limited) state.github = { ...base, ok: false, error: pausedMessage(limited.until), warning: null };
+    if (limited)
+      state.github = {
+        ...base,
+        ok: false,
+        error: pausedMessage(/** @type {RateLimited} */ (limited).until),
+        warning: null,
+      };
     else if (failed.length === state.repos.length)
       state.github = { ...base, ok: false, error: failed[0].error, warning: null };
     else if (failed.length)
@@ -714,8 +1192,15 @@ export function createPoller({
 
   // ---------- Loop ----------
 
+  /** @type {Record<string, ReturnType<typeof setTimeout> | undefined>} */
   const timers = {};
   let stopped = false;
+  /**
+   * @param {string} key
+   * @param {() => number} ms
+   * @param {() => Promise<void>} fn
+   * @returns {() => Promise<void>}
+   */
   function every(key, ms, fn) {
     const tick = async () => {
       clearTimeout(timers[key]);
@@ -736,7 +1221,9 @@ export function createPoller({
     const active =
       state.targets.some((t) => t.pods.length) ||
       Object.values(state.jobs).some((jobs) => jobs.some((j) => j.status !== "completed"));
-    const strained = state.targets.some((t) => t.vitals && t.vitals.load / t.vitals.cpus > 2);
+    const strained = state.targets.some(
+      (t) => t.vitals && /** @type {number} */ (t.vitals.load) / /** @type {number} */ (t.vitals.cpus) > 2,
+    );
     return active && !strained ? cfg.piEveryMs : cfg.piEveryMs * 2;
   };
   const targetsTick = every("targets", piInterval, pollTargets);
