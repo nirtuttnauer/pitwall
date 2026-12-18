@@ -39,7 +39,9 @@ fn iso(mins_ago: i64) -> String {
 /// The GitHub API objects shared with the page's tests: test/fixtures/github.json.
 fn github_api() -> &'static Value {
     static FIXTURE: OnceLock<Value> = OnceLock::new();
-    FIXTURE.get_or_init(|| serde_json::from_str(include_str!("../../../test/fixtures/github.json")).unwrap())
+    FIXTURE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../test/fixtures/github.json")).unwrap()
+    })
 }
 
 /// One GitHub API object from the shared fixture, with `fields` merged over it.

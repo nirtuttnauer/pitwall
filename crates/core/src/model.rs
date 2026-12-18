@@ -997,6 +997,18 @@ mod tests {
             assert_eq!(b.since, w["since"].as_i64());
         }
         assert_eq!(
+            m.targets
+                .iter()
+                .map(|t| t.waiting.len())
+                .collect::<Vec<_>>(),
+            e["targetWaiting"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap() as usize)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
             m.targets.iter().map(|t| t.queue.len()).collect::<Vec<_>>(),
             e["targetQueue"]
                 .as_array()
