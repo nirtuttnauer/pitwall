@@ -114,3 +114,24 @@ fn sizing_matches_the_page() {
         );
     }
 }
+
+#[test]
+fn job_kinds_match_the_page() {
+    use pitwall_core::model::Kind;
+    for v in cases()["kinds"].as_array().unwrap() {
+        let job = poller::Job {
+            status: v[0].as_str().unwrap().into(),
+            conclusion: v[1].as_str().map(String::from),
+            ..Default::default()
+        };
+        let got = match Kind::of(&job) {
+            Kind::Running => "running",
+            Kind::Queued => "queued",
+            Kind::Success => "success",
+            Kind::Failure => "failure",
+            Kind::Cancelled => "cancelled",
+            Kind::Skipped => "skipped",
+        };
+        assert_eq!(got, v[2].as_str().unwrap(), "{v}");
+    }
+}

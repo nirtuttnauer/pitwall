@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { authorOf } from "../src/authors.js";
 import { ago, clock, dur, pct } from "../src/format.js";
+import { kind } from "../src/model.js";
 import { bytes, cpuM, stepName } from "../src/poller.js";
 import { cpuQuantity, memQuantity } from "../src/rightsize.js";
 
@@ -35,3 +36,7 @@ test("invalid Kubernetes quantities are refused", () => {
 
 each("sizingCpu", ([m, want]) => assert.equal(cpuQuantity(m), want, `cpuQuantity(${m})`));
 each("sizingMem", ([b, want]) => assert.equal(memQuantity(b), want, `memQuantity(${b})`));
+
+each("kinds", ([status, conclusion, want]) =>
+  assert.equal(kind({ status, conclusion }), want, `${status}/${conclusion}`),
+);

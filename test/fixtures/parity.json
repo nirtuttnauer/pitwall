@@ -127,5 +127,19 @@
     }
   ],
   "sizingCpu": [[0, "0"], [1000, "1"], [800, "800m"], [1500, "1500m"]],
-  "sizingMem": [[1073741824, "1Gi"], [1610612736, "1536Mi"], [268435456, "256Mi"]]
+  "sizingMem": [[1073741824, "1Gi"], [1610612736, "1536Mi"], [268435456, "256Mi"]],
+  "kinds": [
+    ["in_progress", null, "running"],
+    ["queued", null, "queued"],
+    ["waiting", null, "queued"],
+    ["pending", "success", "queued"],
+    ["requested", null, "queued"],
+    ["completed", "success", "success"],
+    ["completed", "failure", "failure"],
+    ["completed", "timed_out", "failure"],
+    ["completed", "skipped", "skipped"],
+    ["completed", "cancelled", "cancelled"],
+    ["completed", "neutral", "cancelled"],
+    ["completed", null, "cancelled"]
+  ]
 }
