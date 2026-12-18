@@ -1,3 +1,4 @@
+// @ts-check
 // Who is behind a run: a person, a bot (Dependabot, Renovate, GitHub Actions…) or an AI coding
 // agent (Claude, Copilot, Codex, Devin…). Agents show up two ways: as their own GitHub App
 // account, or pushing under a person's account from a branch or commit that gives them away.
@@ -5,8 +6,11 @@
 
 import tables from "../shared/authors.json" with { type: "json" };
 
+/** @type {Record<string, string>} */
 const AGENT_ACCOUNTS = tables.agentAccounts;
+/** @type {Record<string, string>} */
 const AGENT_BRANCHES = tables.agentBranches;
+/** @type {Record<string, string>} */
 const BOT_NAMES = tables.botNames;
 
 /**
@@ -15,7 +19,7 @@ const BOT_NAMES = tables.botNames;
  */
 const MAIN_LINE = /^(main|master|trunk|gh-readonly-queue\/)/;
 
-/** Lines agents leave in the commit message, tried in order. */
+/** Lines agents leave in the commit message, tried in order. @type {[RegExp, string][]} */
 const AGENT_TRAILERS = [
   [/co-authored-by:\s*claude\b/i, "Claude"],
   [/generated with \[?claude code/i, "Claude"],
@@ -28,16 +32,25 @@ const AGENT_TRAILERS = [
   [/^aider: /i, "Aider"],
 ];
 
+/** @type {("human" | "bot" | "agent")[]} */
 export const AUTHOR_KINDS = ["human", "bot", "agent"];
+/** @type {Record<string, string>} */
 export const AUTHOR_LABEL = { human: "People", bot: "Bots", agent: "Agents" };
 
+/** @param {unknown} login @returns {string} */
 const bare = (login) => String(login ?? "").replace(/\[bot\]$/i, "");
+/** @param {unknown} login @param {unknown} type @returns {boolean} */
 const isBot = (login, type) => type === "Bot" || /\[bot\]$/i.test(String(login ?? ""));
 
 /**
  * Who started a run. `login`/`type` are the run's actor; `branch` its head branch and
  * `message` its head commit's message, which give away an agent pushing as a person.
  * → { kind: "human" | "bot" | "agent", name, login }. `login` is the account the run ran as.
+ * @typedef {"human" | "bot" | "agent"} AuthorKind
+ * @typedef {{ kind: AuthorKind, name: string, login: string }} Author
+ * @typedef {{ login?: string, type?: string, branch?: string, message?: string }} Who
+ * @param {Who} [who]
+ * @returns {Author}
  */
 export function authorOf({ login, type, branch, message } = {}) {
   const who = bare(login);
@@ -52,5 +65,5 @@ export function authorOf({ login, type, branch, message } = {}) {
   return { kind: "human", name: who || "someone", login: who };
 }
 
-/** Whether a job passes the wall's author filter ("all", "human", "bot" or "agent"). */
+/** Whether a job passes the wall's author filter ("all", "human", "bot" or "agent"). @param {{ author?: { kind?: string } }} job @param {string | null | undefined} filter @returns {boolean} */
 export const authorMatches = (job, filter) => !filter || filter === "all" || (job.author?.kind ?? "human") === filter;
