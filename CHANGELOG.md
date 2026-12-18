@@ -269,6 +269,12 @@ Everything since 0.2.0. The first release published on GitHub.
   server). `pitwall audit [--limit N] [--json]` reads it back, newest first; damaged lines are
   skipped, and a failed write never fails the change.
 
+### Added
+
+- **A shared sync token for the bundle relay.** With `PITWALL_SYNC_TOKEN` set,
+  `/api/bundle` needs `Authorization: Bearer <token>`, so another Pitwall can
+  export or import a bundle without being the page.
+
 ### Changed
 
 - The Docker image now includes `kubectl` (checked against its published checksum), for the Helm

@@ -379,6 +379,10 @@ config reloads the poller, and the answer is the CLI's summary
 `{ history: { added, present }, health: { added, present }, config: { written } }`.
 A bad bundle is a 400 with the reason and changes nothing.
 
+When `PITWALL_SYNC_TOKEN` is set, `/api/bundle` (read and write) needs it as
+`Authorization: Bearer <token>`, so another Pitwall instance can relay a bundle without being
+this page. Unset, the rules above apply unchanged.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.

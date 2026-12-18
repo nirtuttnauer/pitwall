@@ -681,3 +681,33 @@ test("the demo answers every list the page reads with a list", async () => {
     demo.stop();
   }
 });
+
+test("PITWALL_SYNC_TOKEN guards the bundle relay for clients that aren't the page", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-sync-"));
+  const srv = await startServer({ env: { PITWALL_DATA: dir, PITWALL_SYNC_TOKEN: "team-secret" } });
+  try {
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const auth = { Authorization: "Bearer team-secret" };
+    assert.equal((await fetch(`${srv.url}/api/bundle`)).status, 401, "no token");
+    assert.equal(
+      (await fetch(`${srv.url}/api/bundle`, { headers: { Authorization: "Bearer nope" } })).status,
+      401,
+      "a wrong token",
+    );
+    const got = await fetch(`${srv.url}/api/bundle`, { headers: auth });
+    assert.equal(got.status, 200);
+    assert.equal((await got.json()).v, 1);
+
+    const send = (headers) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await send({})).status, 403, "neither the page nor the token");
+    assert.equal((await send(auth)).status, 200, "the shared token stands in for the page");
+  } finally {
+    srv.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

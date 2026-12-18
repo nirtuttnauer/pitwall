@@ -865,6 +865,37 @@ const bundleDoc = (at, config, history, health) => ({ v: 1, at, config, history,
  * @param {Res} res
  * @param {URL} url
  */
+/** What a client without the page's own headers gets when the sync token is set. */
+const SYNC_AUTH = "This server wants its sync token: Authorization: Bearer <PITWALL_SYNC_TOKEN>.";
+
+/**
+ * True when the request carries the configured sync token (PITWALL_SYNC_TOKEN), compared in
+ * constant time. False when no token is configured.
+ * @param {Req} req
+ * @returns {boolean}
+ */
+function syncTokenOk(req) {
+  const want = process.env.PITWALL_SYNC_TOKEN;
+  if (!want) return false;
+  const got = String(req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+  const a = Buffer.from(got);
+  const b = Buffer.from(want);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/**
+ * True when /api/bundle reads may answer: always without a configured token, else only with it.
+ * @param {Req} req
+ * @returns {boolean}
+ */
+const syncAllowed = (req) => !process.env.PITWALL_SYNC_TOKEN || syncTokenOk(req);
+
+/**
+ * Merge a posted bundle into this server's data, atomically.
+ * @param {Req} req
+ * @param {Res} res
+ * @param {URL} url
+ */
 async function bundleRoute(req, res, url) {
   /** @type {unknown} */
   let posted;
@@ -1025,6 +1056,9 @@ const server = createServer(async (req, res) => {
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
   }
 
+  // The bundle relay can be guarded by a shared token (see syncTokenOk).
+  if (path === "/api/bundle" && req.method === "GET" && !syncAllowed(req)) return json(res, 401, { error: SYNC_AUTH });
+
   // The plain reads: one table, so a new one is a row and its method is decided once.
   /** @typedef {[string, string | null, () => unknown]} ReadRow */
   /** @type {ReadRow[]} */
@@ -1094,17 +1128,18 @@ const server = createServer(async (req, res) => {
       return handler(req, res);
     }
 
-  /** @typedef {[string, string, (req: Req, res: Res, url: URL) => unknown]} WriteRoute */
+  /** @typedef {[string, string, (req: Req, res: Res, url: URL) => unknown, boolean?]} WriteRoute */
   /** @type {WriteRoute[]} */
   const writes = [
     ["POST", "/api/action", actionRoute],
     ["POST", "/api/repos/change", repoChangeRoute],
     ["PUT", "/api/config", configRoute],
-    ["POST", "/api/bundle", bundleRoute],
+    ["POST", "/api/bundle", bundleRoute, true],
   ];
-  for (const [method, p, handler] of writes)
+  for (const [method, p, handler, viaToken] of writes)
     if (path === p && req.method === method) {
-      if (!ownPage()) return json(res, 403, { error: "Forbidden" });
+      // The bundle relay may come from another instance with the shared token instead.
+      if (!ownPage() && !(viaToken && syncTokenOk(req))) return json(res, 403, { error: "Forbidden" });
       return handler(req, res, url);
     }
 
