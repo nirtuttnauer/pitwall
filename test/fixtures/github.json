@@ -1,0 +1,17 @@
+{
+  "run": {
+    "name": "CI",
+    "head_branch": "main",
+    "event": "push",
+    "status": "completed",
+    "actor": { "login": "dev" }
+  },
+  "job": {
+    "name": "build",
+    "labels": ["pi-k3s"],
+    "status": "completed",
+    "conclusion": "success",
+    "runner_name": null,
+    "steps": []
+  }
+}

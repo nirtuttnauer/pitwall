@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
 
 mod common;
 
@@ -35,22 +36,39 @@ fn iso(mins_ago: i64) -> String {
     pitwall_core::format::iso(t)
 }
 
+/// The GitHub API objects shared with the page's tests: test/fixtures/github.json.
+fn github_api() -> &'static Value {
+    static FIXTURE: OnceLock<Value> = OnceLock::new();
+    FIXTURE.get_or_init(|| serde_json::from_str(include_str!("../../../test/fixtures/github.json")).unwrap())
+}
+
+/// One GitHub API object from the shared fixture, with `fields` merged over it.
+fn fixture(base: &Value, fields: Value) -> Value {
+    let mut object = base.clone();
+    for (key, value) in fields.as_object().unwrap() {
+        object[key] = value.clone();
+    }
+    object
+}
+
 /// GitHub for one repo, acme/app: a finished PR run with a failure, and a run still queued.
 fn github() -> String {
+    let api = github_api();
     let job = |id: u64, run: u64, name: &str, status: &str, conclusion: Value, mins: i64| {
-        json!({ "id": id, "run_id": run, "name": name, "status": status, "conclusion": conclusion,
-                "created_at": iso(mins), "started_at": if status == "queued" { Value::Null } else { iso(mins - 1).into() },
-                "completed_at": if status == "completed" { iso(mins - 6).into() } else { Value::Null },
-                "labels": ["pi-k3s"], "runner_name": null, "html_url": format!("https://github.com/acme/app/actions/runs/{run}/job/{id}"),
-                "steps": [{ "name": "Run tests", "status": "completed", "conclusion": conclusion, "number": 1 }] })
+        fixture(
+            &api["job"],
+            json!({ "id": id, "run_id": run, "name": name, "status": status, "conclusion": conclusion,
+                    "created_at": iso(mins), "started_at": if status == "queued" { Value::Null } else { iso(mins - 1).into() },
+                    "completed_at": if status == "completed" { iso(mins - 6).into() } else { Value::Null },
+                    "html_url": format!("https://github.com/acme/app/actions/runs/{run}/job/{id}"),
+                    "steps": [{ "name": "Run tests", "status": "completed", "conclusion": conclusion, "number": 1 }] }),
+        )
     };
     let runs = json!({ "workflow_runs": [
-        { "id": 100, "name": "CI", "display_title": "Fix the cart", "head_branch": "fix-cart", "event": "pull_request",
-          "status": "completed", "conclusion": "failure", "run_attempt": 1, "pull_requests": [], "actor": { "login": "dev" },
-          "head_sha": "abc123" },
-        { "id": 101, "name": "CI", "display_title": "Bump deps", "head_branch": "main", "event": "push",
-          "status": "queued", "conclusion": null, "run_attempt": 1, "pull_requests": [], "actor": { "login": "dev" },
-          "head_sha": "def456" },
+        fixture(&api["run"], json!({ "id": 100, "display_title": "Fix the cart", "head_branch": "fix-cart",
+                "event": "pull_request", "conclusion": "failure", "run_attempt": 1, "pull_requests": [], "head_sha": "abc123" })),
+        fixture(&api["run"], json!({ "id": 101, "display_title": "Bump deps", "status": "queued", "conclusion": null,
+                "run_attempt": 1, "pull_requests": [], "head_sha": "def456" })),
     ]});
     let pulls = json!([{ "number": 7, "head": { "ref": "fix-cart", "repo": { "full_name": "acme/app" } } }]);
     let jobs100 = json!({ "jobs": [

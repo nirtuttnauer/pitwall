@@ -1,11 +1,15 @@
 // Fixtures shared by the tests: a fake cluster snapshot, a fake GitHub, and the real server.
 
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+// The GitHub API objects shared with the CLI's Rust tests (crates/cli/tests/fake_cluster.rs).
+const GITHUB = JSON.parse(readFileSync(join(ROOT, "test/fixtures/github.json"), "utf8"));
 
 export const T0 = Date.parse("2026-01-10T12:00:00Z");
 export const iso = (msFromT0) => new Date(T0 + msFromT0).toISOString();
@@ -149,15 +153,14 @@ export function snapshot({
   });
 }
 
-/** A GitHub API job as the REST API returns it. */
+/** A GitHub API job as the REST API returns it: the shared fixture, overridable per test. */
 export function apiJob(
   id,
-  { name = "build", labels = ["pi-k3s"], status = "completed", conclusion = "success", runner = null, steps = [] } = {},
+  { status = GITHUB.job.status, conclusion = GITHUB.job.conclusion, runner = GITHUB.job.runner_name, ...over } = {},
 ) {
   return {
+    ...GITHUB.job,
     id,
-    name,
-    labels,
     status,
     conclusion: status === "completed" ? conclusion : null,
     created_at: iso(0),
@@ -165,7 +168,7 @@ export function apiJob(
     completed_at: status === "completed" ? iso(5 * MIN) : null,
     runner_name: runner,
     html_url: `https://github.com/x/y/actions/runs/1/job/${id}`,
-    steps,
+    ...over,
   };
 }
 
@@ -201,13 +204,11 @@ export function fakeGitHub(routes) {
 export const runsPath = (full, n = 30) => `/repos/${full}/actions/runs?per_page=${n}`;
 export const pullsPath = (full) => `/repos/${full}/pulls?state=all&sort=updated&direction=desc&per_page=50`;
 export const jobsPath = (full, runId) => `/repos/${full}/actions/runs/${runId}/jobs?per_page=100`;
-export const apiRun = (id, status = "completed") => ({
+/** A GitHub API workflow run: the shared fixture, overridable per test. */
+export const apiRun = (id, status = GITHUB.run.status) => ({
+  ...GITHUB.run,
   id,
-  name: "CI",
   display_title: `Run ${id}`,
-  head_branch: "main",
-  event: "push",
   status,
   created_at: iso(0),
-  actor: { login: "dev" },
 });
