@@ -371,7 +371,8 @@ serves them at `GET /api/audit?limit=N`: newest first, damaged lines skipped, `N
 default and at most 200. It is read-only and answers this machine only, like the rest of
 the API.
 
-**Team sync bundles.** The browser version serves the same bundle `pitwall export` writes:
+**Team sync bundles.** The browser version serves the same bundle `pitwall export` writes
+(and one Pitwall can be another's relay - see [docs/relay.md](docs/relay.md) for Docker and Helm):
 `GET /api/bundle` is `{ v, at, config, history, health }` from the running server's data.
 `POST /api/bundle?config=1` (this page only, like every write) merges a posted bundle with
 `pitwall import`'s rules: history by id (the local record wins, the bundle only fills its
