@@ -8,6 +8,19 @@ set up, where things live, how to run each version, the checks, and how pull req
 Found a security problem? Please report it privately, as [SECURITY.md](SECURITY.md) describes,
 not in an issue or pull request.
 
+## Contributor License Agreement
+
+Before your first pull request can be merged, you sign the
+[Pitwall Contributor License Agreement](CLA.md) (CLA). You keep the copyright in your work;
+the CLA lets the project use your contribution under any license, the open source one and
+others, including the commercial license of Pitwall Pro. Pitwall itself stays under
+Apache 2.0.
+
+Signing takes one comment. When you open a pull request, a bot asks you to sign and gives
+you the sentence to post; post it from the account that made the commits, and the check
+passes. You sign once, and it covers all your later pull requests. Signatures are kept on
+the `cla-signatures` branch.
+
 ## Setup
 
 You need:
@@ -155,6 +168,9 @@ a real host. `test/registry.test.js` shows how to use it.
   core takes a different SSH path.
 - **macOS app builds**: only when started by hand (Actions › CI › Run workflow, with the box
   ticked).
+
+[`cla.yml`](.github/workflows/cla.yml) checks that everyone who made a commit in a pull
+request has signed the [CLA](#contributor-license-agreement), and records new signatures.
 
 These jobs run on GitHub-hosted runners, not on a self-hosted one. The repository is public,
 and a pull request from a fork must never reach a self-hosted runner, so keep it that way
