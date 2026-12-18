@@ -4,6 +4,9 @@
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 
+/// The CLI binary the end-to-end tests run.
+pub const BIN: &str = env!("CARGO_BIN_EXE_pitwall");
+
 /// Headers GitHub sends with every API answer (the poller reads the rate limit).
 const GITHUB: &str = "Content-Type: application/json\r\nX-RateLimit-Remaining: 4999\r\n";
 

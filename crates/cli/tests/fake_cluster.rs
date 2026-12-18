@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 mod common;
 
-const BIN: &str = env!("CARGO_BIN_EXE_pitwall");
+use common::BIN;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

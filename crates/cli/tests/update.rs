@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 mod common;
 
-const BIN: &str = env!("CARGO_BIN_EXE_pitwall");
+use common::BIN;
 
 /// Serves `files` by path, and /repos/<REPO>/releases/latest from `release`.
 fn github(files: Arc<Mutex<HashMap<String, Vec<u8>>>>) -> String {
