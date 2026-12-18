@@ -179,7 +179,8 @@
     ],
     "bayExpected": [420000, null],
     "lastJob": [3],
-    "lastAt": [1796990280000]
+    "lastAt": [1796990280000],
+    "quietRepos": []
   },
   "jobs": {
     "acme/web": [

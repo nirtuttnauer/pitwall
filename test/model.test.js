@@ -487,6 +487,7 @@ test("the model summary matches the shared fixture", () => {
       ),
       laneItems: m.targets.map((T) => T.lanes.map((l) => l.map((s) => [s.start, s.end]))),
       activeRepos: m.activeRepos.length,
+      quietRepos: m.quietRepos.map((r) => r.name),
       metrics: {
         jobs: m.metrics.jobs,
         failed: m.metrics.failed,

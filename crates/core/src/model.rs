@@ -935,6 +935,18 @@ mod tests {
             vec![e["targetRunning"][0].as_u64().unwrap() as usize]
         );
         assert_eq!(m.active_repos.len(), want("activeRepos"));
+        assert_eq!(
+            m.quiet_repos
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            e["quietRepos"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_str().unwrap())
+                .collect::<Vec<_>>()
+        );
         assert_eq!(m.stale_jobs, want("staleJobs"));
         let stuck = m.targets[0].stuck.as_ref().expect("a stuck runner");
         let want_stuck = &e["stuck"][0];
