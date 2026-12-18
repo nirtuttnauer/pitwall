@@ -1,3 +1,4 @@
+// @ts-check
 // "This machine as a runner": the machine Pitwall runs on, registered as a self-hosted GitHub
 // Actions runner in one step. These are the plain parts, shared by the page, the browser server
 // (src/hostrunner-local.js does the work there) and mirrored in Rust (crates/core/src/hostrunner.rs)
@@ -18,6 +19,41 @@ const MAX_LABELS = 10;
 const TARGET_NAME = "This machine";
 export const DEFAULT_LABEL = "pitwall-local";
 
+/**
+ * A runner request as the page sends it.
+ * @typedef {Object} Request
+ * @property {"repos" | "org"} scope
+ * @property {string[]} repos
+ * @property {string} org
+ * @property {string} group
+ * @property {string[]} labels
+ * @property {string} name
+ * @property {string[]} watch
+ * @property {boolean} acceptPublic
+ */
+
+/**
+ * One runner a request makes.
+ * @typedef {Object} Instance
+ * @property {string} name
+ * @property {string} url
+ * @property {string} api
+ * @property {string} [repo]
+ * @property {string} [org]
+ */
+
+/**
+ * A runner record from runners.json.
+ * @typedef {Object} RunnerRecord
+ * @property {string} name
+ * @property {string} url
+ * @property {string} dir
+ * @property {string} label
+ * @property {string} service
+ * @property {string} [repo]
+ * @property {string} [org]
+ */
+
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const LABEL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 // GitHub organization names: letters, digits and hyphens, up to 39 characters, no hyphen at either end.
@@ -25,6 +61,7 @@ const ORG = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 // Runner group names may have spaces; they only ever travel as one argument, never through a shell.
 const GROUP = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$/;
 
+/** @param {unknown} s @returns {s is string} */
 export const isRunnerName = (s) => typeof s === "string" && NAME.test(s);
 
 /**
@@ -32,6 +69,7 @@ export const isRunnerName = (s) => typeof s === "string" && NAME.test(s);
  * linux-arm64, linux-arm, osx-x64, osx-arm64, win-x64, win-arm64. Node's names go in
  * (process.platform, process.arch); null when GitHub publishes no runner for it.
  */
+/** @param {string} platform @param {string} arch @returns {string | null} */
 export function runnerPlatform(platform, arch) {
   const os = { linux: "linux", darwin: "osx", win32: "win" }[platform];
   const cpu = { x64: "x64", arm64: "arm64", arm: "arm" }[arch];
@@ -40,6 +78,7 @@ export function runnerPlatform(platform, arch) {
 }
 
 /** A runner name from the machine's host name: "Nirs-MacBook-Pro.local" -> "Nirs-MacBook-Pro". */
+/** @param {string} hostname @returns {string} */
 export function defaultName(hostname) {
   const clean = String(hostname ?? "")
     .split(".")[0]
@@ -49,6 +88,7 @@ export function defaultName(hostname) {
   return clean || "pitwall-host";
 }
 
+/** @param {unknown} v @returns {string[]} */
 const list = (v) =>
   (Array.isArray(v) ? v : String(v ?? "").split(","))
     .map((s) => String(s).trim())
@@ -62,7 +102,13 @@ const list = (v) =>
  *   org   — the organization to register one runner for (scope "org"), group its runner group
  *   watch — the repos whose jobs the dashboard shows for it (the repos themselves, or for an org, a list)
  */
+/**
+ * @param {Record<string, any>} [input]
+ * @param {string} [hostname]
+ * @returns {{ request: Request, errors: Record<string, string> }}
+ */
 export function checkRequest(input = {}, hostname = "") {
+  /** @type {Record<string, string>} */
   const errors = {};
   const scope = input.scope === "org" ? "org" : "repos";
   const repos = scope === "repos" ? [...new Set(list(input.repos))] : [];
@@ -98,12 +144,14 @@ export function checkRequest(input = {}, hostname = "") {
   };
 }
 
+/** @param {string} base @param {string} repo @param {boolean} several @returns {string} */
 const instanceName = (base, repo, several) => (several ? `${base}-${repo.split("/")[1]}`.slice(0, 64) : base);
 
 /**
  * The runners a request makes: one per repo, or one for the organization.
  * Each: { name, url (what config.sh registers with), api (the API path its tokens come from), repo | org }.
  */
+/** @param {Request} request @returns {Instance[]} */
 export function instances(request) {
   if (request.scope === "org")
     return [
@@ -123,6 +171,10 @@ export function instances(request) {
  * repos: what GitHub said about each repo ({ full, private }, or { full, error } when it couldn't
  * be read). group: the organization's runner group ({ name, allowsPublic }), or { error }.
  * Public repos accept pull requests from forks, and a workflow from a fork runs on this machine.
+ */
+/**
+ * @param {{ repos?: { full: string, private?: boolean }[], group?: { name?: string, allowsPublic?: boolean, error?: string } | null }} [opts]
+ * @returns {string[]}
  */
 export function exposure({ repos = [], group = null } = {}) {
   const reasons = [];
@@ -144,7 +196,13 @@ export function exposure({ repos = [], group = null } = {}) {
 }
 
 /** The runner group to check: the one named, else the organization's default. */
+/**
+ * @param {any} groups
+ * @param {string} name
+ * @returns {{ name: string, allowsPublic: boolean } | { error: string }}
+ */
 export function pickGroup(groups, name) {
+  /** @type {any[]} */
   const all = Array.isArray(groups?.runner_groups) ? groups.runner_groups : [];
   const g = name ? all.find((x) => x.name.toLowerCase() === name.toLowerCase()) : all.find((x) => x.default);
   if (!g) return name ? { error: `No runner group called ${name}.` } : { error: "No default runner group." };
@@ -158,12 +216,19 @@ const HEX64 = /^[0-9a-f]{64}$/;
  * { version, name, url, sha256 }. GitHub states each asset's digest, and the release notes list
  * them too; where both are there they must agree, and a download with neither is refused.
  */
+/**
+ * @param {any} release
+ * @param {string} platform
+ * @returns {{ version: string, name: string, url: string, sha256: string }}
+ */
 export function pickAsset(release, platform) {
   const version = String(release?.tag_name ?? "").replace(/^v/, "");
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error("GitHub didn't say which runner version is current.");
   const ext = platform.startsWith("win-") ? "zip" : "tar.gz";
   const name = `actions-runner-${platform}-${version}.${ext}`;
-  const asset = (release.assets ?? []).find((a) => a.name === name);
+  /** @type {any[]} */
+  const assets = release.assets ?? [];
+  const asset = assets.find((a) => a.name === name);
   if (!asset) throw new Error(`The runner ${version} has no download for ${platform}.`);
   const url = String(asset.browser_download_url ?? "");
   if (!url.startsWith(`https://github.com/${RUNNER_REPO}/releases/download/`))
@@ -179,6 +244,7 @@ export function pickAsset(release, platform) {
 }
 
 /** config.sh's arguments (config.cmd's on Windows). The token is one of them: never print these. */
+/** @param {Instance} inst @param {Request} request @param {string} token @returns {string[]} */
 export function configArgs(inst, request, token) {
   return [
     "--unattended",
@@ -198,7 +264,9 @@ export function configArgs(inst, request, token) {
 }
 
 /** The systemd user unit for a runner on Linux: started with the session, restarted if it stops. */
+/** @param {string} name @returns {string} */
 export const unitName = (name) => `pitwall-runner-${name}.service`;
+/** @param {string} dir @param {string} name @returns {string} */
 export function systemdUnit(dir, name) {
   return `[Unit]
 Description=GitHub Actions runner ${name} (set up by Pitwall)
@@ -219,14 +287,17 @@ WantedBy=default.target
 }
 
 /** The runners Pitwall registered here, from runners.json; anything malformed is left out. */
+/** @param {unknown} text @returns {RunnerRecord[]} */
 export function parseRecords(text) {
   let raw;
   try {
-    raw = JSON.parse(text);
+    raw = JSON.parse(/** @type {string} */ (text));
   } catch {
     return [];
   }
-  return (Array.isArray(raw?.runners) ? raw.runners : []).filter(
+  /** @type {any[]} */
+  const list = Array.isArray(raw?.runners) ? raw.runners : [];
+  return list.filter(
     (r) =>
       r &&
       isRunnerName(r.name) &&
@@ -241,6 +312,10 @@ export function parseRecords(text) {
  * CPU busy since the last reading, from os.cpus()-style times: { busy, total } summed over cores.
  * Returns a fraction 0–1, or null without an earlier reading (or when the counters went back).
  */
+/**
+ * @param {{ times?: Record<string, number> }[]} [cpus]
+ * @returns {{ busy: number, total: number }}
+ */
 export function cpuTimes(cpus) {
   let busy = 0,
     total = 0;
@@ -252,6 +327,11 @@ export function cpuTimes(cpus) {
   }
   return { busy, total };
 }
+/**
+ * @param {{ busy: number, total: number } | null} [prev]
+ * @param {{ busy: number, total: number } | null} [cur]
+ * @returns {number | null}
+ */
 export function cpuBusy(prev, cur) {
   if (!prev || !cur || cur.total <= prev.total || cur.busy < prev.busy) return null;
   return Math.min(1, Math.max(0, (cur.busy - prev.busy) / (cur.total - prev.total)));
@@ -264,15 +344,22 @@ export function cpuBusy(prev, cur) {
  * organization's runner, or no admin rights), the ones registered here stand in for them.
  * local: { runners: [{ name, label }], usage: { cores, busy (0–1) | null, mem, memUsed } } or null.
  */
+/**
+ * @param {any[]} nodes
+ * @param {{ label: string }} target
+ * @param {{ runners?: { name: string, label: string }[], usage?: { cores: number, busy?: number | null, mem: number, memUsed: number } } | null} local
+ * @param {(name: string, opts: Record<string, any>) => any} makeNode
+ * @returns {any[]}
+ */
 export function withLocal(nodes, target, local, makeNode) {
   const here = (local?.runners ?? []).filter((r) => r.label === target.label);
   if (!here.length) return nodes;
-  const u = local.usage;
+  const u = local?.usage;
   const readings = u
     ? {
         cpuM: u.cores * 1000,
         mem: u.mem,
-        usage: Number.isFinite(u.busy) ? { cpuM: u.busy * u.cores * 1000, mem: u.memUsed } : null,
+        usage: Number.isFinite(u.busy) ? { cpuM: Number(u.busy) * u.cores * 1000, mem: u.memUsed } : null,
       }
     : {};
   const names = new Set(here.map((r) => r.name));
@@ -281,6 +368,7 @@ export function withLocal(nodes, target, local, makeNode) {
   return here.map((r) => makeNode(r.name, { ready: true, slotsFixed: 1, runner: true, local: true, ...readings }));
 }
 
+/** @param {any} t @param {string} label @returns {boolean} */
 const isHostTarget = (t, label) => t.source === "github" && t.label === label && t.name === TARGET_NAME;
 
 /**
@@ -288,10 +376,18 @@ const isHostTarget = (t, label) => t.source === "github" && t.label === label &&
  * label, watching their repos, so they show up on Now. A target that already watches that label
  * (any GitHub target) gains the repos instead. Returns the same array when nothing changes.
  */
+/**
+ * @param {any[]} targets
+ * @param {{ label: string, watch: string[] }} runner
+ * @param {string} id
+ * @returns {any[]}
+ */
 export function addHostTarget(targets, { label, watch }, id) {
   const same = targets.find((t) => t.source === "github" && t.label === label);
   if (same) {
-    const repos = [...new Set([...(same.repos ?? []), ...watch])];
+    /** @type {string[]} */
+    const before = same.repos ?? [];
+    const repos = [...new Set([...before, ...watch])];
     if (repos.length === (same.repos ?? []).length) return targets;
     return targets.map((t) => (t === same ? { ...t, repos } : t));
   }
@@ -302,6 +398,12 @@ export function addHostTarget(targets, { label, watch }, id) {
 /**
  * The targets after removing a runner: the "This machine" target goes once no runner Pitwall
  * registered here still has its label. A target you made or renamed yourself stays.
+ */
+/**
+ * @param {any[]} targets
+ * @param {string} label
+ * @param {{ label: string }[]} remaining
+ * @returns {any[]}
  */
 export function dropHostTarget(targets, label, remaining) {
   if (remaining.some((r) => r.label === label)) return targets;
