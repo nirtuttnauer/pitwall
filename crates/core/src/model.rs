@@ -198,7 +198,6 @@ pub struct Metrics {
 
 #[derive(Clone, Debug)]
 pub struct Model {
-    pub loading: bool,
     pub targets: Vec<TargetView>,
     pub metrics: Metrics,
     /// Repos with jobs: active ones first, then by latest activity.
@@ -754,7 +753,6 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
     let recent = recent(&all);
 
     Model {
-        loading: data.github.checked_at.is_none(),
         running_count: all.iter().filter(|j| j.kind == Kind::Running).count(),
         queue_count: targets.iter().map(|t| t.queue.len()).sum(),
         total_slots,
