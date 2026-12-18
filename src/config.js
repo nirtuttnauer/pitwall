@@ -39,13 +39,13 @@ export const MAX_REPOS = 50;
 /**
  * A GitHub owner or repo name, safe to put in an API path or a shell command unquoted.
  * @param {unknown} s
- * @returns {boolean}
+ * @returns {s is string}
  */
 export const isSlug = (s) => typeof s === "string" && SLUG_RE.test(s) && !s.endsWith(".git");
 /**
  * owner/name, each part a plain GitHub name.
  * @param {unknown} r
- * @returns {boolean}
+ * @returns {r is string}
  */
 export const isValidRepo = (r) => typeof r === "string" && REPO_RE.test(r) && !r.endsWith(".git");
 
