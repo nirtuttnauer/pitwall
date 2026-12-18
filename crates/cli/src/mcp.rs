@@ -110,6 +110,21 @@ fn repo_args() -> Value {
         "target": { "type": "string", "description": "Target id or name; needed only when there is more than one." },
     }, "required": ["repo"], "additionalProperties": false })
 }
+fn cost_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "days": { "type": "integer", "minimum": 1, "maximum": ops::MAX_COST_DAYS,
+                  "default": ops::COST_DAYS,
+                  "description": "The last n days of stored history." },
+        "hourly": { "type": "number", "minimum": 0,
+                    "description": "Also estimate the cost, at this price per bay-hour." },
+    }, "additionalProperties": false })
+}
+fn audit_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "limit": { "type": "integer", "minimum": 0, "default": 20,
+                   "description": "At most n entries, newest first; 0 for all." },
+    }, "additionalProperties": false })
+}
 
 const TOOLS: &[Tool] = &[
     Tool { name: "status", title: "Runner status", write: false, schema: no_args,
@@ -140,6 +155,10 @@ const TOOLS: &[Tool] = &[
         description: "Pull requests with jobs on the runners, newest activity first: passing, failing or running, counting each job's latest attempt, with the failing jobs and their failed step." },
     Tool { name: "machine_health", title: "Machine health", write: false, schema: no_args,
         description: "The hosts' vitals from the latest snapshot (load per CPU, temperature, memory, uptime, Raspberry Pi throttling) and each node's CPU and memory use." },
+    Tool { name: "audit", title: "Applied changes", write: false, schema: audit_args,
+        description: "The local audit log of applied changes (fleet, repo, host runner, rerun, cancel), newest first, at most limit entries (default 20, 0 for all). Read-only: it only reads audit.jsonl, it changes nothing." },
+    Tool { name: "cost", title: "Cost ledger", write: false, schema: cost_args,
+        description: "Bay-hours and jobs per target and per repo from stored history over the last days days (default 30, 1 to 365), and with hourly the estimated cost at that price per bay-hour. Read-only: it reads history only, it changes nothing." },
     Tool { name: "push_eta", title: "Predict a push", write: false, schema: eta_args,
         description: "If you pushed to this repo now: how long until its jobs get runners, how long they run, and when it's done (typical, and a quick-to-slow range), job by job, plus the busy bay that frees up first. Use it to answer \"should I push now?\". verdict is clear (starts within a minute), busy (under ten minutes) or backed_up." },
     Tool { name: "job_log", title: "Job log", write: false, schema: log_args,
@@ -396,6 +415,33 @@ impl Server {
             "repos" => return Ok(ops::repos(&p.snapshot())),
             "pull_requests" => return Ok(ops::prs(&p.snapshot())),
             "machine_health" => return Ok(ops::health(&p.snapshot())),
+            "audit" => {
+                let limit = match args.get("limit") {
+                    None | Some(Value::Null) => 20,
+                    Some(v) => v
+                        .as_u64()
+                        .map(|n| n as usize)
+                        .ok_or("--limit takes a whole number")?,
+                };
+                return Ok(ops::audit(&p.audit_path(), limit));
+            }
+            "cost" => {
+                let days = match args.get("days") {
+                    None | Some(Value::Null) => ops::COST_DAYS,
+                    Some(v) => v
+                        .as_u64()
+                        .map(|n| n as usize)
+                        .ok_or("--days takes a whole number")?,
+                };
+                let hourly =
+                    match args.get("hourly") {
+                        None | Some(Value::Null) => None,
+                        Some(v) => Some(v.as_f64().ok_or_else(|| {
+                            format!("--hourly takes a number, like 0.08, not {v}")
+                        })?),
+                    };
+                return p.cost(days, hourly);
+            }
             "push_eta" => {
                 let repo = args["repo"].as_str().ok_or("repo is required.")?;
                 return ops::eta(&p.snapshot(), repo, args["event"].as_str());
@@ -647,8 +693,9 @@ mod tests {
     #[test]
     fn every_read_tool_answers_on_the_demo() {
         let mut s = server(true);
-        // fleet_plan and the file-based proposals need a file on disk, and
-        // propose_runner_setup asks GitHub: they have their own tests below.
+        // fleet_plan and the file-based proposals need a file on disk,
+        // propose_runner_setup asks GitHub, and audit answers a list: they have their own
+        // tests below.
         for t in TOOLS.iter().filter(|t| {
             !t.write
                 && !matches!(
@@ -658,6 +705,7 @@ mod tests {
                         | "propose_fleet_change"
                         | "propose_runner_setup"
                         | "propose_import"
+                        | "audit"
                 )
         }) {
             let args = match t.name {
@@ -722,6 +770,100 @@ mod tests {
         assert_eq!(r["result"]["isError"], true);
         let r = call(&mut s, "predict", json!({ "add_bays": 65 }));
         assert_eq!(r["result"]["isError"], true);
+    }
+
+    #[test]
+    fn the_cost_tool_is_the_cli_ledger() {
+        let mut s = server(false);
+        let r = call(&mut s, "cost", json!({}));
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let d = &r["result"]["structuredContent"];
+        assert_eq!(d["v"], 1);
+        assert_eq!(d["days"], 30);
+        assert!(d["hourly"].is_null());
+        assert!(d["totalBayHours"].as_f64().unwrap() > 0.0);
+        assert!(d["totalCost"].is_null());
+        assert!(!d["targets"].as_array().unwrap().is_empty());
+        // The same flags, with the same meaning: a shorter window and a price.
+        let r = call(&mut s, "cost", json!({ "days": 7, "hourly": 0.08 }));
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let d = &r["result"]["structuredContent"];
+        assert_eq!(d["days"], 7);
+        assert_eq!(d["hourly"], 0.08);
+        assert_eq!(
+            d["totalCost"].as_f64().unwrap(),
+            0.08 * d["totalBayHours"].as_f64().unwrap()
+        );
+        // Out of range is the CLI's error, as a tool error the model can read.
+        for (args, why) in [
+            (json!({ "days": 0 }), "--days takes 1 to 365 days, not 0."),
+            (
+                json!({ "days": 366 }),
+                "--days takes 1 to 365 days, not 366.",
+            ),
+            (
+                json!({ "hourly": -1 }),
+                "--hourly takes a non-negative number",
+            ),
+            (json!({ "days": "x" }), "--days takes a whole number"),
+            (json!({ "hourly": "x" }), "--hourly takes a number"),
+        ] {
+            let r = call(&mut s, "cost", args);
+            assert_eq!(r["result"]["isError"], true);
+            assert!(
+                r["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains(why),
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_audit_tool_reads_the_log_newest_first() {
+        use crate::audit;
+        let dir = std::env::temp_dir().join(format!("pitwall-mcp-audit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("audit.jsonl");
+        for (i, action) in ["config", "repo", "fleet"].iter().enumerate() {
+            audit::append(
+                &path,
+                &audit::entry("cli", action, None, json!({ "i": i }), true, None),
+            )
+            .unwrap();
+        }
+        let mut s = Server::new(
+            Pitwall::live(Config::default(), vec![]).with_audit(path),
+            false,
+            Box::new(std::io::sink()),
+        );
+        // The default limit, newest first.
+        let r = call(&mut s, "audit", json!({}));
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let entries = r["result"]["structuredContent"].as_array().unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0]["action"], "fleet");
+        assert_eq!(entries[2]["action"], "config");
+        // A limit keeps the newest; 0 is all of them.
+        let r = call(&mut s, "audit", json!({ "limit": 1 }));
+        let entries = r["result"]["structuredContent"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["action"], "fleet");
+        let r = call(&mut s, "audit", json!({ "limit": 0 }));
+        assert_eq!(
+            r["result"]["structuredContent"].as_array().unwrap().len(),
+            3
+        );
+        // A bad limit is a tool error in the CLI's words.
+        let r = call(&mut s, "audit", json!({ "limit": -1 }));
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("--limit takes a whole number"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

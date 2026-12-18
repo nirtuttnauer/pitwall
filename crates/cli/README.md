@@ -246,6 +246,8 @@ config isn't the desktop app's, add `"env": { "PITWALL_CONFIG": "/path/to/config
 | `repos` | | Repos with runners and how they're doing |
 | `pull_requests` | | PRs' runs, with failing jobs and steps |
 | `machine_health` | | The hosts' vitals and nodes' use |
+| `audit` | | Applied changes, newest first (`limit`, default 20, 0 for all) |
+| `cost` | | Bay-hours and jobs per target and repo from history (`days`, `hourly`) |
 | `job_log` | | The end of a job's log (`job_id`, `lines`) |
 | `push_eta` | | If you pushed now: wait, run and done times for each job (`repo`, `event`) |
 | `rerun_job` | yes | Rerun a finished job (`job_id`) |

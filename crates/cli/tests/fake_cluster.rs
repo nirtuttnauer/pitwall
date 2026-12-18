@@ -558,7 +558,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "pitwall");
-    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 18);
     assert_eq!(
         r[2]["result"]["structuredContent"]["targets"][0]["ok"],
         true
@@ -579,7 +579,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 21);
+    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 23);
     assert_eq!(by_id(2)["result"]["isError"], false, "{}", by_id(2));
     assert_eq!(f.posts(), "POST repos/acme/app/actions/jobs/1001/rerun\n");
     assert_eq!(by_id(3)["result"]["isError"], false, "{}", by_id(3));

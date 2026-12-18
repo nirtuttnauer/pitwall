@@ -23,6 +23,11 @@ Everything since 0.2.0. The first release published on GitHub.
   price is invented). `--json` is
   `{ v, at, days, hourly, targets, repos, totalBayHours, totalCost }`, with every repo and the
   exact sums.
+- **Cost and audit for agents.** The MCP server gains two read-only tools, offered without
+  `--allow-write`: `cost` (`days`, 1..365, default 30, and an optional `hourly` price) returns
+  the same ledger document as `pitwall cost --json`, and `audit` (`limit`, default 20, 0 for
+  all) the same entries as `pitwall audit --json`, newest first. They only read stored
+  history and `audit.jsonl`; a bad argument is the CLI's own error.
 - **Recent changes in Settings.** The audit log (`audit.jsonl`) is now shown in the page,
   in both the browser version and the desktop app: time, source, action, target, whether it
   worked and its message, newest first, read when Settings opens (with a refresh button).

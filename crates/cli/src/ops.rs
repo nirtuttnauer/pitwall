@@ -97,6 +97,14 @@ impl Pitwall {
         &self.sync
     }
 
+    /// Where the audit log is: the path set with with_audit, else audit.jsonl beside the
+    /// config file (the same place `pitwall audit` reads when it isn't given --config).
+    pub fn audit_path(&self) -> PathBuf {
+        self.audit
+            .clone()
+            .unwrap_or_else(|| audit::beside(&self.sync.config))
+    }
+
     pub fn is_demo(&self) -> bool {
         self.demo
     }
