@@ -31,7 +31,7 @@ const MIN = 60_000;
  * @property {string} [branch]
  * @property {string | null} sha
  * @property {string} target
- * @property {string} kind
+ * @property {"success" | "failure" | "skipped" | "cancelled"} kind
  * @property {string | null} failed
  * @property {number} created
  * @property {number | null} started
@@ -76,7 +76,7 @@ const MIN = 60_000;
  * @typedef {Object} FrameBay
  * @property {number} lane
  * @property {RJob | null} job
- * @property {string} state
+ * @property {"running" | "boxed" | "free"} state
  * @property {number} elapsed
  * @property {number} progress
  */
@@ -116,7 +116,7 @@ export const SPEEDS = [
 ];
 
 /** The kind a finished record is drawn as (the same words the live screens use). */
-/** @param {string | undefined} result @returns {string} */
+/** @param {string | undefined} result @returns {"success" | "failure" | "skipped" | "cancelled"} */
 export function resultKind(result) {
   if (result === "success") return "success";
   if (result === "failure" || result === "timed_out" || result === "startup_failure") return "failure";
@@ -314,6 +314,7 @@ export function frameAt(rp, t) {
     }
   }
   const targets = rp.targets.map((T) => {
+    /** @type {FrameBay[]} */
     const bays = T.lanes.map((lane, i) => {
       // Each lane's jobs are ordered by `started` and non-overlapping, so a single scan with
       // early exit finds either the running job or the latest job that ended within BOXED_MS.

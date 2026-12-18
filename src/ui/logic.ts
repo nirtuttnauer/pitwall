@@ -96,7 +96,7 @@ export interface ReplayJob {
   id: number;
   repo: string;
   name: string;
-  branch: string;
+  branch?: string;
   sha: string | null;
   target: string;
   kind: "success" | "failure" | "cancelled" | "skipped";
@@ -146,8 +146,7 @@ export const replayDay = rewind.replayDay as unknown as (
   now: number,
   targets?: { id: string; name: string; slots: number }[],
 ) => ReplayData;
-export const frameAt = rewind.frameAt as unknown as (rp: ReplayData, t: number) => ReplayFrame;
-export { advance, firstMoment } from "../replay.js";
+export { advance, firstMoment, frameAt } from "../replay.js";
 export const dayStart = rewind.dayStart as (t: number) => number;
 export const replayHash = rewind.replayHash as (t: number) => string;
 export const parseReplayHash = rewind.parseReplayHash as (hash: string) => { day: number; t: number | null } | null;
