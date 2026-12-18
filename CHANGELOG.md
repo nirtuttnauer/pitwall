@@ -14,6 +14,15 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Team sync bundles in the browser version.** `GET /api/bundle` serves the running
+  server's config, history and health as one bundle (the shape `pitwall export` writes), and
+  `POST /api/bundle?config=1` merges a posted bundle with the CLI's `pitwall import` rules
+  (history by id with the local record kept, health by target and time with the local sample
+  kept, both pruned to their keep windows, the config only when asked) and answers with the
+  same summary. History and health are written atomically, a new config reloads the poller,
+  and a bad bundle is a 400 that changes nothing. The merge lives in `src/bundle.js`, and
+  `test/fixtures/import-merge.json` is read by both its test and a Rust test in
+  `crates/cli/src/ops.rs` so the two implementations can't drift apart.
 - **GitLab project runners and jobs, a second runner source (first slice).** A target can now be
   `source: "gitlab"` with `repos` of `group/project` and an optional `host` (default
   `https://gitlab.com`, https with no path). Pitwall reads each project's runners with

@@ -19,6 +19,7 @@ import { promisify } from "node:util";
 import { gzip as gzipCallback } from "node:zlib";
 import { runAction } from "./src/actions.js";
 import { appendAudit, auditEntry, readAudit } from "./src/audit.js";
+import { mergeBundle } from "./src/bundle.js";
 import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
 import { demoConfig, demoHealth, demoHistory, demoLog, demoState } from "./src/demo.js";
 import { displaySummary, displayText } from "./src/display.js";
@@ -846,6 +847,62 @@ async function configRoute(req, res) {
 }
 
 /**
+ * One bundle of local data: the shape `pitwall export` writes and `POST /api/bundle` reads
+ * (src/bundle.js).
+ * @param {number} at
+ * @param {unknown} config
+ * @param {unknown[]} history
+ * @param {unknown[]} health
+ * @returns {{ v: number, at: number, config: unknown, history: unknown[], health: unknown[] }}
+ */
+const bundleDoc = (at, config, history, health) => ({ v: 1, at, config, history, health });
+
+/**
+ * Merge a posted bundle into this server's data with the CLI's rules (src/bundle.js), then
+ * save it: history and health atomically, and the config too with ?config=1 (the poller
+ * reloads for a new config). Answers with the summary the CLI prints.
+ * @param {Req} req
+ * @param {Res} res
+ * @param {URL} url
+ */
+async function bundleRoute(req, res, url) {
+  /** @type {unknown} */
+  let posted;
+  try {
+    posted = JSON.parse(await readBody(req, 64 << 20));
+  } catch (e) {
+    return json(res, 400, { error: `This isn't a Pitwall export: ${String(/** @type {any} */ (e)?.message ?? e)}` });
+  }
+  /** @type {ReturnType<typeof mergeBundle>} */
+  let merged;
+  try {
+    merged = mergeBundle({ history, health, config }, posted, url.searchParams.get("config") === "1");
+  } catch (e) {
+    return json(res, 400, { error: String(/** @type {any} */ (e)?.message ?? e) });
+  }
+  try {
+    // Through a temporary file and rename, like the config: a crash can't leave half a file.
+    await writeFile(`${HISTORY}.tmp`, toLines(merged.history).join("\n") + (merged.history.length ? "\n" : ""));
+    await rename(`${HISTORY}.tmp`, HISTORY);
+    await writeFile(`${HEALTH}.tmp`, healthLines(merged.health).join("\n") + (merged.health.length ? "\n" : ""));
+    await rename(`${HEALTH}.tmp`, HEALTH);
+    history = merged.history;
+    health = merged.health;
+    if (merged.config) {
+      await writeFile(`${CONFIG}.tmp`, JSON.stringify(merged.config, null, 2));
+      await rename(`${CONFIG}.tmp`, CONFIG);
+      config = merged.config;
+      poller.reload();
+    }
+    return json(res, 200, merged.summary);
+  } catch (e) {
+    return json(res, 500, {
+      error: `Couldn't save the merged bundle: ${String(/** @type {any} */ (e)?.message ?? e)}`,
+    });
+  }
+}
+
+/**
  * A plugin's own route under /api/x/: its handler, with the page-only rule for writes.
  * @param {Req} req
  * @param {Res} res
@@ -939,6 +996,13 @@ const server = createServer(async (req, res) => {
       ["/api/state", null, 200, "json", () => demoState(Date.now())],
       ["/api/history", null, 200, "json", () => demoHistory(Date.now())],
       ["/api/health", null, 200, "json", () => healthSince(demoHealth(Date.now()), since)],
+      [
+        "/api/bundle",
+        "GET",
+        200,
+        "json",
+        () => bundleDoc(Date.now(), demoConfig(), demoHistory(Date.now()), demoHealth(Date.now())),
+      ],
       ["/api/config", "GET", 200, "json", () => demoConfig()],
       ["/api/info", null, 200, "json", () => info(true)],
       ["/api/log", null, 200, "text", () => demoLog()],
@@ -970,6 +1034,7 @@ const server = createServer(async (req, res) => {
     ["/api/config", "GET", () => config],
     ["/api/history", "GET", () => history],
     ["/api/health", "GET", () => healthSince(health, since)],
+    ["/api/bundle", "GET", () => bundleDoc(Date.now(), config, history, health)],
   ];
   for (const [p, method, handler] of reads)
     if (path === p && (method === null || req.method === method)) return json(res, 200, handler());
@@ -1029,17 +1094,18 @@ const server = createServer(async (req, res) => {
       return handler(req, res);
     }
 
-  /** @typedef {[string, string, (req: Req, res: Res) => unknown]} WriteRoute */
+  /** @typedef {[string, string, (req: Req, res: Res, url: URL) => unknown]} WriteRoute */
   /** @type {WriteRoute[]} */
   const writes = [
     ["POST", "/api/action", actionRoute],
     ["POST", "/api/repos/change", repoChangeRoute],
     ["PUT", "/api/config", configRoute],
+    ["POST", "/api/bundle", bundleRoute],
   ];
   for (const [method, p, handler] of writes)
     if (path === p && req.method === method) {
       if (!ownPage()) return json(res, 403, { error: "Forbidden" });
-      return handler(req, res);
+      return handler(req, res, url);
     }
 
   // Static files from dist/ only: a flat name with a known type, at the top or in assets/, never "..".

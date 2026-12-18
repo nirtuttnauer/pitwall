@@ -1638,6 +1638,62 @@ fn write_jsonl(path: &Path, records: &[Value]) -> Result<(), String> {
     write_if_changed(path, &text)
 }
 
+/// What merging a bundle into local data gives: the records, the config to write (when it
+/// was asked for) and the same counts `pitwall import` reports. Nothing has been written.
+pub struct Merged {
+    pub history: Vec<Value>,
+    pub health: Vec<Value>,
+    pub config: Option<Config>,
+    pub history_added: usize,
+    pub history_present: usize,
+    pub health_added: usize,
+    pub health_present: usize,
+}
+
+/// The config a bundle brings, when it is being imported: parsed and checked again. None
+/// when the caller didn't ask for it. A bundle with no config is an error, like --config.
+fn bundle_config(bundle: &Value, with_config: bool) -> Result<Option<Config>, String> {
+    if !with_config {
+        return Ok(None);
+    }
+    let value = bundle
+        .get("config")
+        .filter(|c| !c.is_null())
+        .ok_or("This export has no config to import.")?;
+    let cfg: Config = serde_json::from_value(value.clone())
+        .map_err(|e| format!("The export's config isn't a Pitwall config: {e}"))?;
+    config::validate(&cfg).map_err(|e| format!("The export's config isn't valid: {e}"))?;
+    Ok(Some(cfg))
+}
+
+/// Merge a bundle into local records: history by id (the local record wins, the bundle's
+/// copy fills its gaps) and health by (target, t) (the local sample wins), both pruned to the
+/// app's keep windows. The config is merged only with `with_config`. Pure: it reads and
+/// writes nothing, so the page (src/bundle.js) and the CLI are tested on the same fixture.
+pub fn merge_bundle(
+    bundle: &Value,
+    history: Vec<Value>,
+    health: Vec<Value>,
+    with_config: bool,
+    now: i64,
+) -> Result<Merged, String> {
+    check_bundle(bundle)?;
+    let config = bundle_config(bundle, with_config)?;
+    let history_in = bundle["history"].as_array().cloned().unwrap_or_default();
+    let health_in = bundle["health"].as_array().cloned().unwrap_or_default();
+    let (history, history_added, history_present) = merge_history(history, &history_in);
+    let (health, health_added, health_present) = merge_health(health, &health_in);
+    Ok(Merged {
+        history: prune_history(history, now),
+        health: prune_health(health, now),
+        config,
+        history_added,
+        history_present,
+        health_added,
+        health_present,
+    })
+}
+
 /// Merge a bundle into the local files. Nothing is written until the whole bundle is valid
 /// and, for the config, the question is answered yes.
 ///
@@ -1659,16 +1715,8 @@ pub fn import_bundle(
     now: i64,
 ) -> Result<Value, String> {
     check_bundle(bundle)?;
-    let history_in = bundle["history"].as_array().cloned().unwrap_or_default();
-    let health_in = bundle["health"].as_array().cloned().unwrap_or_default();
-    let config = if with_config {
-        let value = bundle
-            .get("config")
-            .filter(|c| !c.is_null())
-            .ok_or("This export has no config to import.")?;
-        let cfg: Config = serde_json::from_value(value.clone())
-            .map_err(|e| format!("The export's config isn't a Pitwall config: {e}"))?;
-        config::validate(&cfg).map_err(|e| format!("The export's config isn't valid: {e}"))?;
+    let config = bundle_config(bundle, with_config)?;
+    if let Some(cfg) = &config {
         // A dry run changes nothing, so there is nothing to agree to.
         if !dry_run {
             ask(
@@ -1681,27 +1729,33 @@ pub fn import_bundle(
                 yes,
             )?;
         }
-        Some(cfg)
-    } else {
-        None
-    };
+    }
+
+    let Merged {
+        history,
+        health,
+        config,
+        history_added,
+        history_present,
+        health_added,
+        health_present,
+    } = merge_bundle(
+        bundle,
+        read_jsonl(&files.history, is_history)?,
+        read_jsonl(&files.health, is_health)?,
+        with_config,
+        now,
+    )?;
+
     let would_write = config.is_some();
-
-    let (history, h_added, h_present) =
-        merge_history(read_jsonl(&files.history, is_history)?, &history_in);
-    let (health, s_added, s_present) =
-        merge_health(read_jsonl(&files.health, is_health)?, &health_in);
-    let history = prune_history(history, now);
-    let health = prune_health(health, now);
-
     let written = if dry_run {
         false
     } else {
         write_jsonl(&files.history, &history)?;
         write_jsonl(&files.health, &health)?;
-        match config {
+        match &config {
             Some(cfg) => {
-                config::save(&files.config, &cfg)?;
+                config::save(&files.config, cfg)?;
                 true
             }
             None => false,
@@ -1716,8 +1770,8 @@ pub fn import_bundle(
         "v": 1,
         "at": now,
         "dryRun": dry_run,
-        "history": { "added": h_added, "present": h_present },
-        "health": { "added": s_added, "present": s_present },
+        "history": { "added": history_added, "present": history_present },
+        "health": { "added": health_added, "present": health_present },
         "config": config_summary,
     }))
 }
@@ -2897,6 +2951,77 @@ mod tests {
         assert_eq!(health[1]["load"], 3);
         assert!(!files.config.exists());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_shared_fixture_merges_the_same_as_the_page() {
+        // The same file test/bundle.test.js reads: the anti-drift contract with src/bundle.js.
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../../test/fixtures/import-merge.json")).unwrap();
+        let now = fixture["now"].as_i64().unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let local = &case["local"];
+            let merged = merge_bundle(
+                &case["bundle"],
+                local["history"].as_array().unwrap().clone(),
+                local["health"].as_array().unwrap().clone(),
+                case["withConfig"].as_bool().unwrap_or(false),
+                now,
+            )
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+
+            let ids: Vec<u64> = merged
+                .history
+                .iter()
+                .map(|r| r["id"].as_u64().unwrap())
+                .collect();
+            let want: Vec<u64> = case["expected"]["historyIds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_u64().unwrap())
+                .collect();
+            assert_eq!(ids, want, "{name}: history ids");
+
+            let keys: Vec<Value> = merged
+                .health
+                .iter()
+                .map(|s| json!([s["target"], s["t"]]))
+                .collect();
+            assert_eq!(
+                keys,
+                case["expected"]["healthKeys"].as_array().unwrap().clone(),
+                "{name}: health keys"
+            );
+
+            if let Some(fields) = case["expected"]["historyFields"].as_object() {
+                for (id, fields) in fields {
+                    let rec = merged
+                        .history
+                        .iter()
+                        .find(|r| r["id"].as_u64() == id.parse::<u64>().ok())
+                        .unwrap_or_else(|| panic!("{name}: history {id} is there"));
+                    for (k, v) in fields.as_object().unwrap() {
+                        assert_eq!(&rec[k.as_str()], v, "{name}: history {id}.{k}");
+                    }
+                }
+            }
+            if let Some(fields) = case["expected"]["healthFields"].as_array() {
+                for (i, fields) in fields.iter().enumerate() {
+                    for (k, v) in fields.as_object().unwrap() {
+                        assert_eq!(&merged.health[i][k.as_str()], v, "{name}: health {i}.{k}");
+                    }
+                }
+            }
+
+            let summary = json!({
+                "history": { "added": merged.history_added, "present": merged.history_present },
+                "health": { "added": merged.health_added, "present": merged.health_present },
+                "config": { "written": merged.config.is_some() },
+            });
+            assert_eq!(summary, case["expected"]["summary"], "{name}: summary");
+        }
     }
 
     #[test]

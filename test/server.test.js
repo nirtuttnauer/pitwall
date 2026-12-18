@@ -496,6 +496,167 @@ test("this machine as a runner: only this page may ask, and bad requests are ref
   assert.equal(failed.detail.op, "remove");
 });
 
+test("a bundle exports the local data and imports it back with the CLI's merge rules", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-bundle-"));
+  const now = Date.now();
+  const old = now - 91 * 86_400_000;
+  const aTarget = (id, name, host) => ({
+    id,
+    name,
+    source: "ssh",
+    hosts: [host],
+    repos: [],
+    label: "pi-k3s",
+    slotsPerNode: null,
+    enabled: false,
+  });
+  const localConfig = { targets: [aTarget("before", "Before", "before-pi")] };
+  const teamConfig = { targets: [aTarget("team", "Team Pi", "team-pi")] };
+  await writeFile(join(dir, "config.json"), JSON.stringify(localConfig));
+  await writeFile(
+    join(dir, "history.jsonl"),
+    `${[
+      { id: 1, repo: "acme/app", completed: now - 1000 },
+      { id: 2, repo: "old", completed: old },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`,
+  );
+  await writeFile(
+    join(dir, "health.jsonl"),
+    `${[
+      { t: now - 1000, target: "pi", load: 1 },
+      { t: old, target: "pi", load: 9 },
+    ]
+      .map((s) => JSON.stringify(s))
+      .join("\n")}\n`,
+  );
+  const srv = await startServer({ env: { PITWALL_DATA: dir, PITWALL_RUNNERS: join(dir, "runners") } });
+  try {
+    // GET is a read of the same three files as one bundle (the old lines were pruned at start).
+    assert.equal(
+      (await fetch(`${srv.url}/api/bundle`, { headers: { Origin: "https://evil.example" } })).status,
+      403,
+      "a cross-site read",
+    );
+    const exported = await (await fetch(`${srv.url}/api/bundle`)).json();
+    assert.equal(exported.v, 1);
+    assert.ok(exported.at > 0);
+    assert.deepEqual(exported.config, localConfig);
+    assert.deepEqual(
+      exported.history.map((r) => r.id),
+      [1],
+    );
+    assert.deepEqual(
+      exported.health.map((s) => [s.target, s.t]),
+      [["pi", now - 1000]],
+    );
+
+    const send = (body, query = "", headers = { "X-Pitwall": "1" }) =>
+      fetch(`${srv.url}/api/bundle${query}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+    const posted = {
+      v: 1,
+      at: now,
+      config: teamConfig,
+      history: [
+        { id: 1, repo: "acme/app", name: "from bundle" },
+        { id: 3, repo: "acme/app", completed: now - 2000 },
+      ],
+      health: [
+        { t: now - 1000, target: "pi", load: 2 },
+        { t: now - 2000, target: "pi", load: 3 },
+      ],
+    };
+    // Only this page may write, like every other write.
+    assert.equal((await send(posted, "", {})).status, 403, "missing X-Pitwall");
+    assert.equal(
+      (await send(posted, "", { "X-Pitwall": "1", Origin: "https://evil.example" })).status,
+      403,
+      "foreign origin",
+    );
+
+    const res = await send(posted, "?config=1");
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      history: { added: 1, present: 1 },
+      health: { added: 1, present: 1 },
+      config: { written: true },
+    });
+
+    // The running server shows the merge: a new id, a filled field, the local health sample kept.
+    const after = await (await fetch(`${srv.url}/api/bundle`)).json();
+    assert.deepEqual(
+      after.history.map((r) => r.id),
+      [1, 3],
+    );
+    assert.equal(after.history[0].name, "from bundle");
+    assert.deepEqual(
+      after.health.map((s) => [s.target, s.t, s.load]),
+      [
+        ["pi", now - 1000, 1],
+        ["pi", now - 2000, 3],
+      ],
+    );
+    assert.deepEqual(after.config, teamConfig);
+    // And so do the files on disk.
+    const lines = async (name) =>
+      (await readFile(join(dir, name), "utf8"))
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l));
+    assert.deepEqual(
+      (await lines("history.jsonl")).map((r) => r.id),
+      [1, 3],
+    );
+    assert.deepEqual(
+      (await lines("health.jsonl")).map((s) => s.load),
+      [1, 3],
+    );
+    assert.deepEqual(JSON.parse(await readFile(join(dir, "config.json"), "utf8")), teamConfig);
+
+    // A bad bundle is a 400 with its reason, and changes nothing.
+    const before = {
+      history: await readFile(join(dir, "history.jsonl"), "utf8"),
+      health: await readFile(join(dir, "health.jsonl"), "utf8"),
+      config: await readFile(join(dir, "config.json"), "utf8"),
+    };
+    const notJson = await fetch(`${srv.url}/api/bundle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Pitwall": "1" },
+      body: "{",
+    });
+    assert.equal(notJson.status, 400);
+    assert.match((await notJson.json()).error, /isn't a Pitwall export/);
+    for (const [bad, why] of [
+      [{ v: 2, history: [], health: [] }, /version 2/],
+      [{ v: 1, history: {}, health: [] }, /"history" should be a list/],
+      [{ v: 1, history: [], health: [{ t: 1 }] }, /needs a target and a time/],
+      [
+        { v: 1, history: [], health: [], config: { targets: [{ name: "", hosts: [], label: "" }] } },
+        /config isn't valid/,
+      ],
+    ]) {
+      const r = await send(bad, "?config=1");
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).error, why);
+    }
+    const noConfig = await send({ v: 1, history: [], health: [] }, "?config=1");
+    assert.equal(noConfig.status, 400);
+    assert.match((await noConfig.json()).error, /no config/);
+    assert.equal(await readFile(join(dir, "history.jsonl"), "utf8"), before.history);
+    assert.equal(await readFile(join(dir, "health.jsonl"), "utf8"), before.health);
+    assert.equal(await readFile(join(dir, "config.json"), "utf8"), before.config);
+  } finally {
+    srv.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("the demo answers every list the page reads with a list", async () => {
   const demo = await startServer({ args: ["--demo"] });
   try {

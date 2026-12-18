@@ -368,6 +368,16 @@ serves them at `GET /api/audit?limit=N`: newest first, damaged lines skipped, `N
 default and at most 200. It is read-only and answers this machine only, like the rest of
 the API.
 
+**Team sync bundles.** The browser version serves the same bundle `pitwall export` writes:
+`GET /api/bundle` is `{ v, at, config, history, health }` from the running server's data.
+`POST /api/bundle?config=1` (this page only, like every write) merges a posted bundle with
+`pitwall import`'s rules: history by id (the local record wins, the bundle only fills its
+gaps), health by `(target, t)` (the local sample wins), both pruned to 90 and 30 days, and
+the config only when `?config=1` is given. History and health are written atomically, a new
+config reloads the poller, and the answer is the CLI's summary
+`{ history: { added, present }, health: { added, present }, config: { written } }`.
+A bad bundle is a 400 with the reason and changes nothing.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.
