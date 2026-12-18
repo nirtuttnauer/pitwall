@@ -29,6 +29,7 @@ import { createHostRunners, STEP_MS } from "./src/hostrunner-local.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
 import { CONTENT_TYPE as METRICS_TYPE, prometheusText } from "./src/metrics.js";
 import { nodeSlots } from "./src/model.js";
+import { verifyOidc } from "./src/oidc.js";
 import { extraHosts, isOwnHost, isOwnOrigin } from "./src/origin.js";
 import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
@@ -103,6 +104,14 @@ const DISPLAY_HOST = process.env.PITWALL_DISPLAY_HOST || "0.0.0.0";
 const METRICS_TOKEN = process.env.PITWALL_METRICS_TOKEN || "";
 const METRICS_PORT = process.env.PITWALL_METRICS_PORT;
 const METRICS_HOST = process.env.PITWALL_METRICS_HOST || "0.0.0.0";
+// Optional OIDC bearer tokens for the bundle relay (src/oidc.js), beside PITWALL_SYNC_TOKEN:
+// a team's identity provider decides who may relay a bundle. The two go together.
+const OIDC_ISSUER = process.env.PITWALL_OIDC_ISSUER || "";
+const OIDC_AUDIENCE = process.env.PITWALL_OIDC_AUDIENCE || "";
+if (Boolean(OIDC_ISSUER) !== Boolean(OIDC_AUDIENCE)) {
+  console.error("PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE go together: set both or neither.");
+  process.exit(1);
+}
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
 
 const sshOpts = [
@@ -885,10 +894,35 @@ function syncTokenOk(req) {
 
 /**
  * True when /api/bundle reads may answer: always without a configured token, else only with it.
+ * An OIDC bearer is checked beside this (see oidcError).
  * @param {Req} req
  * @returns {boolean}
  */
 const syncAllowed = (req) => !process.env.PITWALL_SYNC_TOKEN || syncTokenOk(req);
+
+/**
+ * The bearer token a request carries, if any.
+ * @param {Req} req
+ * @returns {string}
+ */
+const bearer = (req) => /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization ?? ""))?.[1]?.trim() ?? "";
+
+/**
+ * Why an OIDC bearer isn't acceptable, or null when it is. One short line: no claims and no
+ * key material reach the answer.
+ * @param {string} token
+ * @returns {Promise<string | null>}
+ */
+async function oidcError(token) {
+  try {
+    await verifyOidc(token, { issuer: OIDC_ISSUER, audience: OIDC_AUDIENCE });
+    return null;
+  } catch (e) {
+    return String(/** @type {any} */ (e)?.message ?? e)
+      .split("\n")[0]
+      .slice(0, 200);
+  }
+}
 
 /**
  * Merge a posted bundle into this server's data, atomically.
@@ -1056,8 +1090,18 @@ const server = createServer(async (req, res) => {
     if (path.startsWith("/api/")) return json(res, 400, { error: "This is the demo: nothing is changed." });
   }
 
-  // The bundle relay can be guarded by a shared token (see syncTokenOk).
-  if (path === "/api/bundle" && req.method === "GET" && !syncAllowed(req)) return json(res, 401, { error: SYNC_AUTH });
+  // The bundle relay can be guarded by a shared token (see syncTokenOk) or an OIDC bearer
+  // (src/oidc.js). A bearer that is offered must verify: a bad one is a 401, never a fallback.
+  if (path === "/api/bundle" && req.method === "GET") {
+    const token = bearer(req);
+    let oidcOk = false;
+    if (OIDC_ISSUER && token && !syncTokenOk(req)) {
+      const why = await oidcError(token);
+      if (why) return json(res, 401, { error: `OIDC token rejected: ${why}` });
+      oidcOk = true;
+    }
+    if (!syncAllowed(req) && !oidcOk) return json(res, 401, { error: SYNC_AUTH });
+  }
 
   // The plain reads: one table, so a new one is a row and its method is decided once.
   /** @typedef {[string, string | null, () => unknown]} ReadRow */
@@ -1138,8 +1182,19 @@ const server = createServer(async (req, res) => {
   ];
   for (const [method, p, handler, viaToken] of writes)
     if (path === p && req.method === method) {
-      // The bundle relay may come from another instance with the shared token instead.
-      if (!ownPage() && !(viaToken && syncTokenOk(req))) return json(res, 403, { error: "Forbidden" });
+      if (!ownPage()) {
+        // The bundle relay may come from another instance with the shared token or an OIDC bearer.
+        let allowed = Boolean(viaToken) && syncTokenOk(req);
+        if (!allowed && viaToken && OIDC_ISSUER) {
+          const token = bearer(req);
+          if (token) {
+            const why = await oidcError(token);
+            if (why) return json(res, 401, { error: `OIDC token rejected: ${why}` });
+            allowed = true;
+          }
+        }
+        if (!allowed) return json(res, 403, { error: "Forbidden" });
+      }
       return handler(req, res, url);
     }
 

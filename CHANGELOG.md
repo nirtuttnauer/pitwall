@@ -14,6 +14,13 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **OIDC bearer tokens for the bundle relay.** With `PITWALL_OIDC_ISSUER` and
+  `PITWALL_OIDC_AUDIENCE` set (both together), the browser version's `/api/bundle` (read and
+  write) also accepts an RS256 JWT from that issuer for that audience, beside
+  `PITWALL_SYNC_TOKEN` and the page's own headers. `src/oidc.js` checks the signature against
+  the issuer's discovery document and JWKS (cached, with one refetch for a rotated key),
+  then the issuer, audience, expiry, nbf and a 24-hour age limit; a bad token is a 401 with a
+  short reason.
 - **Team sync bundles in the browser version.** `GET /api/bundle` serves the running
   server's config, history and health as one bundle (the shape `pitwall export` writes), and
   `POST /api/bundle?config=1` merges a posted bundle with the CLI's `pitwall import` rules

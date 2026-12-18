@@ -5,7 +5,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { httpRequest, ROOT, startServer } from "./helpers.js";
+import { fakeIssuer, httpRequest, ROOT, startServer } from "./helpers.js";
 
 let server, base, data;
 
@@ -710,4 +710,50 @@ test("PITWALL_SYNC_TOKEN guards the bundle relay for clients that aren't the pag
     srv.stop();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE let a bearer use the bundle relay", async () => {
+  // Without them, a bearer changes nothing: the existing rules stay.
+  assert.equal((await fetch(`${base}/api/bundle`, { headers: { Authorization: "Bearer not-a-jwt" } })).status, 200);
+
+  const oidc = await fakeIssuer();
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-oidc-"));
+  const srv = await startServer({
+    env: {
+      PITWALL_DATA: dir,
+      PITWALL_RUNNERS: join(dir, "runners"),
+      PITWALL_OIDC_ISSUER: oidc.issuer,
+      PITWALL_OIDC_AUDIENCE: oidc.audience,
+    },
+  });
+  try {
+    const get = (token) =>
+      fetch(`${srv.url}/api/bundle`, { headers: token === null ? {} : { Authorization: `Bearer ${token}` } });
+    assert.equal((await get(oidc.token())).status, 200, "a valid bearer reads");
+    const bad = await get(oidc.token({ aud: "another-service" }));
+    assert.equal(bad.status, 401, "the wrong audience");
+    assert.match((await bad.json()).error, /^OIDC token rejected: /);
+    assert.equal((await get("not-a-jwt")).status, 401, "not a token");
+
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const post = (token) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await post(oidc.token())).status, 200, "a valid bearer writes");
+    assert.equal((await post(oidc.token({ iss: "https://elsewhere.example" }))).status, 401);
+  } finally {
+    srv.stop();
+    await oidc.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PITWALL_OIDC_ISSUER without PITWALL_OIDC_AUDIENCE refuses to start", async () => {
+  await assert.rejects(
+    startServer({ env: { PITWALL_OIDC_ISSUER: "https://idp.example", PITWALL_OIDC_AUDIENCE: "" } }),
+    /PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE go together/,
+  );
 });

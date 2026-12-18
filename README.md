@@ -383,6 +383,13 @@ When `PITWALL_SYNC_TOKEN` is set, `/api/bundle` (read and write) needs it as
 `Authorization: Bearer <token>`, so another Pitwall instance can relay a bundle without being
 this page. Unset, the rules above apply unchanged.
 
+When `PITWALL_OIDC_ISSUER` and `PITWALL_OIDC_AUDIENCE` are set (both together),
+`/api/bundle` also accepts `Authorization: Bearer <JWT>`: an RS256 token from that issuer,
+made for that audience, whose signature matches a key in the issuer's JWKS. The discovery
+document and keys are cached, a rotated key is fetched once more, and expired, not-yet-valid
+or over-a-day-old tokens are refused. A bad token is a 401 with a short reason, and the
+page's own headers and `PITWALL_SYNC_TOKEN` still work as before.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.
