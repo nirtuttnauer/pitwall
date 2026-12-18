@@ -209,3 +209,30 @@ export async function verifyOidc(token, { issuer, audience, fetch: get = fetch, 
   }
   return claims;
 }
+
+/**
+ * The roles a verified token carries, from its role claim. IdPs send them as an array of
+ * strings, one string, or a space-separated string (sometimes several in one array entry),
+ * so every string is split on whitespace.
+ * @param {Record<string, unknown>} claims
+ * @param {string} [claim]
+ * @returns {string[]}
+ */
+export function rolesFromClaims(claims, claim = "roles") {
+  const value = claims[claim];
+  const entries = Array.isArray(value) ? value : [value];
+  return entries.flatMap((entry) => (typeof entry === "string" ? entry.split(/\s+/) : [])).filter(Boolean);
+}
+
+/**
+ * True when a verified token's role claim names one of the roles allowed to write. No write
+ * roles configured means no OIDC bearer may write, whatever it claims.
+ * @param {Record<string, unknown>} claims
+ * @param {{ roleClaim?: string, writeRoles?: string[] }} [policy]
+ * @returns {boolean}
+ */
+export function hasWriteRole(claims, { roleClaim = "roles", writeRoles = [] } = {}) {
+  if (!writeRoles.length) return false;
+  const allowed = new Set(writeRoles);
+  return rolesFromClaims(claims, roleClaim).some((role) => allowed.has(role));
+}

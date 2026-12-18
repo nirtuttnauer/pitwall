@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { test } from "node:test";
-import { verifyOidc } from "../src/oidc.js";
+import { hasWriteRole, rolesFromClaims, verifyOidc } from "../src/oidc.js";
 import { fakeIssuer } from "./helpers.js";
 
 const NOW = Date.parse("2026-01-10T12:00:00Z");
@@ -117,4 +117,25 @@ test("an unreachable issuer is a readable error, remembered so it isn't retried"
   } finally {
     await oidc.close();
   }
+});
+
+test("roles are read from an array, a string or a space-separated string, and only allowed ones write", () => {
+  assert.deepEqual(rolesFromClaims({ roles: ["a", "b c"] }), ["a", "b", "c"]);
+  assert.deepEqual(rolesFromClaims({ roles: "a b" }), ["a", "b"]);
+  assert.deepEqual(rolesFromClaims({ roles: " a  b " }), ["a", "b"]);
+  assert.deepEqual(rolesFromClaims({ roles: 42 }), []);
+  assert.deepEqual(rolesFromClaims({ roles: [1, null, "a"] }), ["a"]);
+  assert.deepEqual(rolesFromClaims({}), []);
+  assert.deepEqual(rolesFromClaims({ groups: "a" }, "groups"), ["a"]);
+  assert.deepEqual(rolesFromClaims({ groups: "a" }), [], "the default claim is roles");
+
+  const policy = { writeRoles: ["writer", "admin"] };
+  for (const roles of [["writer"], "writer", "viewer writer", ["viewer", "admin"]])
+    assert.equal(hasWriteRole({ roles }, policy), true, JSON.stringify(roles));
+  for (const roles of [undefined, "viewer", [], ["writers"], 7]) {
+    const claims = roles === undefined ? {} : { roles };
+    assert.equal(hasWriteRole(claims, policy), false, JSON.stringify(claims));
+  }
+  assert.equal(hasWriteRole({ groups: ["writer"] }, { ...policy, roleClaim: "groups" }), true);
+  assert.equal(hasWriteRole({ roles: ["writer"] }, { writeRoles: [] }), false, "no write roles means no write");
 });

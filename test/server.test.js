@@ -742,7 +742,11 @@ test("PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE let a bearer use the bundle 
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify(bundle),
       });
-    assert.equal((await post(oidc.token())).status, 200, "a valid bearer writes");
+    assert.equal(
+      (await post(oidc.token())).status,
+      403,
+      "without write roles a verified bearer reads but never writes",
+    );
     assert.equal((await post(oidc.token({ iss: "https://elsewhere.example" }))).status, 401);
   } finally {
     srv.stop();
@@ -755,5 +759,128 @@ test("PITWALL_OIDC_ISSUER without PITWALL_OIDC_AUDIENCE refuses to start", async
   await assert.rejects(
     startServer({ env: { PITWALL_OIDC_ISSUER: "https://idp.example", PITWALL_OIDC_AUDIENCE: "" } }),
     /PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE go together/,
+  );
+});
+
+test("PITWALL_OIDC_WRITE_ROLES decides which verified bearers may write the bundle", async () => {
+  const oidc = await fakeIssuer();
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-oidc-roles-"));
+  const srv = await startServer({
+    env: {
+      PITWALL_DATA: dir,
+      PITWALL_RUNNERS: join(dir, "runners"),
+      PITWALL_SYNC_TOKEN: "team-secret",
+      PITWALL_OIDC_ISSUER: oidc.issuer,
+      PITWALL_OIDC_AUDIENCE: oidc.audience,
+      // Empty entries are dropped, and the spaces around a name don't count.
+      PITWALL_OIDC_WRITE_ROLES: ", pitwall-writer, , pitwall-admin, ",
+    },
+  });
+  try {
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const get = (token) => fetch(`${srv.url}/api/bundle`, { headers: { Authorization: `Bearer ${token}` } });
+    const post = (token) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await fetch(`${srv.url}/api/bundle`)).status, 401, "the sync token still guards reads");
+
+    // The role claim as an array, one string, and a space-separated string.
+    for (const roles of [["viewer", "pitwall-writer"], "pitwall-admin", "viewer pitwall-writer"])
+      assert.equal((await post(oidc.token({ roles }))).status, 200, JSON.stringify(roles));
+
+    // No role claim, an unknown role, or a claim that isn't roles: no write, but a read is fine.
+    for (const claims of [{}, { roles: ["viewer"] }, { roles: 42 }, { roles: [] }]) {
+      const token = oidc.token(claims);
+      assert.equal((await post(token)).status, 403, JSON.stringify(claims));
+      assert.equal((await get(token)).status, 200, `a verified bearer still reads with ${JSON.stringify(claims)}`);
+    }
+    const refused = await post(oidc.token({ roles: ["viewer"] }));
+    assert.deepEqual(await refused.json(), { error: "Forbidden" }, "nothing about the claims");
+    assert.equal((await post(oidc.token({ iss: "https://elsewhere.example" }))).status, 401, "a bad token is a 401");
+  } finally {
+    srv.stop();
+    await oidc.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PITWALL_OIDC_ROLE_CLAIM names the claim a bearer's write roles come from", async () => {
+  const oidc = await fakeIssuer();
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-oidc-claim-"));
+  const srv = await startServer({
+    env: {
+      PITWALL_DATA: dir,
+      PITWALL_RUNNERS: join(dir, "runners"),
+      PITWALL_OIDC_ISSUER: oidc.issuer,
+      PITWALL_OIDC_AUDIENCE: oidc.audience,
+      PITWALL_OIDC_ROLE_CLAIM: "groups",
+      PITWALL_OIDC_WRITE_ROLES: "pitwall-writers",
+    },
+  });
+  try {
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const post = (claims) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${oidc.token(claims)}` },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await post({ groups: ["pitwall-writers"] })).status, 200);
+    assert.equal((await post({ groups: "team pitwall-writers" })).status, 200);
+    assert.equal((await post({ roles: ["pitwall-writers"] })).status, 403, "the default claim isn't read");
+    assert.equal((await post({ groups: ["someone-else"] })).status, 403);
+  } finally {
+    srv.stop();
+    await oidc.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("without PITWALL_OIDC_WRITE_ROLES a bearer reads but never writes, and the sync token and page still do", async () => {
+  const oidc = await fakeIssuer();
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-oidc-readonly-"));
+  const srv = await startServer({
+    env: {
+      PITWALL_DATA: dir,
+      PITWALL_RUNNERS: join(dir, "runners"),
+      PITWALL_SYNC_TOKEN: "team-secret",
+      PITWALL_OIDC_ISSUER: oidc.issuer,
+      PITWALL_OIDC_AUDIENCE: oidc.audience,
+    },
+  });
+  try {
+    // Even a role that PITWALL_OIDC_WRITE_ROLES would allow doesn't write while that is unset.
+    const token = oidc.token({ roles: ["pitwall-writer"] });
+    assert.equal(
+      (await fetch(`${srv.url}/api/bundle`, { headers: { Authorization: `Bearer ${token}` } })).status,
+      200,
+      "a verified bearer reads",
+    );
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const post = (headers) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await post({ Authorization: `Bearer ${token}` })).status, 403, "no write roles, no OIDC write");
+    assert.equal((await post({ Authorization: "Bearer team-secret" })).status, 200, "the sync token writes");
+    assert.equal((await post({ "X-Pitwall": "1" })).status, 200, "the page writes");
+  } finally {
+    srv.stop();
+    await oidc.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PITWALL_OIDC_WRITE_ROLES without the OIDC issuer and audience refuses to start", async () => {
+  await assert.rejects(
+    startServer({
+      env: { PITWALL_OIDC_ISSUER: "", PITWALL_OIDC_AUDIENCE: "", PITWALL_OIDC_WRITE_ROLES: "admin" },
+    }),
+    /PITWALL_OIDC_WRITE_ROLES needs PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE/,
   );
 });

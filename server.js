@@ -29,7 +29,7 @@ import { createHostRunners, STEP_MS } from "./src/hostrunner-local.js";
 import { liveLogCommand, runnerPodFor } from "./src/livelog.js";
 import { CONTENT_TYPE as METRICS_TYPE, prometheusText } from "./src/metrics.js";
 import { nodeSlots } from "./src/model.js";
-import { verifyOidc } from "./src/oidc.js";
+import { hasWriteRole, verifyOidc } from "./src/oidc.js";
 import { extraHosts, isOwnHost, isOwnOrigin } from "./src/origin.js";
 import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
@@ -110,6 +110,18 @@ const OIDC_ISSUER = process.env.PITWALL_OIDC_ISSUER || "";
 const OIDC_AUDIENCE = process.env.PITWALL_OIDC_AUDIENCE || "";
 if (Boolean(OIDC_ISSUER) !== Boolean(OIDC_AUDIENCE)) {
   console.error("PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE go together: set both or neither.");
+  process.exit(1);
+}
+// What an OIDC bearer may write: the claim that holds its roles or groups, and the roles
+// allowed to write (comma-separated). With no write roles, a bearer may read the bundle
+// but never write it.
+const OIDC_ROLE_CLAIM = process.env.PITWALL_OIDC_ROLE_CLAIM || "roles";
+const OIDC_WRITE_ROLES = (process.env.PITWALL_OIDC_WRITE_ROLES || "")
+  .split(",")
+  .map((role) => role.trim())
+  .filter(Boolean);
+if (OIDC_WRITE_ROLES.length && !(OIDC_ISSUER && OIDC_AUDIENCE)) {
+  console.error("PITWALL_OIDC_WRITE_ROLES needs PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE.");
   process.exit(1);
 }
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1"]);
@@ -908,19 +920,20 @@ const syncAllowed = (req) => !process.env.PITWALL_SYNC_TOKEN || syncTokenOk(req)
 const bearer = (req) => /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization ?? ""))?.[1]?.trim() ?? "";
 
 /**
- * Why an OIDC bearer isn't acceptable, or null when it is. One short line: no claims and no
+ * Check an OIDC bearer. On success, its claims; otherwise one short line: no claims and no
  * key material reach the answer.
  * @param {string} token
- * @returns {Promise<string | null>}
+ * @returns {Promise<{ claims?: Record<string, unknown>, error?: string }>}
  */
-async function oidcError(token) {
+async function oidcCheck(token) {
   try {
-    await verifyOidc(token, { issuer: OIDC_ISSUER, audience: OIDC_AUDIENCE });
-    return null;
+    return { claims: await verifyOidc(token, { issuer: OIDC_ISSUER, audience: OIDC_AUDIENCE }) };
   } catch (e) {
-    return String(/** @type {any} */ (e)?.message ?? e)
-      .split("\n")[0]
-      .slice(0, 200);
+    return {
+      error: String(/** @type {any} */ (e)?.message ?? e)
+        .split("\n")[0]
+        .slice(0, 200),
+    };
   }
 }
 
@@ -1096,8 +1109,8 @@ const server = createServer(async (req, res) => {
     const token = bearer(req);
     let oidcOk = false;
     if (OIDC_ISSUER && token && !syncTokenOk(req)) {
-      const why = await oidcError(token);
-      if (why) return json(res, 401, { error: `OIDC token rejected: ${why}` });
+      const { error } = await oidcCheck(token);
+      if (error) return json(res, 401, { error: `OIDC token rejected: ${error}` });
       oidcOk = true;
     }
     if (!syncAllowed(req) && !oidcOk) return json(res, 401, { error: SYNC_AUTH });
@@ -1183,14 +1196,15 @@ const server = createServer(async (req, res) => {
   for (const [method, p, handler, viaToken] of writes)
     if (path === p && req.method === method) {
       if (!ownPage()) {
-        // The bundle relay may come from another instance with the shared token or an OIDC bearer.
+        // The bundle relay may come from another instance with the shared token or an OIDC
+        // bearer; a bearer may write only with a role PITWALL_OIDC_WRITE_ROLES names.
         let allowed = Boolean(viaToken) && syncTokenOk(req);
         if (!allowed && viaToken && OIDC_ISSUER) {
           const token = bearer(req);
           if (token) {
-            const why = await oidcError(token);
-            if (why) return json(res, 401, { error: `OIDC token rejected: ${why}` });
-            allowed = true;
+            const { claims, error } = await oidcCheck(token);
+            if (error) return json(res, 401, { error: `OIDC token rejected: ${error}` });
+            allowed = hasWriteRole(claims ?? {}, { roleClaim: OIDC_ROLE_CLAIM, writeRoles: OIDC_WRITE_ROLES });
           }
         }
         if (!allowed) return json(res, 403, { error: "Forbidden" });

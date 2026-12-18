@@ -390,6 +390,13 @@ document and keys are cached, a rotated key is fetched once more, and expired, n
 or over-a-day-old tokens are refused. A bad token is a 401 with a short reason, and the
 page's own headers and `PITWALL_SYNC_TOKEN` still work as before.
 
+A verified OIDC bearer may always read the bundle, but it writes it only with a role
+`PITWALL_OIDC_WRITE_ROLES` names: a comma-separated list of roles, read from the claim
+`PITWALL_OIDC_ROLE_CLAIM` names (default `roles`; an array of strings, one string, or a
+space-separated string, as IdPs send them). With no write roles set, no OIDC bearer writes.
+A token with no role claim or no allowed role gets a 403 that says nothing about its claims.
+Setting `PITWALL_OIDC_WRITE_ROLES` without the issuer and audience is a startup error.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.

@@ -21,6 +21,12 @@ Everything since 0.2.0. The first release published on GitHub.
   the issuer's discovery document and JWKS (cached, with one refetch for a rotated key),
   then the issuer, audience, expiry, nbf and a 24-hour age limit; a bad token is a 401 with a
   short reason.
+- **Roles for OIDC bundle writes.** A verified OIDC bearer can always read `/api/bundle`, and
+  writes it only when its role claim holds a role in `PITWALL_OIDC_WRITE_ROLES` (comma-separated).
+  `PITWALL_OIDC_ROLE_CLAIM` names that claim (default `roles`), and it may be an array of strings,
+  a string or a space-separated string. With no write roles set, no OIDC bearer writes. A missing
+  or unknown role is a 403 that says nothing about the claims, and write roles without the OIDC
+  issuer and audience is a startup error. `PITWALL_SYNC_TOKEN` and the page's headers still write.
 - **Team sync bundles in the browser version.** `GET /api/bundle` serves the running
   server's config, history and health as one bundle (the shape `pitwall export` writes), and
   `POST /api/bundle?config=1` merges a posted bundle with the CLI's `pitwall import` rules
