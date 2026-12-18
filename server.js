@@ -758,6 +758,48 @@ async function configRoute(req, res) {
   }
 }
 
+/**
+ * A plugin's own route under /api/x/: its handler, with the page-only rule for writes.
+ * @param {Req} req
+ * @param {Res} res
+ * @param {string} path
+ * @param {URL} url
+ * @param {number} port
+ */
+async function pluginRoute(req, res, path, url, port) {
+  const route = plugins.route(/** @type {string} */ (req.method), path);
+  if (!route) return json(res, 404, { error: "No such plugin route." });
+  // The same rule as Pitwall's own API: only this page may call what changes something.
+  if (req.method !== "GET" && (req.headers["x-pitwall"] !== "1" || !isOwnOrigin(req.headers.origin, port, EXTRA_HOSTS)))
+    return json(res, 403, { error: "Forbidden" });
+  try {
+    return await route.handler(
+      req,
+      res,
+      /** @type {RouteCtx} */ ({
+        json: (status, body) => json(res, status, body),
+        body: async () => JSON.parse((await readBody(req)) || "null"),
+        query: url.searchParams,
+      }),
+    );
+  } catch (e) {
+    if (!res.headersSent) return json(res, 500, { error: String(/** @type {any} */ (e)?.message ?? e) });
+    return res.end();
+  }
+}
+
+/**
+ * A plugin's file under /x/, which the page loads as a module (or a stylesheet).
+ * @param {Res} res
+ * @param {string} path
+ */
+async function pluginFile(res, path) {
+  const file = await plugins.file(path).catch(() => null);
+  if (!file) return res.writeHead(404, SECURITY).end();
+  res.writeHead(200, { ...SECURITY, "Content-Type": file.type, "Cache-Control": "no-cache" });
+  return res.end(file.body);
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(/** @type {string} */ (req.url), "http://localhost");
   const path = url.pathname;
@@ -789,37 +831,15 @@ const server = createServer(async (req, res) => {
   if (path.startsWith("/api/") && !isAllowedClient(req, port)) return json(res, 403, { error: "Forbidden" });
 
   // Plugins answer the same way in the demo and for real; they decide what the demo means to them.
-  if (path === "/api/plugins" && req.method === "GET") return json(res, 200, plugins.list());
-  if (path.startsWith("/api/x/")) {
-    const route = plugins.route(/** @type {string} */ (req.method), path);
-    if (!route) return json(res, 404, { error: "No such plugin route." });
-    // The same rule as Pitwall's own API: only this page may call what changes something.
-    if (
-      req.method !== "GET" &&
-      (req.headers["x-pitwall"] !== "1" || !isOwnOrigin(req.headers.origin, port, EXTRA_HOSTS))
-    )
-      return json(res, 403, { error: "Forbidden" });
-    try {
-      return await route.handler(
-        req,
-        res,
-        /** @type {RouteCtx} */ ({
-          json: (status, body) => json(res, status, body),
-          body: async () => JSON.parse((await readBody(req)) || "null"),
-          query: url.searchParams,
-        }),
-      );
-    } catch (e) {
-      if (!res.headersSent) return json(res, 500, { error: String(/** @type {any} */ (e)?.message ?? e) });
-      return res.end();
-    }
-  }
-  if (path.startsWith("/x/") && req.method === "GET") {
-    const file = await plugins.file(path).catch(() => null);
-    if (!file) return res.writeHead(404, SECURITY).end();
-    res.writeHead(200, { ...SECURITY, "Content-Type": file.type, "Cache-Control": "no-cache" });
-    return res.end(file.body);
-  }
+  // [method ("*": any), path, prefix?, handler]
+  /** @type {[string, string, boolean, () => unknown][]} */
+  const pluginRoutes = [
+    ["GET", "/api/plugins", false, () => json(res, 200, plugins.list())],
+    ["*", "/api/x/", true, () => pluginRoute(req, res, path, url, port)],
+    ["GET", "/x/", true, () => pluginFile(res, path)],
+  ];
+  for (const [method, p, prefix, handler] of pluginRoutes)
+    if ((prefix ? path.startsWith(p) : path === p) && (method === "*" || req.method === method)) return handler();
 
   if (DEMO) {
     // The demo's answers, as rows: [path, method (null: any), status, kind, handler].
