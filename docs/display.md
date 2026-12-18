@@ -45,16 +45,21 @@ network you trust.
 | --- | --- | --- |
 | `format=text` | JSON | Plain ASCII lines instead of JSON |
 | `width=N` | 20 | Text only: the widest a line may be (10 to 80) |
-| `max=N` | 4 | How many running and queued jobs to list (0 to 10) |
+| `max=N` | 4 (12 for wall) | How many running and queued jobs to list (0 to 10; 0 to 20 for wall) |
+| `layout=fleet\|wall\|prs` | fleet | Which document to send (see Layouts) |
+
+An unknown `layout` is a 400 with the valid ones in the error.
 
 ## JSON
 
 Every number is a whole number and the lists are short, so an ESP32 parses it with little
-memory. `v` is the format's version; fields are only ever added within a version.
+memory. `v` is the format's version; `layout` says which document this is; fields are only
+ever added within a version.
 
 ```json
 {
   "v": 1,
+  "layout": "fleet",
   "at": 1796948811328,
   "lamp": "green",
   "why": "Running",
@@ -91,11 +96,38 @@ memory. `v` is the format's version; fields are only ever added within a version
   run or wait), not as the clocks tick. An e-ink panel can skip a refresh when it matches the
   last one.
 
+## Layouts
+
+The core fields above are in every document. A layout adds its own:
+
+- `fleet` (the default): nothing more. The document above.
+- `wall`: for a big screen. `max` defaults to 12, and `targets` has one entry per target:
+
+  ```json
+  { "name": "garage", "ok": true, "error": null, "busy": 3, "total": 9, "queued": 3, "stuck": 0, "oldestWaitS": 300 }
+  ```
+
+  `busy` is the bays in use (a starting runner counts), `total` the bays the target offers,
+  `queued` its waiting jobs, `stuck` runners up without work, and `oldestWaitS` how long the
+  oldest waiting job has waited (or `null`). A down target has `ok: false` and its `error`.
+- `prs`: pull-request oriented. `prs` lists the active repos' changes, newest first, at most
+  6. A change is a pull request, or a branch pushed to without one, with its latest run:
+
+  ```json
+  { "key": "acme/webshop#12", "repo": "webshop", "title": "Fix rounding in cart totals",
+    "kind": "running", "jobs": 3, "running": 2, "queued": 1, "failed": 0, "at": 1796948811328 }
+  ```
+
+  `kind` is the run's overall state (`running`, `queued`, `failure`, `success` or
+  `cancelled`), `jobs` how many jobs its latest run has, and `running`, `queued` and
+  `failed` how many of those are in each state. `at` is when that run was created.
+
 ## Text
 
 `?format=text` sends the same summary as plain lines, none wider than `width`. The first
 line is always the lamp, the bays and the queue; then the reason; then running jobs (`>`,
-with their clock on the right), queued jobs (`+`) and hosts.
+with their clock on the right), queued jobs (`+`) and hosts. `wall` adds a line per target
+(`= garage 3/9 Q3`), and `prs` a line per change (`# webshop main >2`).
 
 ```
 GREEN 3/9 Q3

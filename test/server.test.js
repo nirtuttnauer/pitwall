@@ -152,8 +152,15 @@ test("/api/display answers this machine, and nobody else without the display tok
   assert.equal(res.status, 200);
   const s = await res.json();
   assert.equal(s.v, 1);
+  assert.equal(s.layout, "fleet");
   assert.equal(s.lamp, "off", "no targets yet");
   assert.deepEqual(s.bays, { busy: 0, total: 0, stuck: 0 });
+  const wall = await (await fetch(`${base}/api/display?layout=wall`)).json();
+  assert.equal(wall.layout, "wall");
+  assert.deepEqual(wall.targets, [], "no targets yet");
+  const unknown = await fetch(`${base}/api/display?layout=hologram`);
+  assert.equal(unknown.status, 400);
+  assert.match((await unknown.json()).error, /fleet, wall or prs/);
   const text = await fetch(`${base}/api/display?format=text`);
   assert.match(text.headers.get("content-type"), /^text\/plain/);
   assert.equal((await text.text()).split("\n")[0], "OFF 0/0 Q0");
@@ -177,6 +184,17 @@ test("with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and
     const ok = await get("/api/display?token=s3cret-desk");
     assert.equal(ok.status, 200);
     assert.equal(JSON.parse(ok.body).queue.count, 3, "the demo's queue");
+    const wall = await get("/api/display?layout=wall&token=s3cret-desk");
+    assert.equal(wall.status, 200);
+    const wallDoc = JSON.parse(wall.body);
+    assert.equal(wallDoc.layout, "wall");
+    assert.equal(wallDoc.targets.length, 1);
+    assert.equal(wallDoc.targets[0].name, "garage");
+    assert.equal(wallDoc.targets[0].queued, 3);
+    const bad = await get("/api/display?layout=hologram&token=s3cret-desk");
+    assert.equal(bad.status, 400);
+    assert.match(JSON.parse(bad.body).error, /fleet, wall or prs/);
+    assert.equal((await get("/api/display?layout=hologram")).status, 403, "the token still comes first");
     const bearer = await get("/api/display?format=text&width=16", { ...lan, Authorization: "Bearer s3cret-desk" });
     assert.equal(bearer.status, 200);
     assert.ok(
@@ -217,6 +235,9 @@ test("PITWALL_DISPLAY_PORT serves /api/display on its own port and nothing else"
     const ok = await fetch(`${display}/api/display`, auth);
     assert.equal(ok.status, 200);
     assert.equal((await ok.json()).queue.count, 3, "the demo's queue");
+    const wall = await fetch(`${display}/api/display?layout=wall`, auth);
+    assert.equal((await wall.json()).layout, "wall");
+    assert.equal((await fetch(`${display}/api/display?layout=nope`, auth)).status, 400);
     for (const path of ["/api/state", "/api/config", "/", "/index.html"])
       assert.equal((await fetch(display + path, auth)).status, 404, path);
     assert.equal((await fetch(`${display}/api/display`, { ...auth, method: "POST" })).status, 405);

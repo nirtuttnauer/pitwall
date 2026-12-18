@@ -14,6 +14,13 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Wall layouts for the desk display.** `/api/display` takes `layout=fleet|wall|prs`:
+  `fleet` is the summary it always served, `wall` is for a big screen (one line per target
+  with its bays, queue, stuck runners and oldest wait, and `max` defaults to 12), and `prs`
+  lists the active repos' changes (up to 6) with their latest run's state and job counts.
+  Every document carries its `layout`, an unknown one is a 400, and `?format=text` draws the
+  extra lines below the fleet ones. The change grouping moved to `src/changes.js`, shared
+  with the page. See `docs/display.md`.
 - **Export a replay.** The browser version serves a day of Replay as one self-contained HTML
   file (`GET /api/replay/export?day=<epoch ms>`, downloaded as `pitwall-replay-YYYY-MM-DD.html`).
   It carries the frames (one a minute), the summary (jobs, failures, the peak queue) and a small

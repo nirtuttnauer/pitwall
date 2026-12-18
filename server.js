@@ -597,7 +597,8 @@ function sendMetrics(req, res) {
 }
 
 /**
- * /api/display: JSON by default, ?format=text for plain lines (?width=, ?max= to fit the panel).
+ * /api/display: JSON by default, ?format=text for plain lines (?width=, ?max= to fit the
+ * panel, ?layout= for the fleet, wall or prs document).
  * @param {Req} req
  * @param {Res} res
  * @param {URL} url
@@ -614,9 +615,21 @@ function sendDisplay(req, res, url) {
   const clamp = (v, lo, hi, d) =>
     Number.isFinite(Number(v)) && v !== null ? Math.min(hi, Math.max(lo, Math.floor(Number(v)))) : d;
   const now = Date.now();
-  const summary = DEMO
-    ? displaySummary(demoState(now), now, demoHistory(now), { max: clamp(q.get("max"), 0, 10, 4) })
-    : displaySummary({ ...poller.state, now }, now, history, { max: clamp(q.get("max"), 0, 10, 4) });
+  const layout = q.get("layout") ?? "fleet";
+  const rawMax = q.get("max");
+  // A wall holds more than a small panel, so it lists more by default and allows more.
+  const wall = layout === "wall";
+  const max = rawMax === null ? undefined : clamp(rawMax, 0, wall ? 20 : 10, wall ? 12 : 4);
+  const opts = { layout, ...(max === undefined ? {} : { max }) };
+  /** @type {import("./src/display.js").DisplaySummary} */
+  let summary;
+  try {
+    summary = DEMO
+      ? displaySummary(demoState(now), now, demoHistory(now), opts)
+      : displaySummary({ ...poller.state, now }, now, history, opts);
+  } catch (e) {
+    return json(res, 400, { error: String(/** @type {any} */ (e)?.message ?? e) });
+  }
   if (q.get("format") === "text")
     return text(res, displayText(summary, clamp(q.get("width"), 10, 80, 20)), req.method === "HEAD");
   return json(res, 200, summary);
