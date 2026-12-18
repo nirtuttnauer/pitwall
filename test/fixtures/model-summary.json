@@ -146,8 +146,12 @@
     "runningCount": 1,
     "queueCount": 1,
     "busy": 0.021296296296296296,
-    "targetSlots": [6],
-    "targetRunning": [2],
+    "targetSlots": [
+      6
+    ],
+    "targetRunning": [
+      2
+    ],
     "activeRepos": 1,
     "metrics": {
       "jobs": 4,
@@ -156,7 +160,11 @@
       "passRate": 0.5,
       "waitP50": 60000,
       "waitP90": 60000,
-      "runP50": 420000
+      "runP50": 420000,
+      "cancelled": 0,
+      "neverStarted": 0,
+      "started": 3,
+      "waiting": 1
     },
     "queue": [
       {
@@ -176,7 +184,9 @@
         "waitP50": 60000
       }
     ],
-    "targetQueue": [1],
+    "targetQueue": [
+      1
+    ],
     "staleJobs": 1,
     "bays": [
       {
@@ -199,38 +209,194 @@
         "queued": 1
       }
     ],
-    "spans": [[1796988660000, 1796988900000, 1], [1796989260000, 1796989680000, 2], [1796990100000, 1796990400000, 3]],
-    "holding": [[1796988600000, 1796990400000, "r-2", "web"]],
-    "laneCounts": [[1, 1, 1, 1, 0, 0]],
-    "targetWaiting": [1],
+    "spans": [
+      [
+        1796988660000,
+        1796988900000,
+        1
+      ],
+      [
+        1796989260000,
+        1796989680000,
+        2
+      ],
+      [
+        1796990100000,
+        1796990400000,
+        3
+      ]
+    ],
+    "holding": [
+      [
+        1796988600000,
+        1796990400000,
+        "r-2",
+        "web"
+      ]
+    ],
+    "laneCounts": [
+      [
+        1,
+        1,
+        1,
+        1,
+        0,
+        0
+      ]
+    ],
+    "targetWaiting": [
+      1
+    ],
     "laneItems": [
       [
-        [[1796988600000, 1796990400000]],
-        [[1796988660000, 1796988900000]],
-        [[1796989260000, 1796989680000]],
-        [[1796990100000, 1796990400000]],
+        [
+          [
+            1796988600000,
+            1796990400000
+          ]
+        ],
+        [
+          [
+            1796988660000,
+            1796988900000
+          ]
+        ],
+        [
+          [
+            1796989260000,
+            1796989680000
+          ]
+        ],
+        [
+          [
+            1796990100000,
+            1796990400000
+          ]
+        ],
         [],
         []
       ]
     ],
-    "bayExpected": [420000, null],
-    "lastJob": [3],
-    "lastAt": [1796990280000],
+    "bayExpected": [
+      420000,
+      null
+    ],
+    "lastJob": [
+      3
+    ],
+    "lastAt": [
+      1796990280000
+    ],
     "quietRepos": [],
-    "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]]],
-    "queueRun": [420000],
-    "nodeVitals": [[["n1", 1.5, 4], null]],
-    "spansMuted": [false, false, false],
-    "nodeArch": [["arm64", "arm64"]],
-    "nodeUsage": [[[2000, 4294967296], null]],
-    "repoInfo": [["acme", "https://github.com/acme/web"]],
-    "targetState": [[1796990400000, null]],
-    "nodeFlags": [[[true, true], [false, true]]],
-    "bayOrder": [[["job:3", "free", "free"], ["pod:r-2", "free", "free"]]],
-    "queueSince": [1796990280000],
-    "holdingFlags": [[true, true]],
-    "waitingContents": [["r-3", "web", 1796989800000]],
-    "lastInfo": [["test", "running"]]
+    "nodes": [
+      [
+        [
+          "n1",
+          3,
+          1,
+          true
+        ],
+        [
+          "n2",
+          3,
+          1,
+          true
+        ]
+      ]
+    ],
+    "queueRun": [
+      420000
+    ],
+    "nodeVitals": [
+      [
+        [
+          "n1",
+          1.5,
+          4
+        ],
+        null
+      ]
+    ],
+    "spansMuted": [
+      false,
+      false,
+      false
+    ],
+    "nodeArch": [
+      [
+        "arm64",
+        "arm64"
+      ]
+    ],
+    "nodeUsage": [
+      [
+        [
+          2000,
+          4294967296
+        ],
+        null
+      ]
+    ],
+    "repoInfo": [
+      [
+        "acme",
+        "https://github.com/acme/web"
+      ]
+    ],
+    "targetState": [
+      [
+        1796990400000,
+        null
+      ]
+    ],
+    "nodeFlags": [
+      [
+        [
+          true,
+          true
+        ],
+        [
+          false,
+          true
+        ]
+      ]
+    ],
+    "bayOrder": [
+      [
+        [
+          "job:3",
+          "free",
+          "free"
+        ],
+        [
+          "pod:r-2",
+          "free",
+          "free"
+        ]
+      ]
+    ],
+    "queueSince": [
+      1796990280000
+    ],
+    "holdingFlags": [
+      [
+        true,
+        true
+      ]
+    ],
+    "waitingContents": [
+      [
+        "r-3",
+        "web",
+        1796989800000
+      ]
+    ],
+    "lastInfo": [
+      [
+        "test",
+        "running"
+      ]
+    ]
   },
   "jobs": {
     "acme/web": [
@@ -251,7 +417,9 @@
           "name": "dev",
           "login": "dev"
         },
-        "labels": ["pi-k3s"],
+        "labels": [
+          "pi-k3s"
+        ],
         "label": "pi-k3s",
         "targetId": "t1",
         "status": "completed",
@@ -280,7 +448,9 @@
           "name": "dev",
           "login": "dev"
         },
-        "labels": ["pi-k3s"],
+        "labels": [
+          "pi-k3s"
+        ],
         "label": "pi-k3s",
         "targetId": "t1",
         "status": "completed",
@@ -309,7 +479,9 @@
           "name": "dev",
           "login": "dev"
         },
-        "labels": ["pi-k3s"],
+        "labels": [
+          "pi-k3s"
+        ],
         "label": "pi-k3s",
         "targetId": "t1",
         "status": "in_progress",
@@ -338,7 +510,9 @@
           "name": "dev",
           "login": "dev"
         },
-        "labels": ["pi-k3s"],
+        "labels": [
+          "pi-k3s"
+        ],
         "label": "pi-k3s",
         "targetId": "t1",
         "status": "queued",

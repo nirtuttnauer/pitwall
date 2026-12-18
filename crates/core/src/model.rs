@@ -219,6 +219,11 @@ pub struct Metrics {
     pub run_p50: Option<f64>,
     /// Share of bay time in use over the window.
     pub busy: f64,
+    pub cancelled: usize,
+    /// Cancelled before a runner ever took them: a sign of a queue nothing is draining.
+    pub never_started: usize,
+    pub started: usize,
+    pub waiting: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -703,6 +708,19 @@ fn metrics(
         wait_p90: quantile_sorted(&waits, 0.9),
         run_p50: quantile(&runs, 0.5),
         busy: (busy_ms / (window_ms as f64 * total_slots.max(1) as f64)).min(1.0),
+        cancelled: in_window
+            .iter()
+            .filter(|j| j.kind == Kind::Cancelled)
+            .count(),
+        never_started: in_window
+            .iter()
+            .filter(|j| j.kind == Kind::Cancelled && j.job.started_at.is_none())
+            .count(),
+        started: in_window
+            .iter()
+            .filter(|j| j.job.started_at.is_some())
+            .count(),
+        waiting: in_window.iter().filter(|j| j.kind == Kind::Queued).count(),
     };
 
     (metrics, total_slots)
@@ -1575,6 +1593,14 @@ mod tests {
         assert_eq!(m.metrics.wait_p50, e["metrics"]["waitP50"].as_f64());
         assert_eq!(m.metrics.wait_p90, e["metrics"]["waitP90"].as_f64());
         assert_eq!(m.metrics.run_p50, e["metrics"]["runP50"].as_f64());
+        for (got, key) in [
+            (m.metrics.cancelled, "cancelled"),
+            (m.metrics.never_started, "neverStarted"),
+            (m.metrics.started, "started"),
+            (m.metrics.waiting, "waiting"),
+        ] {
+            assert_eq!(got, e["metrics"][key].as_u64().unwrap() as usize, "{key}");
+        }
         let queue: Vec<&Queued> = m.targets.iter().flat_map(|t| t.queue.iter()).collect();
         let want_queue = e["queue"].as_array().unwrap();
         assert_eq!(queue.len(), want_queue.len());
