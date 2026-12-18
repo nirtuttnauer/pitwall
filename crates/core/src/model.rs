@@ -1229,13 +1229,21 @@ mod tests {
         assert_eq!(
             m.targets
                 .iter()
-                .map(|t| (t.target.checked_at, t.target.error.clone()))
+                .map(|t| (
+                    t.target.checked_at,
+                    t.target.error.clone(),
+                    t.target.host.clone()
+                ))
                 .collect::<Vec<_>>(),
             e["targetState"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|x| (x[0].as_i64(), x[1].as_str().map(String::from)))
+                .map(|x| (
+                    x[0].as_i64(),
+                    x[1].as_str().map(String::from),
+                    x[2].as_str().map(String::from)
+                ))
                 .collect::<Vec<_>>()
         );
         assert_eq!(

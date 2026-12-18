@@ -465,7 +465,7 @@ test("the model summary matches the shared fixture", () => {
       queueCount: m.queueCount,
       busy: m.metrics.busy,
       targetSlots: m.targets.map((T) => T.slots),
-      targetState: m.targets.map((T) => [T.checkedAt ?? null, T.error ?? null]),
+      targetState: m.targets.map((T) => [T.checkedAt ?? null, T.error ?? null, T.host ?? null]),
       targetRunning: m.targets.map((T) => T.runningCount),
       targetQueue: m.targets.map((T) => T.queue.length),
       targetWaiting: m.targets.map((T) => T.waiting.length),
