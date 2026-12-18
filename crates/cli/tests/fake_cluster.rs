@@ -486,7 +486,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "pitwall");
-    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 15);
+    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 16);
     assert_eq!(
         r[2]["result"]["structuredContent"]["targets"][0]["ok"],
         true
@@ -507,7 +507,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 20);
+    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 21);
     assert_eq!(by_id(2)["result"]["isError"], false, "{}", by_id(2));
     assert_eq!(f.posts(), "POST repos/acme/app/actions/jobs/1001/rerun\n");
     assert_eq!(by_id(3)["result"]["isError"], false, "{}", by_id(3));
@@ -555,6 +555,20 @@ fn mcp_proposes_without_changing_anything() {
     std::fs::write(f.dir.join("history.jsonl"), history).unwrap();
     let config = std::fs::read_to_string(f.dir.join("config.json")).unwrap();
     let cluster = std::fs::read_to_string(f.dir.join("cluster.json")).unwrap();
+    // A bundle to propose importing: one new history record, one health sample and a config.
+    let bundle = f.dir.join("bundle.json");
+    std::fs::write(
+        &bundle,
+        json!({
+            "v": 1, "at": now,
+            "config": serde_json::from_str::<Value>(&config).unwrap(),
+            "history": [{ "id": 999, "repo": "acme/app", "name": "Imported", "completed": now }],
+            "health": [{ "t": now, "target": "pi", "load": 1 }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let history_file = std::fs::read_to_string(f.dir.join("history.jsonl")).unwrap();
 
     let r = mcp(
         &f,
@@ -567,13 +581,18 @@ fn mcp_proposes_without_changing_anything() {
             ),
             call(3, "propose_rightsize", json!({ "target": "Pi" })),
             call(4, "propose_runner_setup", json!({ "repos": "acme/app" })),
-            call(5, "rerun_job", json!({ "job_id": 1001 })),
+            call(
+                5,
+                "propose_import",
+                json!({ "file": bundle.display().to_string() }),
+            ),
+            call(6, "rerun_job", json!({ "job_id": 1001 })),
         ],
     );
     let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
 
     // Every proposal has the same shape, and says it applies nothing.
-    for id in [2, 3, 4] {
+    for id in [2, 3, 4, 5] {
         let m = by_id(id);
         assert_eq!(m["result"]["isError"], false, "{m}");
         let d = &m["result"]["structuredContent"];
@@ -605,8 +624,20 @@ fn mcp_proposes_without_changing_anything() {
     let args = d["detail"]["runners"][0]["configArgs"].as_array().unwrap();
     assert!(args.iter().any(|a| a == "--unattended"));
     assert!(args.iter().any(|a| a == "<registration-token>"));
+    // The import proposal is the dry-run summary, with the command that would do it.
+    let d = &by_id(5)["result"]["structuredContent"];
+    assert_eq!(d["kind"], "import");
+    assert_eq!(d["detail"]["dryRun"], true);
+    assert_eq!(d["detail"]["history"]["added"], 1);
+    assert_eq!(d["detail"]["health"]["added"], 1);
+    assert_eq!(d["detail"]["config"]["wouldWrite"], true);
+    assert!(d["summary"].as_str().unwrap().contains("1 history record"));
+    assert_eq!(
+        d["approve_with"],
+        format!("pitwall import {} --yes", bundle.display())
+    );
     // The write tool is still refused: proposing doesn't open the door.
-    assert_eq!(by_id(5)["error"]["code"], -32602);
+    assert_eq!(by_id(6)["error"]["code"], -32602);
 
     // Nothing changed: no POST to GitHub, the same config and cluster, no runner registered.
     assert!(
@@ -622,6 +653,12 @@ fn mcp_proposes_without_changing_anything() {
         std::fs::read_to_string(f.dir.join("cluster.json")).unwrap(),
         cluster
     );
+    // The import wrote nothing either: same history, and no health file was created.
+    assert_eq!(
+        std::fs::read_to_string(f.dir.join("history.jsonl")).unwrap(),
+        history_file
+    );
+    assert!(!f.dir.join("health.jsonl").exists());
     assert!(!f.dir.join("runners").join("runners.json").exists());
 }
 

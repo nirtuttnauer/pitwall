@@ -39,6 +39,9 @@ pub struct Pitwall {
     fresher_than: Option<i64>,
     /// Where applied changes are recorded (audit.jsonl), or None in the demo.
     audit: Option<std::path::PathBuf>,
+    /// Where import/export read and write: config.json, and history.jsonl and health.jsonl
+    /// beside it (history follows --history when given).
+    sync: SyncFiles,
 }
 
 /// One look at everything: the poller's state and the dashboard model built from it.
@@ -59,6 +62,7 @@ impl Pitwall {
             refresh: None,
             fresher_than: None,
             audit: None,
+            sync: SyncFiles::resolve(None, None),
         }
     }
 
@@ -73,6 +77,7 @@ impl Pitwall {
             refresh: None,
             fresher_than: None,
             audit: None,
+            sync: SyncFiles::resolve(None, None),
         }
     }
 
@@ -80,6 +85,16 @@ impl Pitwall {
     pub fn with_audit(mut self, path: std::path::PathBuf) -> Self {
         self.audit = Some(path);
         self
+    }
+
+    /// The files import/export work on, as the command line resolved them (--config, --history).
+    pub fn with_sync(mut self, files: SyncFiles) -> Self {
+        self.sync = files;
+        self
+    }
+
+    pub fn sync(&self) -> &SyncFiles {
+        &self.sync
     }
 
     pub fn is_demo(&self) -> bool {
@@ -1144,6 +1159,7 @@ pub const HEALTH_KEEP_MS: i64 = 30 * 86_400_000;
 
 /// The files a bundle reads and writes: config.json, and history.jsonl and health.jsonl
 /// beside it (history follows --history when given).
+#[derive(Clone)]
 pub struct SyncFiles {
     pub config: PathBuf,
     pub history: PathBuf,

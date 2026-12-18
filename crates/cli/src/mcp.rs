@@ -2,8 +2,8 @@
 //! are the CLI's commands. The ones that change something (rerun, cancel, add or remove a
 //! repo's runners) are only offered when the server was started with --allow-write, and are
 //! marked destructive so clients ask before each call. The propose_* tools are agent mode:
-//! they draft a change (a fleet plan, right-sizing values, a runner setup) and are always
-//! offered, because they change nothing - a human approves the command they return.
+//! they draft a change (a fleet plan, right-sizing values, a runner setup, an import) and are
+//! always offered, because they change nothing - a human approves the command they return.
 //!
 //! JSON-RPC 2.0, one message per line (the MCP stdio transport). Nothing but protocol
 //! messages goes to stdout; anything else goes to stderr.
@@ -23,7 +23,7 @@ const INSTRUCTIONS: &str = "Pitwall watches self-hosted GitHub Actions runners o
 estimates, recent jobs, pull requests' runs and the hosts' health. Start with `status`. \
 `push_eta` predicts how long a push would wait and run; `predict` replays each target's \
 queue with more bays. The `propose_*` tools only draft a change (a fleet plan, right-sizing \
-values, a runner setup) for a human to approve: they change nothing. Job ids \
+values, a runner setup, an import) for a human to approve: they change nothing. Job ids \
 and run ids come from `jobs`, `queue` and `pull_requests`. Times are UTC; durations are seconds.";
 
 struct Tool {
@@ -82,6 +82,11 @@ fn runner_setup_args() -> Value {
         "org": { "type": "string", "description": "Instead, one runner for an organization." },
     }, "additionalProperties": false })
 }
+fn import_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "file": { "type": "string", "description": "Path to a Pitwall export bundle (plain JSON, or age-encrypted with $PITWALL_BUNDLE_PASSPHRASE)." },
+    }, "required": ["file"], "additionalProperties": false })
+}
 fn log_args() -> Value {
     json!({ "type": "object", "properties": {
         "job_id": { "type": "integer", "description": "From `jobs`, `queue` or `pull_requests`." },
@@ -127,6 +132,8 @@ const TOOLS: &[Tool] = &[
         description: "Only proposes: it changes nothing. For one target, compares each repo's runner request with what its jobs really used in stored history, suggests a request with headroom, gives the exact gha-runner-scale-set values, and the helm command a human would run. Never changes a scale set." },
     Tool { name: "propose_runner_setup", title: "Propose a host runner", write: false, schema: runner_setup_args,
         description: "Only proposes: it registers nothing. Checks a request to make this machine a self-hosted runner (repos, or an org) and returns the check's errors and exposure reasons plus the config.sh arguments it would use, with the pitwall host-runner command a human runs to do it." },
+    Tool { name: "propose_import", title: "Propose an import", write: false, schema: import_args,
+        description: "Only proposes: it writes nothing. Reads a Pitwall export bundle (plain, or age-encrypted with $PITWALL_BUNDLE_PASSPHRASE), validates and merges it exactly as `pitwall import FILE --dry-run` would (history by id, health by target and time, and a bundle's config after validation), and returns the dry-run summary as a proposal with the command a human runs. It writes no file and never asks a question." },
     Tool { name: "repos", title: "Repos with runners", write: false, schema: no_args,
         description: "The repos the targets serve: recent job counts, pass rate, typical wait and run time, and their latest job." },
     Tool { name: "pull_requests", title: "Pull request runs", write: false, schema: no_args,
@@ -382,6 +389,10 @@ impl Server {
                 let checked = hostrunner::check(&input)?;
                 return runner_setup_proposal(checked);
             }
+            "propose_import" => {
+                let file = args["file"].as_str().ok_or("file is required.")?;
+                return import_proposal(p, file);
+            }
             "repos" => return Ok(ops::repos(&p.snapshot())),
             "pull_requests" => return Ok(ops::prs(&p.snapshot())),
             "machine_health" => return Ok(ops::health(&p.snapshot())),
@@ -494,6 +505,69 @@ fn runner_setup_proposal(checked: Value) -> Result<Value, String> {
     ))
 }
 
+/// The import proposal: what `pitwall import FILE --dry-run` would do, merged in memory only.
+/// A bundle's config is proposed too (a dry run validates it and asks nothing); without one
+/// only history and health are merged. It writes no file and never asks, so it is always
+/// offered, like the other propose_* tools.
+fn import_proposal(p: &Pitwall, file: &str) -> Result<Value, String> {
+    if p.is_demo() {
+        return Err(ops::DEMO_REFUSAL.into());
+    }
+    let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+    let text = if ops::is_encrypted(&bytes) {
+        let passphrase = std::env::var("PITWALL_BUNDLE_PASSPHRASE")
+            .ok()
+            .filter(|p| !p.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "{file}: a passphrase is needed for it: set PITWALL_BUNDLE_PASSPHRASE \
+                     (the MCP server can't ask)"
+                )
+            })?;
+        ops::decrypt_bundle(&bytes, &passphrase).map_err(|e| format!("{file}: {e}"))?
+    } else {
+        String::from_utf8(bytes)
+            .map_err(|_| format!("{file}: isn't a Pitwall export (not JSON text)"))?
+    };
+    let bundle = ops::parse_bundle(&text)?;
+    let with_config = bundle.get("config").is_some_and(|c| !c.is_null());
+    let summary = ops::import_bundle(
+        &bundle,
+        p.sync(),
+        with_config,
+        true,
+        true,
+        // A dry run never asks; if that ever changes, say so instead of hanging the server.
+        |_, _| Err("An import proposal never asks a question.".into()),
+        now_ms(),
+    )?;
+    let added = |what: &str| summary[what]["added"].as_u64().unwrap_or(0);
+    let count = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    let mut sentence = format!(
+        "{} and {} would be added",
+        count(added("history"), "history record", "history records"),
+        count(added("health"), "health sample", "health samples"),
+    );
+    if summary["config"]["wouldWrite"] == true {
+        sentence.push_str("; the config would be written");
+    }
+    Ok(proposal(
+        "import",
+        sentence,
+        summary,
+        format!("pitwall import {} --yes", shell_quote(file)),
+    ))
+}
+
+/// A word as a shell would read it back, for a command shown to a human (nothing runs it).
+fn shell_quote(s: &str) -> String {
+    let safe = |c: char| c.is_ascii_alphanumeric() || "-_./:@%+=,".contains(c);
+    if !s.is_empty() && s.chars().all(safe) {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 fn send(out: &Arc<Mutex<Box<dyn Write + Send>>>, msg: &Value) {
     let mut o = out.lock().unwrap();
     let _ = writeln!(o, "{msg}");
@@ -507,6 +581,7 @@ fn error(id: Value, code: i64, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pitwall_core::config::Config;
 
     fn server(write: bool) -> Server {
         Server::new(Pitwall::demo(), write, Box::new(std::io::sink()))
@@ -572,13 +647,17 @@ mod tests {
     #[test]
     fn every_read_tool_answers_on_the_demo() {
         let mut s = server(true);
-        // fleet_plan and propose_fleet_change need a file on disk, and propose_runner_setup
-        // asks GitHub: they have their own tests below.
+        // fleet_plan and the file-based proposals need a file on disk, and
+        // propose_runner_setup asks GitHub: they have their own tests below.
         for t in TOOLS.iter().filter(|t| {
             !t.write
                 && !matches!(
                     t.name,
-                    "job_log" | "fleet_plan" | "propose_fleet_change" | "propose_runner_setup"
+                    "job_log"
+                        | "fleet_plan"
+                        | "propose_fleet_change"
+                        | "propose_runner_setup"
+                        | "propose_import"
                 )
         }) {
             let args = match t.name {
@@ -685,6 +764,7 @@ mod tests {
             "propose_fleet_change",
             "propose_rightsize",
             "propose_runner_setup",
+            "propose_import",
         ] {
             let t = tools
                 .iter()
@@ -793,6 +873,101 @@ mod tests {
         });
         let d = runner_setup_proposal(org).unwrap();
         assert_eq!(d["approve_with"], "pitwall host-runner add --org acme");
+    }
+
+    #[test]
+    fn the_import_proposal_merges_a_bundle_and_writes_nothing() {
+        let dir =
+            std::env::temp_dir().join(format!("pitwall-mcp-propose-import-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = ops::SyncFiles {
+            config: dir.join("config.json"),
+            history: dir.join("history.jsonl"),
+            health: dir.join("health.jsonl"),
+        };
+        let config = json!({ "targets": [{ "id": "pi", "name": "Pi", "hosts": ["tuttnpi"],
+            "label": "pi-k3s", "slotsPerNode": null, "enabled": true }] })
+        .to_string();
+        let history = format!("{}\n", json!({ "id": 1, "repo": "acme/app", "started": 5 }));
+        std::fs::write(&files.config, &config).unwrap();
+        std::fs::write(&files.history, &history).unwrap();
+        let at = now_ms();
+        // A path with a space: the approval command has to quote it.
+        let bundle = dir.join("team bundle.json");
+        std::fs::write(
+            &bundle,
+            json!({
+                "v": 1, "at": at,
+                "config": serde_json::from_str::<Value>(&config).unwrap(),
+                "history": [{ "id": 2, "repo": "acme/app", "completed": at }],
+                "health": [{ "t": at, "target": "pi", "load": 1 }],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut s = Server::new(
+            Pitwall::live(Config::default(), vec![]).with_sync(files.clone()),
+            false,
+            Box::new(std::io::sink()),
+        );
+        let r = call(
+            &mut s,
+            "propose_import",
+            json!({ "file": bundle.display().to_string() }),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let d = &r["result"]["structuredContent"];
+        assert_eq!(d["kind"], "import");
+        assert_eq!(d["applies"], false);
+        assert!(d["at"].as_i64().unwrap() > 0);
+        // The detail is the dry-run summary: merged and validated, never written.
+        assert_eq!(d["detail"]["dryRun"], true);
+        assert_eq!(d["detail"]["history"], json!({ "added": 1, "present": 0 }));
+        assert_eq!(d["detail"]["health"], json!({ "added": 1, "present": 0 }));
+        assert_eq!(
+            d["detail"]["config"],
+            json!({ "written": false, "wouldWrite": true })
+        );
+        assert_eq!(
+            d["summary"],
+            "1 history record and 1 health sample would be added; the config would be written"
+        );
+        assert_eq!(
+            d["approve_with"],
+            format!("pitwall import '{}' --yes", bundle.display())
+        );
+        // Nothing changed: config and history are as they were, and no health file appeared.
+        assert_eq!(std::fs::read_to_string(&files.config).unwrap(), config);
+        assert_eq!(std::fs::read_to_string(&files.history).unwrap(), history);
+        assert!(!files.health.exists());
+        // A malformed bundle is the CLI's readable error.
+        std::fs::write(&bundle, r#"{"v":1}"#).unwrap();
+        let r = call(
+            &mut s,
+            "propose_import",
+            json!({ "file": bundle.display().to_string() }),
+        );
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("\"history\" should be a list"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_approval_command_quotes_the_bundle_path() {
+        assert_eq!(shell_quote("plain/bundle.json"), "plain/bundle.json");
+        assert_eq!(shell_quote("a bundle.json"), "'a bundle.json'");
+        assert_eq!(shell_quote("it's.json"), "'it'\\''s.json'");
+    }
+
+    #[test]
+    fn the_import_proposal_refuses_the_demo() {
+        let mut s = server(false);
+        let r = call(&mut s, "propose_import", json!({ "file": "bundle.json" }));
+        assert_eq!(r["result"]["isError"], true);
+        assert_eq!(r["result"]["content"][0]["text"], ops::DEMO_REFUSAL);
     }
 
     #[test]

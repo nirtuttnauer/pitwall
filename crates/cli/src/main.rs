@@ -253,7 +253,12 @@ fn open(args: &Args) -> Result<Pitwall, String> {
     }
     let path = config::resolve(args.config.clone());
     let (cfg, history) = config::load_live(Some(path.clone()), args.history.clone())?;
-    Ok(Pitwall::live(cfg, history).with_audit(audit::beside(&path)))
+    Ok(Pitwall::live(cfg, history)
+        .with_audit(audit::beside(&path))
+        .with_sync(ops::SyncFiles::resolve(
+            args.config.clone(),
+            args.history.clone(),
+        )))
 }
 
 /// `pitwall audit`: the local log of applied changes, newest first.

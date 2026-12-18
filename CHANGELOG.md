@@ -83,6 +83,12 @@ Everything since 0.2.0. The first release published on GitHub.
   `{ at, kind, summary, detail, applies: false, approve_with }`: they never apply anything, and
   a human approves. Right-sizing now reads CPU and memory peaks from stored history in the
   Rust core too.
+- **A proposed import for agents.** The MCP server gains one more read-only tool, offered
+  without `--allow-write`: `propose_import` (`file`) reads a bundle, validates and merges it
+  exactly as `pitwall import FILE --dry-run` does (history by id, health by target and time,
+  and the bundle's config after validation), and returns the dry-run summary as a proposal
+  with `pitwall import FILE --yes`. It writes no file and never asks the config question; a
+  malformed bundle is the CLI's readable error.
 - **This machine as a runner, in one step.** **Settings › This machine as a runner** registers
   the computer Pitwall runs on as a self-hosted GitHub Actions runner: it downloads GitHub's
   runner for this OS and CPU, checks it against GitHub's published SHA-256, registers it with
