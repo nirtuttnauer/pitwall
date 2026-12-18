@@ -209,6 +209,9 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Fixed
 
+- `pitwall` and `pitwall-tui` no longer crash when their output is piped into something that
+  stops reading (`| head`): a closed pipe ends the output quietly. An argument that isn't valid
+  UTF-8 is a usage error (exit 2) with a readable message instead of a panic.
 - Runner cards stuck on "Starting runner…", stats left as dashes, and bay time shown as 0% with
   every bay taken. A target or GitHub request that doesn't answer is given up on, so a hung poll
   can't freeze the dashboard, even after a Mac wakes from sleep. ([#5])

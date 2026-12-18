@@ -11,19 +11,22 @@ pub fn run(check_only: bool, yes: bool, as_json: bool) -> Result<(), String> {
     if check_only || !newer {
         let v = summary(&latest, newer);
         if as_json {
-            println!(
-                "{}",
+            crate::say(&format!(
+                "{}\n",
                 serde_json::to_string_pretty(&v).expect("JSON serializes")
-            );
+            ))?;
         } else if newer {
-            println!(
-                "pitwall {} is out (you have {}). Run `pitwall update` to install it.\n  {}",
+            crate::say(&format!(
+                "pitwall {} is out (you have {}). Run `pitwall update` to install it.\n  {}\n",
                 latest.version,
                 release::CURRENT,
                 latest.url
-            );
+            ))?;
         } else {
-            println!("pitwall {} is the latest release.", release::CURRENT);
+            crate::say(&format!(
+                "pitwall {} is the latest release.\n",
+                release::CURRENT
+            ))?;
         }
         return Ok(());
     }
@@ -78,13 +81,15 @@ pub fn run(check_only: bool, yes: bool, as_json: bool) -> Result<(), String> {
         .map(|(_, p)| p.display().to_string())
         .collect::<Vec<_>>());
     if as_json {
-        println!(
-            "{}",
+        crate::say(&format!(
+            "{}\n",
             serde_json::to_string_pretty(&v).expect("JSON serializes")
-        );
+        ))?;
     } else {
-        println!("Updated {list} to {}.", latest.version);
-        println!("What changed: {}", latest.url);
+        crate::say(&format!(
+            "Updated {list} to {}.\nWhat changed: {}\n",
+            latest.version, latest.url
+        ))?;
     }
     Ok(())
 }

@@ -19,6 +19,27 @@ use serde_json::Value;
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 
+/// Write text to stdout, treating a closed pipe (`| head`, a reader that went away) as done:
+/// there is no one left to report to. Other write errors come back for the caller to report.
+pub(crate) fn say(text: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(format!("stdout: {e}")),
+    }
+}
+
+/// `say` for bytes that aren't text (an encrypted export).
+fn say_bytes(bytes: &[u8]) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(bytes).and_then(|()| out.flush()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(format!("stdout: {e}")),
+    }
+}
+
 const HELP: &str = "\
 pitwall — your self-hosted GitHub Actions runners from the command line, and as an MCP server
 
@@ -212,11 +233,11 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--name" => a.name = Some(next_value(&mut it, "--name")?),
             "--accept-public" => a.accept_public = true,
             "-h" | "--help" | "help" => {
-                print!("{HELP}");
+                let _ = say(HELP);
                 std::process::exit(0);
             }
             "-V" | "--version" => {
-                println!("pitwall {}", env!("CARGO_PKG_VERSION"));
+                let _ = say(&format!("pitwall {}\n", env!("CARGO_PKG_VERSION")));
                 std::process::exit(0);
             }
             s if s.starts_with('-') => return Err(format!("unknown option {s:?} (see --help)")),
@@ -239,12 +260,12 @@ fn open(args: &Args) -> Result<Pitwall, String> {
 fn show_audit(args: &Args) -> Result<(), String> {
     let entries = ops::audit(&audit::path(args.config.clone()), args.limit.unwrap_or(20));
     if args.json {
-        println!(
-            "{}",
+        say(&format!(
+            "{}\n",
             serde_json::to_string_pretty(&entries).expect("JSON serializes")
-        );
+        ))?;
     } else {
-        print!("{}", text::audit(&entries));
+        say(&text::audit(&entries))?;
     }
     Ok(())
 }
@@ -347,12 +368,10 @@ fn sync_export(args: &Args) -> Result<(), String> {
         ))
     });
     if args.json || out.as_os_str() == "-" {
-        std::io::stdout()
-            .write_all(&bytes)
-            .map_err(|e| format!("stdout: {e}"))?;
+        say_bytes(&bytes)?;
     } else {
         ops::write_atomic_bytes(&out, &bytes)?;
-        println!("Exported to {}", out.display());
+        say(&format!("Exported to {}\n", out.display()))?;
     }
     Ok(())
 }
@@ -392,12 +411,12 @@ fn sync_import(args: &Args) -> Result<(), String> {
         now_ms(),
     )?;
     if args.json {
-        println!(
-            "{}",
+        say(&format!(
+            "{}\n",
             serde_json::to_string_pretty(&summary).expect("JSON serializes")
-        );
+        ))?;
     } else {
-        print!("{}", text::import_summary(&summary));
+        say(&text::import_summary(&summary))?;
     }
     Ok(())
 }
@@ -405,7 +424,7 @@ fn sync_import(args: &Args) -> Result<(), String> {
 fn run(args: Args) -> Result<(), String> {
     let cmd: Vec<&str> = args.command.iter().map(String::as_str).collect();
     let Some(&first) = cmd.first() else {
-        print!("{HELP}");
+        say(HELP)?;
         return Ok(());
     };
     // These need no config or targets.
@@ -413,9 +432,9 @@ fn run(args: Args) -> Result<(), String> {
         "version" => {
             let v = env!("CARGO_PKG_VERSION");
             if args.json {
-                println!("{}", serde_json::json!({ "version": v }));
+                say(&format!("{}\n", serde_json::json!({ "version": v })))?;
             } else {
-                println!("pitwall {v}");
+                say(&format!("pitwall {v}\n"))?;
             }
             return Ok(());
         }
@@ -542,12 +561,12 @@ fn run(args: Args) -> Result<(), String> {
                     }
                 })?;
                 if args.json {
-                    println!(
-                        "{}",
+                    say(&format!(
+                        "{}\n",
                         serde_json::to_string_pretty(&outcome.document).expect("JSON serializes")
-                    );
+                    ))?;
                 } else {
-                    print!("{}", text::fleet_apply(&outcome.document, args.yes));
+                    say(&text::fleet_apply(&outcome.document, args.yes))?;
                 }
                 return match outcome.error {
                     Some(e) => Err(e),
@@ -583,12 +602,12 @@ fn run(args: Args) -> Result<(), String> {
         other => return Err(format!("unknown command {other:?} (see --help)")),
     };
     if args.json {
-        println!(
-            "{}",
+        say(&format!(
+            "{}\n",
             serde_json::to_string_pretty(&value).expect("JSON serializes")
-        );
+        ))?;
     } else {
-        print!("{}", draw(&value));
+        say(&draw(&value))?;
     }
     Ok(())
 }
@@ -649,15 +668,28 @@ fn install_hook() -> Result<(), String> {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| e.to_string())?;
     }
-    println!(
-        "Added {}: each push now says how long it will wait and run.",
+    say(&format!(
+        "Added {}: each push now says how long it will wait and run.\n",
         path.display()
-    );
+    ))?;
     Ok(())
 }
 
 fn main() {
-    let args = match parse_args(std::env::args().skip(1)) {
+    // args_os, not args: a non-UTF-8 argument is a usage error to explain, not a panic.
+    let args = std::env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string().map_err(|bad| {
+                format!(
+                    "that argument isn't valid UTF-8: {:?}",
+                    bad.to_string_lossy()
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(|raw| parse_args(raw.into_iter()));
+    let args = match args {
         Ok(a) => a,
         Err(e) => {
             eprintln!("pitwall: {e}");

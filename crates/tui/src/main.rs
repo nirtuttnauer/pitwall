@@ -11,10 +11,30 @@ mod ui;
 
 use app::{App, Source};
 use pitwall_core::{config, demo, now_ms, poller, release};
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
+
+/// Write text to stdout, treating a closed pipe (`| head`, a reader that went away) as done:
+/// there is no one left to report to. Other write errors come back for the caller to report.
+fn say(text: &str) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
+        Err(e) => Err(format!("stdout: {e}")),
+    }
+}
+
+/// `say`, with a real write error ending the program the same way any other error does.
+fn say_or_exit(text: &str) {
+    if let Err(e) = say(text) {
+        eprintln!("pitwall-tui: {e}");
+        std::process::exit(1);
+    }
+}
 
 const HELP: &str = "\
 pitwall-tui — Pitwall's runners, queue and recent jobs in the terminal
@@ -70,7 +90,19 @@ fn parse_args() -> Result<Args, String> {
         size: None,
         tab: 0,
     };
-    let mut it = std::env::args().skip(1);
+    // args_os, not args: a non-UTF-8 argument is a usage error to explain, not a panic.
+    let mut it = std::env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string().map_err(|bad| {
+                format!(
+                    "that argument isn't valid UTF-8: {:?}",
+                    bad.to_string_lossy()
+                )
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().ok_or(format!("{name} needs a value"));
         match arg.as_str() {
@@ -99,11 +131,11 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "-h" | "--help" => {
-                print!("{HELP}");
+                let _ = say(HELP);
                 std::process::exit(0);
             }
             "-V" | "--version" => {
-                println!("pitwall-tui {}", env!("CARGO_PKG_VERSION"));
+                let _ = say(&format!("pitwall-tui {}\n", env!("CARGO_PKG_VERSION")));
                 std::process::exit(0);
             }
             other => return Err(format!("unknown option {other:?} (see --help)")),
@@ -158,10 +190,10 @@ fn main() {
             Source::Demo => demo::state(now_ms()),
             Source::Live { state, .. } => state.lock().unwrap().clone(),
         };
-        println!(
-            "{}",
+        say_or_exit(&format!(
+            "{}\n",
             serde_json::to_string_pretty(&state).expect("state serializes")
-        );
+        ));
         return;
     }
 
@@ -175,7 +207,7 @@ fn main() {
                     .filter(|(w, h)| *w >= 20 && *h >= 10)
             })
             .unwrap_or((120, 40));
-        print!("{}", ui::render_text(&mut app, w, h));
+        say_or_exit(&ui::render_text(&mut app, w, h));
         return;
     }
 

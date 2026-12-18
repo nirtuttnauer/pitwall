@@ -42,12 +42,12 @@ pub fn run(cmd: &[&str], o: &Options) -> Result<(), String> {
         None | Some("status") => {
             let v = hostrunner::status();
             if o.json {
-                println!(
-                    "{}",
+                crate::say(&format!(
+                    "{}\n",
                     serde_json::to_string_pretty(&v).expect("JSON serializes")
-                );
+                ))?;
             } else {
-                print!("{}", status_text(&v));
+                crate::say(&status_text(&v))?;
             }
             Ok(())
         }
@@ -255,20 +255,24 @@ fn report(
             "targetsChanged": target.as_ref().ok(),
             "targetsError": target.as_ref().err(),
         });
-        println!(
-            "{}",
+        crate::say(&format!(
+            "{}\n",
             serde_json::to_string_pretty(&v).expect("JSON serializes")
-        );
+        ))?;
     } else {
-        println!("{message}");
+        let mut text = format!("{message}\n");
         match &target {
-            Ok(true) if what == "registered" => println!(
-                "Added it to your targets as \"{}\".",
+            Ok(true) if what == "registered" => text.push_str(&format!(
+                "Added it to your targets as \"{}\".\n",
                 hostrunner::TARGET_NAME
-            ),
-            Ok(true) => println!("Removed the \"{}\" target.", hostrunner::TARGET_NAME),
+            )),
+            Ok(true) => text.push_str(&format!(
+                "Removed the \"{}\" target.\n",
+                hostrunner::TARGET_NAME
+            )),
             _ => {}
         }
+        crate::say(&text)?;
     }
     // The runner itself is registered or gone, but the page won't show it without its target:
     // that is a failed command, not a successful one.
