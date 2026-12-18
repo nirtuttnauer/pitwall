@@ -33,7 +33,7 @@ pub fn approx(ms: Option<f64>) -> String {
 }
 
 /// Compact coarse duration: 4m, 1h 10m, <1m.
-pub fn approx_short(ms: Option<f64>) -> String {
+fn approx_short(ms: Option<f64>) -> String {
     match ms.filter(|m| m.is_finite()) {
         Some(m) if m < 60e3 => "<1m".into(),
         other => approx(other),

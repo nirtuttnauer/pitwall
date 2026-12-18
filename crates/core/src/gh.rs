@@ -5,7 +5,7 @@ use crate::ssh::{last_line, quiet_command};
 use std::path::Path;
 
 /// Bytes of a job log handed back (the end is where failures are).
-pub const LOG_TAIL: usize = 400_000;
+const LOG_TAIL: usize = 400_000;
 
 /// Apps opened from Finder get a minimal PATH, so look for Homebrew's `gh` directly.
 /// PITWALL_GH names another one (tests use a fake).

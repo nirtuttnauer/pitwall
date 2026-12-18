@@ -133,7 +133,7 @@ const APP_ID: &str = "dev.pitwall.desktop";
 /// Where the desktop app keeps its config.json, so the terminal UI can read the same targets:
 /// ~/Library/Application Support/<id> on macOS, %APPDATA%\<id> on Windows,
 /// $XDG_CONFIG_HOME (or ~/.config)/<id> elsewhere.
-pub fn desktop_config_path() -> Option<PathBuf> {
+fn desktop_config_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let base = if cfg!(windows) {
         PathBuf::from(std::env::var_os("APPDATA")?)

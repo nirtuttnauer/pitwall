@@ -46,7 +46,7 @@ pub const MAX_LABELS: usize = 10;
 pub const TARGET_NAME: &str = "This machine";
 pub const DEFAULT_LABEL: &str = "pitwall-local";
 /// How long one step (a download, config.sh, the service) may take.
-pub const STEP: Duration = Duration::from_secs(10 * 60);
+const STEP: Duration = Duration::from_secs(10 * 60);
 
 /// A runner's name: letters, digits, '.', '_' and '-', up to 64, starting with a letter or digit.
 pub fn valid_name(s: &str) -> bool {
@@ -253,7 +253,7 @@ fn is_root() -> bool {
 }
 
 /// Why this machine can't take a runner from here, or None when it can.
-pub fn unavailable() -> Option<String> {
+fn unavailable() -> Option<String> {
     if std::env::var("PITWALL_HOST_RUNNER").is_ok_and(|v| v == "0") {
         return Some("Turned off here (PITWALL_HOST_RUNNER=0).".into());
     }
