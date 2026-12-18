@@ -155,6 +155,10 @@ Everything since 0.2.0. The first release published on GitHub.
   a different repo, or the controller's own, is refused with a readable reason.
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.18] - 2026-12-18
+
+- First run offers three paths, and per-repo access errors say how to fix them (#46)
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
