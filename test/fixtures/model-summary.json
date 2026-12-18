@@ -181,7 +181,8 @@
     "lastJob": [3],
     "lastAt": [1796990280000],
     "quietRepos": [],
-    "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]]]
+    "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]]],
+    "queueRun": [420000]
   },
   "jobs": {
     "acme/web": [

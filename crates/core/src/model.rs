@@ -1383,6 +1383,18 @@ mod tests {
                 assert!((got - want).abs() < 1e-6, "{key}: {got} vs {want}");
             }
         }
+        let queue_run: Vec<f64> = m
+            .targets
+            .iter()
+            .flat_map(|t| t.queue.iter().map(|q| q.run_ms))
+            .collect();
+        let want_run: Vec<f64> = e["queueRun"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_f64().unwrap())
+            .collect();
+        assert_eq!(queue_run, want_run);
         let want_repos = e["repos"].as_array().unwrap();
         assert_eq!(m.active_repos.len(), want_repos.len());
         for (r, w) in m.active_repos.iter().zip(want_repos) {
