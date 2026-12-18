@@ -1190,6 +1190,18 @@ mod tests {
         assert_eq!(m.queue_count, want("queueCount"));
         assert!((m.metrics.busy - e["busy"].as_f64().unwrap()).abs() < 1e-12);
         assert_eq!(
+            m.targets
+                .iter()
+                .map(|t| (t.target.checked_at, t.target.error.clone()))
+                .collect::<Vec<_>>(),
+            e["targetState"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| (x[0].as_i64(), x[1].as_str().map(String::from)))
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
             vec![e["targetSlots"][0].as_u64().unwrap() as usize]
         );

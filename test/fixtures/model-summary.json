@@ -211,7 +211,8 @@
     "spansMuted": [false, false, false],
     "nodeArch": [["arm64", "arm64"]],
     "nodeUsage": [[[2000, 4294967296], null]],
-    "repoInfo": [["acme", "https://github.com/acme/web"]]
+    "repoInfo": [["acme", "https://github.com/acme/web"]],
+    "targetState": [[1796990400000, null]]
   },
   "jobs": {
     "acme/web": [
