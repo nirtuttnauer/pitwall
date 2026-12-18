@@ -34,6 +34,8 @@ pub mod eta;
 #[cfg(feature = "poll")]
 pub mod format;
 #[cfg(feature = "poll")]
+pub mod ghost;
+#[cfg(feature = "poll")]
 pub mod logs;
 #[cfg(feature = "poll")]
 pub mod model;

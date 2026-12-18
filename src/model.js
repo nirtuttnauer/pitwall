@@ -263,7 +263,8 @@ import { bestRun } from "./ghost.js";
  * @typedef {Object} Model
  * @property {boolean} loading
  * @property {AuthorFilter} authorFilter
- * @property {Record<AuthorKind, number> & { names: { kind: AuthorKind, name: string, jobs: number }[] }} authors
+ * @property {Record<AuthorKind, number>} authors
+ * @property {{ kind: AuthorKind, name: string, jobs: number }[]} authorsNamed
  * @property {boolean} multi
  * @property {TargetView[]} targets
  * @property {number} from
@@ -834,7 +835,8 @@ export function buildModel(data, now, windowMs, history = [], opts = {}) {
   return {
     loading,
     authorFilter: filter ?? "all",
-    authors: { ...authors, names: [...names.values()].sort((a, b) => b.jobs - a.jobs) },
+    authors,
+    authorsNamed: [...names.values()].sort((a, b) => b.jobs - a.jobs),
     multi: targets.length > 1,
     targets,
     from,

@@ -2,6 +2,8 @@
 //! target, its nodes and their bays, and the queue with start estimates; metrics for a time
 //! window; per-repo summaries; and the recent jobs across all targets.
 
+use crate::authors::AuthorKind;
+use crate::ghost::{best_run, Ghost};
 use crate::poller::{HistoryRecord, Job, Node, Pod, State, TargetState, Vitals};
 use std::collections::HashMap;
 
@@ -94,6 +96,8 @@ pub struct Bay {
     pub since: Option<i64>,
     /// The job's typical run time, from what it has taken before.
     pub expected: Option<f64>,
+    /// The fastest passing run of the same job before this one (see ghost::best_run).
+    pub ghost: Option<Ghost>,
 }
 
 impl Bay {
@@ -226,10 +230,30 @@ pub struct Metrics {
     pub waiting: usize,
 }
 
+/// How many jobs each kind of author started, across every target.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AuthorCounts {
+    pub human: usize,
+    pub bot: usize,
+    pub agent: usize,
+}
+
+/// A non-human author and how many jobs it has.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamedAuthor {
+    pub kind: AuthorKind,
+    pub name: String,
+    pub jobs: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct Model {
     pub targets: Vec<TargetView>,
     pub metrics: Metrics,
+    /// Every job's author, counted; waiting jobs too.
+    pub authors: AuthorCounts,
+    /// The bots and agents, busiest first.
+    pub authors_named: Vec<NamedAuthor>,
     /// Repos with jobs: active ones first, then by latest activity.
     pub active_repos: Vec<RepoView>,
     pub quiet_repos: Vec<RepoView>,
@@ -458,6 +482,7 @@ fn target_view(
     t: &TargetState,
     all: &[JobView],
     times: &RunTimes,
+    history: &[HistoryRecord],
     now: i64,
     from: i64,
     loading: bool,
@@ -496,6 +521,7 @@ fn target_view(
             .map(|j| j.repo.clone())
             .or(pod.as_ref().map(|p| p.repo.clone())),
         expected: job.and_then(|j| times.expected(j, 0.5)),
+        ghost: job.and_then(|j| best_run(history, &j.repo_full, &j.job)),
         job: job.cloned(),
         pod,
     };
@@ -844,7 +870,17 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
     let targets: Vec<TargetView> = data
         .targets
         .iter()
-        .map(|t| target_view(t, &all, &times, now, from, data.github.checked_at.is_none()))
+        .map(|t| {
+            target_view(
+                t,
+                &all,
+                &times,
+                history,
+                now,
+                from,
+                data.github.checked_at.is_none(),
+            )
+        })
         .collect();
 
     // ---- Metrics for the window, across all targets
@@ -856,6 +892,34 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
     // ---- Recent: everything that got a runner or finished, running first, then newest.
     let recent = recent(&all);
 
+    // Who is behind the jobs on the wall: every job counts, waiting ones too. Named authors
+    // keep their first-seen order on a tie, as the page's Map does.
+    let mut authors = AuthorCounts::default();
+    let mut authors_named: Vec<NamedAuthor> = vec![];
+    for j in &all {
+        let author = &j.job.author;
+        match author.kind {
+            AuthorKind::Human => authors.human += 1,
+            AuthorKind::Bot => authors.bot += 1,
+            AuthorKind::Agent => authors.agent += 1,
+        }
+        if author.kind == AuthorKind::Human {
+            continue;
+        }
+        match authors_named
+            .iter_mut()
+            .find(|n| n.kind == author.kind && n.name == author.name)
+        {
+            Some(n) => n.jobs += 1,
+            None => authors_named.push(NamedAuthor {
+                kind: author.kind,
+                name: author.name.clone(),
+                jobs: 1,
+            }),
+        }
+    }
+    authors_named.sort_by_key(|a| std::cmp::Reverse(a.jobs));
+
     Model {
         running_count: all.iter().filter(|j| j.kind == Kind::Running).count(),
         queue_count: targets.iter().map(|t| t.queue.len()).sum(),
@@ -863,6 +927,8 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
         stale_jobs: stale_jobs(&all),
         targets,
         metrics,
+        authors,
+        authors_named,
         active_repos,
         quiet_repos,
         recent,
@@ -922,6 +988,67 @@ mod tests {
         assert_eq!(m.active_repos.len(), 3);
         assert!(m.metrics.pass_rate.is_some());
         assert_eq!(m.recent[0].kind, Kind::Running);
+    }
+
+    #[test]
+    fn author_counts_and_names() {
+        let now = 1_796_603_354_000;
+        let mut state = crate::demo::state(now);
+        let target_id = state.targets[0].id.clone();
+        let author = |kind, name: &str| crate::authors::Author {
+            kind,
+            name: name.into(),
+            login: name.to_lowercase(),
+        };
+        let job = |id: u64, author| Job {
+            id,
+            name: "build".into(),
+            target_id: target_id.clone(),
+            author,
+            ..Job::default()
+        };
+        state.jobs = [(
+            "acme/api".to_string(),
+            vec![
+                job(1, author(AuthorKind::Human, "dev")),
+                job(2, author(AuthorKind::Human, "nir")),
+                job(3, author(AuthorKind::Agent, "Claude")),
+                job(4, author(AuthorKind::Agent, "Claude")),
+                job(5, author(AuthorKind::Bot, "Renovate")),
+                job(6, author(AuthorKind::Agent, "Copilot")),
+            ],
+        )]
+        .into_iter()
+        .collect();
+        let m = build(&state, now, 6 * 3_600_000, &[]);
+        assert_eq!(
+            m.authors,
+            AuthorCounts {
+                human: 2,
+                bot: 1,
+                agent: 3
+            }
+        );
+        assert_eq!(
+            m.authors_named,
+            vec![
+                NamedAuthor {
+                    kind: AuthorKind::Agent,
+                    name: "Claude".into(),
+                    jobs: 2
+                },
+                NamedAuthor {
+                    kind: AuthorKind::Bot,
+                    name: "Renovate".into(),
+                    jobs: 1
+                },
+                NamedAuthor {
+                    kind: AuthorKind::Agent,
+                    name: "Copilot".into(),
+                    jobs: 1
+                },
+            ]
+        );
     }
 
     /// One busy bay and three queued jobs, so the queue has to wait for it.
@@ -1219,7 +1346,10 @@ mod tests {
                 ..Default::default()
             },
         };
-        let m = build(&state, now, c["windowMs"].as_i64().unwrap(), &[]);
+        // History in the page's shape: branch and step times included.
+        let history: Vec<HistoryRecord> =
+            serde_json::from_value(c["history"].clone()).unwrap_or_default();
+        let m = build(&state, now, c["windowMs"].as_i64().unwrap(), &history);
         let e = &c["expect"];
         let want = |k: &str| e[k].as_u64().unwrap() as usize;
         assert_eq!(m.total_slots, want("totalSlots"));
@@ -1246,6 +1376,48 @@ mod tests {
                 ))
                 .collect::<Vec<_>>()
         );
+        // Nothing is in flight in the fixture: both targets are between asks.
+        assert_eq!(
+            m.targets
+                .iter()
+                .map(|t| t.target.asked_at)
+                .collect::<Vec<_>>(),
+            e["targetAskedAt"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_i64())
+                .collect::<Vec<_>>()
+        );
+        let a = &e["authors"];
+        assert_eq!(m.authors.human, a["human"].as_u64().unwrap() as usize);
+        assert_eq!(m.authors.bot, a["bot"].as_u64().unwrap() as usize);
+        assert_eq!(m.authors.agent, a["agent"].as_u64().unwrap() as usize);
+        let named: Vec<(&str, &str, usize)> = m
+            .authors_named
+            .iter()
+            .map(|n| {
+                let kind = match n.kind {
+                    AuthorKind::Human => "human",
+                    AuthorKind::Bot => "bot",
+                    AuthorKind::Agent => "agent",
+                };
+                (kind, n.name.as_str(), n.jobs)
+            })
+            .collect();
+        let want_named: Vec<(&str, &str, usize)> = e["authorsNamed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| {
+                (
+                    n[0].as_str().unwrap(),
+                    n[1].as_str().unwrap(),
+                    n[2].as_u64().unwrap() as usize,
+                )
+            })
+            .collect();
+        assert_eq!(named, want_named);
         let cpu: Vec<(Option<f64>, Option<u32>)> = m
             .targets
             .iter()
@@ -1825,6 +1997,10 @@ mod tests {
             assert_eq!(b.pod.as_ref().map(|p| p.name.as_str()), w["pod"].as_str());
             assert_eq!(b.since, w["since"].as_i64());
             assert_eq!(b.repo.as_deref(), w["repo"].as_str());
+            let want_ghost = w["ghost"]
+                .as_array()
+                .map(|g| (g[0].as_u64().unwrap(), g[1].as_i64().unwrap()));
+            assert_eq!(b.ghost.as_ref().map(|g| (g.id, g.ms)), want_ghost);
         }
         let waiting: Vec<(Option<String>, Option<String>, Option<i64>)> = m
             .targets

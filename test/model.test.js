@@ -374,7 +374,7 @@ test("the author filter mutes others' jobs in the bays and timeline, and leaves 
   assert.equal(m.authorFilter, "agent");
   assert.deepEqual([all.authors.human, all.authors.bot, all.authors.agent], [2, 2, 3]);
   assert.deepEqual(
-    all.authors.names.map((n) => [n.kind, n.name, n.jobs]),
+    all.authorsNamed.map((n) => [n.kind, n.name, n.jobs]),
     [
       ["agent", "Claude", 3],
       ["bot", "Renovate", 2],
@@ -421,6 +421,30 @@ test("the author filter mutes others' jobs in the bays and timeline, and leaves 
   assert.equal(none.metrics.jobs, 0);
 });
 
+test("author counts cover every job; only bots and agents get a name", () => {
+  const claude = { kind: "agent", name: "Claude", login: "claude" };
+  const renovate = { kind: "bot", name: "Renovate", login: "renovate" };
+  const copilot = { kind: "agent", name: "Copilot", login: "copilot" };
+  const jobs = [
+    running({ author: claude }),
+    job({ author: claude }),
+    job({ author: renovate }),
+    job(), // a person, or untagged
+    queued(), // waiting still counts: every job on the wall
+    job({ author: copilot }),
+  ];
+  const m = buildModel(state([target()], jobs), NOW, HOUR6);
+  assert.deepEqual(m.authors, { human: 2, bot: 1, agent: 3 });
+  assert.deepEqual(
+    m.authorsNamed.map((n) => [n.kind, n.name, n.jobs]),
+    [
+      ["agent", "Claude", 2],
+      ["bot", "Renovate", 1],
+      ["agent", "Copilot", 1],
+    ],
+  );
+});
+
 // The bay math is shared with the Rust core (crates/core/src/model.rs reads the same file).
 test("bays per node match the shared fixture", () => {
   for (const c of JSON.parse(readFileSync(new URL("./fixtures/bays.json", import.meta.url), "utf8"))) {
@@ -457,7 +481,7 @@ test("the model summary matches the shared fixture", () => {
     jobs: c.jobs,
     github: { ok: true, checkedAt: c.now },
   };
-  const m = buildModel(data, c.now, c.windowMs);
+  const m = buildModel(data, c.now, c.windowMs, c.history);
   assert.deepEqual(
     {
       totalSlots: m.totalSlots,
@@ -465,6 +489,9 @@ test("the model summary matches the shared fixture", () => {
       queueCount: m.queueCount,
       busy: m.metrics.busy,
       targetSlots: m.targets.map((T) => T.slots),
+      targetAskedAt: m.targets.map((T) => T.askedAt ?? null),
+      authors: { human: m.authors.human, bot: m.authors.bot, agent: m.authors.agent },
+      authorsNamed: m.authorsNamed.map((n) => [n.kind, n.name, n.jobs]),
       targetHosts: m.targets.map((T) => T.hosts ?? []),
       targetRepos: m.targets.map((T) => T.repos.map((r) => [r.owner, r.name, r.url])),
       targetPods: m.targets.map((T) => T.pods.map((p) => [p.name, p.phase, p.node ?? null])),
@@ -493,6 +520,7 @@ test("the model summary matches the shared fixture", () => {
               pod: b.pod?.name ?? null,
               since: b.since ?? null,
               repo: b.repo ?? null,
+              ghost: b.ghost ? [b.ghost.id, b.ghost.ms] : null,
             })),
         ),
       ),

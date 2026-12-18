@@ -245,8 +245,10 @@ export interface Model {
   loading: boolean;
   /** The author filter this model was built with. */
   authorFilter: AuthorFilter;
-  /** How many of the listed jobs each kind of author started, and the bots and agents by name. */
-  authors: Record<AuthorKind, number> & { names: { kind: AuthorKind; name: string; jobs: number }[] };
+  /** How many of the listed jobs each kind of author started. */
+  authors: Record<AuthorKind, number>;
+  /** The bots and agents behind those jobs, by name, busiest first. */
+  authorsNamed: { kind: AuthorKind; name: string; jobs: number }[];
   multi: boolean;
   targets: Target[];
   from: number;

@@ -178,8 +178,80 @@
     "queueCount": 1,
     "busy": 0.021296296296296296,
     "targetSlots": [6, 0],
+    "targetAskedAt": [null, null],
+    "authors": {
+      "human": 4,
+      "bot": 0,
+      "agent": 0
+    },
+    "authorsNamed": [],
+    "targetHosts": [["pi"], []],
+    "targetRepos": [[["acme", "web", "https://github.com/acme/web"]], []],
+    "targetPods": [[["r-1", "Running", "n1"], ["r-2", "Running", "n2"], ["r-3", "Pending", null]], []],
+    "podWhere": [[["web", "arc-web"], ["web", "arc-web"], ["web", "arc-web"]], []],
+    "podStarted": [[1796986800000, 1796988600000, 1796989800000], []],
+    "podUsage": [[[900, 1073741824], null, null], []],
+    "targetCpu": [[1200, null], [null, null]],
+    "targetVitals": [["n1", 1.5, 4], null],
+    "targetRequests": [[["acme/web", 1200, 2147483648]], []],
+    "targetState": [[1796990400000, null, "pi"], [1796990400000, "unreachable", null]],
     "targetRunning": [2, 0],
+    "targetQueue": [1, 0],
+    "targetWaiting": [1, 0],
+    "waitingContents": [["r-3", "web", 1796989800000]],
+    "bays": [
+      {
+        "job": 3,
+        "name": "test",
+        "pod": "r-1",
+        "since": 1796990100000,
+        "repo": "web",
+        "ghost": [900, 240000]
+      },
+      {
+        "job": null,
+        "name": null,
+        "pod": "r-2",
+        "since": 1796988600000,
+        "repo": "web",
+        "ghost": null
+      }
+    ],
+    "staleJobs": 1,
+    "stuck": [
+      {
+        "runners": 1,
+        "since": 1796988600000,
+        "queued": 1
+      },
+      null
+    ],
+    "spans": [[1796988660000, 1796988900000, 1], [1796989260000, 1796989680000, 2], [1796990100000, 1796990400000, 3]],
+    "spansMuted": [false, false, false],
+    "spanNames": ["test", "test", "test"],
+    "holding": [[1796988600000, 1796990400000, "r-2", "web"]],
+    "holdingFlags": [[true, true]],
+    "laneCounts": [[1, 1, 1, 1, 0, 0], [0]],
+    "bayExpected": [240000, null],
+    "laneItems": [
+      [
+        [[1796988600000, 1796990400000]],
+        [[1796988660000, 1796988900000]],
+        [[1796989260000, 1796989680000]],
+        [[1796990100000, 1796990400000]],
+        [],
+        []
+      ],
+      [[]]
+    ],
     "activeRepos": 1,
+    "quietRepos": [],
+    "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]], []],
+    "nodeArch": [["arm64", "arm64"], []],
+    "nodeFlags": [[[true, true], [false, true]], []],
+    "bayOrder": [[["job:3", "free", "free"], ["pod:r-2", "free", "free"]], []],
+    "nodeUsage": [[[2000, 4294967296], null], []],
+    "nodeVitals": [[["n1", 1.5, 4], null], []],
     "metrics": {
       "jobs": 4,
       "failed": 1,
@@ -193,6 +265,10 @@
       "started": 3,
       "waiting": 1
     },
+    "queueJob": [4],
+    "queueInfo": [["test", "queued"]],
+    "queueRun": [240000],
+    "queueSince": [1796990280000],
     "queue": [
       {
         "startsAt": 1796990400000,
@@ -211,77 +287,10 @@
         "waitP50": 60000
       }
     ],
-    "targetQueue": [1, 0],
-    "staleJobs": 1,
-    "bays": [
-      {
-        "job": 3,
-        "name": "test",
-        "pod": "r-1",
-        "since": 1796990100000,
-        "repo": "web"
-      },
-      {
-        "job": null,
-        "name": null,
-        "pod": "r-2",
-        "since": 1796988600000,
-        "repo": "web"
-      }
-    ],
-    "stuck": [
-      {
-        "runners": 1,
-        "since": 1796988600000,
-        "queued": 1
-      },
-      null
-    ],
-    "spans": [[1796988660000, 1796988900000, 1], [1796989260000, 1796989680000, 2], [1796990100000, 1796990400000, 3]],
-    "holding": [[1796988600000, 1796990400000, "r-2", "web"]],
-    "laneCounts": [[1, 1, 1, 1, 0, 0], [0]],
-    "targetWaiting": [1, 0],
-    "laneItems": [
-      [
-        [[1796988600000, 1796990400000]],
-        [[1796988660000, 1796988900000]],
-        [[1796989260000, 1796989680000]],
-        [[1796990100000, 1796990400000]],
-        [],
-        []
-      ],
-      [[]]
-    ],
-    "bayExpected": [420000, null],
-    "lastJob": [3],
-    "lastAt": [1796990280000],
-    "quietRepos": [],
-    "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]], []],
-    "queueRun": [420000],
-    "nodeVitals": [[["n1", 1.5, 4], null], []],
-    "spansMuted": [false, false, false],
-    "nodeArch": [["arm64", "arm64"], []],
-    "nodeUsage": [[[2000, 4294967296], null], []],
     "repoInfo": [["acme", "https://github.com/acme/web"]],
-    "targetState": [[1796990400000, null, "pi"], [1796990400000, "unreachable", null]],
-    "nodeFlags": [[[true, true], [false, true]], []],
-    "bayOrder": [[["job:3", "free", "free"], ["pod:r-2", "free", "free"]], []],
-    "queueSince": [1796990280000],
-    "holdingFlags": [[true, true]],
-    "waitingContents": [["r-3", "web", 1796989800000]],
+    "lastJob": [3],
     "lastInfo": [["test", "running"]],
-    "queueJob": [4],
-    "targetCpu": [[1200, null], [null, null]],
-    "targetRequests": [[["acme/web", 1200, 2147483648]], []],
-    "targetPods": [[["r-1", "Running", "n1"], ["r-2", "Running", "n2"], ["r-3", "Pending", null]], []],
-    "podStarted": [[1796986800000, 1796988600000, 1796989800000], []],
-    "podUsage": [[[900, 1073741824], null, null], []],
-    "podWhere": [[["web", "arc-web"], ["web", "arc-web"], ["web", "arc-web"]], []],
-    "spanNames": ["test", "test", "test"],
-    "targetRepos": [[["acme", "web", "https://github.com/acme/web"]], []],
-    "queueInfo": [["test", "queued"]],
-    "targetVitals": [["n1", 1.5, 4], null],
-    "targetHosts": [["pi"], []]
+    "lastAt": [1796990280000]
   },
   "jobs": {
     "acme/web": [
@@ -402,5 +411,17 @@
         "steps": []
       }
     ]
-  }
+  },
+  "history": [
+    {
+      "id": 900,
+      "repo": "acme/web",
+      "name": "test",
+      "branch": "fix",
+      "result": "success",
+      "started": 1796988000000,
+      "completed": 1796988240000,
+      "steps": [["build", 60000], ["test", 180000]]
+    }
+  ]
 }

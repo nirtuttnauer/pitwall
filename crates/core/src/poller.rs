@@ -109,6 +109,9 @@ pub struct TargetState {
     pub ok: bool,
     pub error: Option<String>,
     pub checked_at: Option<i64>,
+    /// When the snapshot in flight was asked for; None between polls.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asked_at: Option<i64>,
     /// The host that answered last.
     pub host: Option<String>,
     pub nodes: Vec<Node>,
@@ -194,12 +197,18 @@ pub struct HistoryRecord {
     /// The page's parser doesn't require it; an old record without one is still history.
     #[serde(default)]
     pub name: String,
+    /// The branch it ran on; old records don't say.
+    #[serde(default)]
+    pub branch: Option<String>,
     #[serde(default)]
     pub result: Option<String>,
     #[serde(default)]
     pub started: Option<i64>,
     #[serde(default)]
     pub completed: Option<i64>,
+    /// Each step's name and how long it took, for ghosts; old records have none.
+    #[serde(default)]
+    pub steps: Vec<(String, f64)>,
     /// The CPU and memory the runner pod peaked at while the job ran, sampled by the page's
     /// poller. Records from before that (or from a poller without metrics) have none.
     #[serde(default)]
@@ -428,6 +437,7 @@ pub(crate) fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>
         ok: false,
         error: None,
         checked_at: None,
+        asked_at: None,
         host: None,
         nodes: vec![],
         pods: vec![],
@@ -1259,12 +1269,17 @@ impl Poller {
 
     /// One snapshot from every target, in parallel.
     pub fn poll_targets(&mut self) {
+        let now = now_ms();
+        // Mark every ask in flight, as src/poller.js does with t.askedAt, so the screen can say
+        // it is asking again; the asks below clear it once they land or fail.
         let mut targets = {
             let mut state = self.state.lock().unwrap();
             self.sync_targets(&mut state);
+            for t in &mut state.targets {
+                t.asked_at = Some(now);
+            }
             state.targets.clone()
         };
-        let now = now_ms();
         let full_every = self.settings.full_every.as_millis() as i64;
         // Plain runners read from GitHub have no cluster to reach. Their jobs still load (their
         // repos come from the config); the bays are drawn by the desktop app and browser version.
@@ -1350,6 +1365,9 @@ impl Poller {
             }
         }
         self.poll_gitlab(&mut targets);
+        for t in &mut targets {
+            t.asked_at = None;
+        }
         let repos = union_repos(&targets);
         let mut state = self.state.lock().unwrap();
         state.targets = targets;
@@ -2277,6 +2295,85 @@ mod tests {
         let err = apply_snapshot(&mut empty, "pi", &json!({}), 1).unwrap_err();
         assert!(err.contains("ars.items"), "{err}");
         assert!(!empty.ok);
+    }
+
+    /// A fake ssh that marks when it was asked and waits to be released, so the ask can be
+    /// seen in flight: PITWALL_SSH is the seam the CLI's fake cluster uses too.
+    #[cfg(unix)]
+    #[test]
+    fn asked_at_is_set_while_a_snapshot_is_in_flight() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant};
+
+        let dir = std::env::temp_dir().join(format!("pitwall-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ssh = dir.join("ssh");
+        let mark = dir.join("asked");
+        let release = dir.join("release");
+        std::fs::write(
+            &ssh,
+            r#"#!/bin/sh
+: > "$PITWALL_ASKED_MARK"
+while [ ! -f "$PITWALL_ASKED_RELEASE" ]; do sleep 0.01; done
+printf '%s' '{"ars":{"items":[]},"nodes":{"items":[]},"pods":{"items":[]}}'
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        struct Env;
+        impl Drop for Env {
+            fn drop(&mut self) {
+                for k in ["PITWALL_SSH", "PITWALL_ASKED_MARK", "PITWALL_ASKED_RELEASE"] {
+                    std::env::remove_var(k);
+                }
+                let _ = std::fs::remove_dir_all(
+                    std::env::temp_dir().join(format!("pitwall-asked-{}", std::process::id())),
+                );
+            }
+        }
+        std::env::set_var("PITWALL_SSH", &ssh);
+        std::env::set_var("PITWALL_ASKED_MARK", &mark);
+        std::env::set_var("PITWALL_ASKED_RELEASE", &release);
+        let _env = Env;
+
+        let target = crate::config::Target {
+            id: "t".into(),
+            name: "Pi".into(),
+            source: "ssh".into(),
+            hosts: vec!["pi".into()],
+            repos: vec![],
+            group: String::new(),
+            instance: false,
+            host: String::new(),
+            label: "pi-k3s".into(),
+            slots_per_node: None,
+            enabled: true,
+        };
+        let mut p = Poller::new(
+            crate::config::Config {
+                targets: vec![target],
+            },
+            Settings::default(),
+        );
+        let state = p.state.clone();
+        let mut in_flight = false;
+        std::thread::scope(|s| {
+            let poll = s.spawn(|| p.poll_targets());
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !mark.exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            in_flight = mark.exists() && state.lock().unwrap().targets[0].asked_at.is_some();
+            // Always let the fake ssh finish, so a failure can't hang the test.
+            std::fs::write(&release, "").unwrap();
+            poll.join().unwrap();
+        });
+        assert!(in_flight, "asked while the snapshot is in flight");
+        assert_eq!(
+            state.lock().unwrap().targets[0].asked_at,
+            None,
+            "cleared once it landed"
+        );
     }
 
     #[test]
