@@ -1278,6 +1278,46 @@ mod tests {
             })
             .collect();
         assert_eq!(flags, want_flags);
+        let order: Vec<Vec<Vec<String>>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.nodes
+                    .iter()
+                    .map(|n| {
+                        n.bays
+                            .iter()
+                            .map(|b| {
+                                b.job
+                                    .as_ref()
+                                    .map(|j| format!("job:{}", j.job.id))
+                                    .or_else(|| b.pod.as_ref().map(|p| format!("pod:{}", p.name)))
+                                    .unwrap_or_else(|| "free".into())
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        let want_order: Vec<Vec<Vec<String>>> = e["bayOrder"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| {
+                        n.as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|b| b.as_str().unwrap().to_string())
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(order, want_order);
         let usage: Vec<Vec<Option<(i64, i64)>>> = m
             .targets
             .iter()

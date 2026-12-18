@@ -498,6 +498,9 @@ test("the model summary matches the shared fixture", () => {
       nodes: m.targets.map((T) => T.nodes.map((n) => [n.name, n.slots, n.busy, !!n.ready])),
       nodeArch: m.targets.map((T) => T.nodes.map((n) => n.arch ?? null)),
       nodeFlags: m.targets.map((T) => T.nodes.map((n) => [!!n.control, !!n.schedulable])),
+      bayOrder: m.targets.map((T) =>
+        T.nodes.map((n) => n.bays.map((b) => (b.job ? `job:${b.job.id}` : b.pod ? `pod:${b.pod.name}` : "free"))),
+      ),
       nodeUsage: m.targets.map((T) =>
         T.nodes.map((n) => (n.usage ? [Math.round(n.usage.cpuM), Math.round(n.usage.mem)] : null)),
       ),
