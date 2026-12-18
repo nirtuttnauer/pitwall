@@ -467,6 +467,13 @@ test("the model summary matches the shared fixture", () => {
       targetSlots: m.targets.map((T) => T.slots),
       targetRunning: m.targets.map((T) => T.runningCount),
       targetQueue: m.targets.map((T) => T.queue.length),
+      bays: m.targets.flatMap((T) =>
+        T.nodes.flatMap((n) =>
+          n.bays
+            .filter((b) => b.job || b.pod)
+            .map((b) => ({ job: b.job?.id ?? null, pod: b.pod?.name ?? null, since: b.since ?? null })),
+        ),
+      ),
       staleJobs: m.stale.jobs,
       activeRepos: m.activeRepos.length,
       metrics: {

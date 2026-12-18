@@ -143,7 +143,19 @@
       }
     ],
     "targetQueue": [1],
-    "staleJobs": 1
+    "staleJobs": 1,
+    "bays": [
+      {
+        "job": 3,
+        "pod": "r-1",
+        "since": 1796990100000
+      },
+      {
+        "job": null,
+        "pod": "r-2",
+        "since": 1796988600000
+      }
+    ]
   },
   "jobs": {
     "acme/web": [

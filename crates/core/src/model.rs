@@ -828,6 +828,20 @@ mod tests {
         );
         assert_eq!(m.active_repos.len(), want("activeRepos"));
         assert_eq!(m.stale_jobs, want("staleJobs"));
+        let bays: Vec<&Bay> = m
+            .targets
+            .iter()
+            .flat_map(|t| &t.nodes)
+            .flat_map(|n| &n.bays)
+            .filter(|b| b.job.is_some() || b.pod.is_some())
+            .collect();
+        let want_bays = e["bays"].as_array().unwrap();
+        assert_eq!(bays.len(), want_bays.len());
+        for (b, w) in bays.iter().zip(want_bays) {
+            assert_eq!(b.job.as_ref().map(|j| j.job.id), w["job"].as_u64());
+            assert_eq!(b.pod.as_ref().map(|p| p.name.as_str()), w["pod"].as_str());
+            assert_eq!(b.since, w["since"].as_i64());
+        }
         assert_eq!(
             m.targets.iter().map(|t| t.queue.len()).collect::<Vec<_>>(),
             e["targetQueue"]
