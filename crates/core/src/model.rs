@@ -839,20 +839,29 @@ mod tests {
         assert_eq!(m.metrics.wait_p50, e["metrics"]["waitP50"].as_f64());
         assert_eq!(m.metrics.wait_p90, e["metrics"]["waitP90"].as_f64());
         assert_eq!(m.metrics.run_p50, e["metrics"]["runP50"].as_f64());
-        let starts: Vec<f64> = m
-            .targets
-            .iter()
-            .flat_map(|t| t.queue.iter().map(|q| q.starts_at))
-            .collect();
-        let want_starts: Vec<f64> = e["queueStarts"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|x| x.as_f64().unwrap())
-            .collect();
-        assert_eq!(starts.len(), want_starts.len());
-        for (a, b) in starts.iter().zip(&want_starts) {
-            assert!((a - b).abs() < 1e-6, "{a} vs {b}");
+        let queue: Vec<&Queued> = m.targets.iter().flat_map(|t| t.queue.iter()).collect();
+        let want_queue = e["queue"].as_array().unwrap();
+        assert_eq!(queue.len(), want_queue.len());
+        for (q, w) in queue.iter().zip(want_queue) {
+            for (got, key) in [
+                (q.starts_at, "startsAt"),
+                (q.starts_low, "startsLow"),
+                (q.starts_high, "startsHigh"),
+            ] {
+                let want = w[key].as_f64().unwrap();
+                assert!((got - want).abs() < 1e-6, "{key}: {got} vs {want}");
+            }
+        }
+        let want_repos = e["repos"].as_array().unwrap();
+        assert_eq!(m.active_repos.len(), want_repos.len());
+        for (r, w) in m.active_repos.iter().zip(want_repos) {
+            assert_eq!(r.name, w["name"].as_str().unwrap());
+            assert_eq!(r.jobs, w["jobs"].as_u64().unwrap() as usize);
+            assert_eq!(r.running, w["running"].as_u64().unwrap() as usize);
+            assert_eq!(r.queued, w["queued"].as_u64().unwrap() as usize);
+            assert_eq!(r.pass_rate, w["passRate"].as_f64());
+            assert_eq!(r.run_p50, w["runP50"].as_f64());
+            assert_eq!(r.wait_p50, w["waitP50"].as_f64());
         }
     }
 

@@ -124,7 +124,24 @@
       "waitP90": 60000,
       "runP50": 420000
     },
-    "queueStarts": [1796990400000]
+    "queue": [
+      {
+        "startsAt": 1796990400000,
+        "startsLow": 1796990400000,
+        "startsHigh": 1796990400000
+      }
+    ],
+    "repos": [
+      {
+        "name": "web",
+        "jobs": 4,
+        "running": 1,
+        "queued": 1,
+        "passRate": 0.5,
+        "runP50": 420000,
+        "waitP50": 60000
+      }
+    ]
   },
   "jobs": {
     "acme/web": [

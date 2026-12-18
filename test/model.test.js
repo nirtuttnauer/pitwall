@@ -476,7 +476,18 @@ test("the model summary matches the shared fixture", () => {
         waitP90: m.metrics.waitP90,
         runP50: m.metrics.runP50,
       },
-      queueStarts: m.targets.flatMap((T) => T.queue.map((q) => q.startsAt)),
+      queue: m.targets.flatMap((T) =>
+        T.queue.map((q) => ({ startsAt: q.startsAt, startsLow: q.startsLow, startsHigh: q.startsHigh })),
+      ),
+      repos: m.activeRepos.map((r) => ({
+        name: r.name,
+        jobs: r.jobs.length,
+        running: r.running,
+        queued: r.queued,
+        passRate: r.passRate,
+        runP50: r.runP50,
+        waitP50: r.waitP50,
+      })),
     },
     c.expect,
   );
