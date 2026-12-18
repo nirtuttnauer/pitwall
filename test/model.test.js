@@ -496,6 +496,7 @@ test("the model summary matches the shared fixture", () => {
       stuck: m.targets.map((T) => T.stuck),
       spans: m.targets.flatMap((T) => T.spans.map((s) => [s.start, s.end, s.job.id])),
       spansMuted: m.targets.flatMap((T) => T.spans.map((s) => !!s.muted)),
+      spanNames: m.targets.flatMap((T) => T.spans.map((s) => s.job.name)),
       holding: m.targets.flatMap((T) => T.holding.map((s) => [s.start, s.end, s.pod.name, s.repo])),
       holdingFlags: m.targets.flatMap((T) => T.holding.map((s) => [!!s.starting, !!s.stuck])),
       laneCounts: m.targets.map((T) => T.lanes.map((l) => l.length)),

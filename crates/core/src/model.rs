@@ -1649,6 +1649,19 @@ mod tests {
             .map(|x| x.as_bool().unwrap())
             .collect();
         assert_eq!(muted, want_muted);
+        let span_names: Vec<&str> = m
+            .targets
+            .iter()
+            .flat_map(|t| &t.spans)
+            .map(|s| s.job.as_ref().unwrap().job.name.as_str())
+            .collect();
+        let want_names: Vec<&str> = e["spanNames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|x| x.as_str().unwrap())
+            .collect();
+        assert_eq!(span_names, want_names);
         let holding_flags: Vec<(bool, bool)> = m
             .targets
             .iter()
