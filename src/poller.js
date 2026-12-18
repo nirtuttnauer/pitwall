@@ -21,6 +21,10 @@ import { buildModel } from "./model.js";
 // A group's project list comes one API page at a time; read at most this many projects' jobs.
 const MAX_GROUP_PROJECTS = 50;
 
+// GitLab answers a list one page at a time (x-next-page names the next): read at most this
+// many pages (500 items), so a huge list stays bounded.
+const MAX_GITLAB_PAGES = 5;
+
 // What each online runner is executing is one API call per runner: ask at most this many,
 // so a big fleet stays bounded.
 const MAX_ONLINE_RUNNERS = 20;
@@ -992,6 +996,32 @@ export function createPoller({
           throw e;
         });
       };
+      /**
+       * A GitLab list endpoint's pages, concatenated. The base URL already carries
+       * per_page=100, and each answer's x-next-page header names the page after it; at most
+       * MAX_GITLAB_PAGES pages are read. A failed page fails the whole list, the pages already
+       * read dropped, like a first-page failure.
+       * @param {string} url
+       * @param {string} name
+       * @returns {Promise<any[]>}
+       */
+      const pages = async (url, name) => {
+        /** @type {any[]} */
+        const out = [];
+        let page = "";
+        for (let read = 0; read < MAX_GITLAB_PAGES; read++) {
+          const res = await ask(page ? `${url}&page=${page}` : url);
+          if (res.status === 401 || res.status === 403)
+            throw new Error(`GitLab ${res.status} on ${name}: check GITLAB_TOKEN.`);
+          if (!res.ok) throw new Error(`GitLab ${res.status} on ${name}`);
+          const body = await res.json();
+          if (Array.isArray(body)) out.push(...body);
+          const next = String(res.headers.get("x-next-page") ?? "").trim();
+          page = /^\d+$/.test(next) && Number(next) > 0 ? next : "";
+          if (!page) break;
+        }
+        return out;
+      };
       /** @type {{ name: string, error: string }[]} */
       const failed = [];
       /** @type {Map<number, any>} */
@@ -1003,13 +1033,7 @@ export function createPoller({
        */
       const addRunners = async (name, url) => {
         try {
-          const res = await ask(url);
-          if (res.status === 401 || res.status === 403)
-            throw new Error(`GitLab ${res.status} on ${name}: check GITLAB_TOKEN.`);
-          if (!res.ok) throw new Error(`GitLab ${res.status} on ${name}`);
-          const list = await res.json();
-          for (const run of Array.isArray(list) ? list : [])
-            if (run?.id != null && !byId.has(run.id)) byId.set(run.id, run);
+          for (const run of await pages(url, name)) if (run?.id != null && !byId.has(run.id)) byId.set(run.id, run);
         } catch (e) {
           failed.push({
             name,
@@ -1066,14 +1090,11 @@ export function createPoller({
       // most MAX_GROUP_PROJECTS of them (the API page is 100, but a group can be huge).
       if (group) {
         try {
-          const res = await ask(
+          const list = await pages(
             `${host}/api/v4/groups/${encodeURIComponent(group)}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true`,
+            `group ${group}`,
           );
-          if (res.status === 401 || res.status === 403)
-            throw new Error(`GitLab ${res.status} on group ${group}: check GITLAB_TOKEN.`);
-          if (!res.ok) throw new Error(`GitLab ${res.status} on group ${group}`);
-          const list = await res.json();
-          const paths = (Array.isArray(list) ? list : [])
+          const paths = list
             .map((p) => {
               const full = String(p?.path_with_namespace ?? "").trim();
               if (full) return full;
@@ -1103,12 +1124,8 @@ export function createPoller({
       }
       await limit(projects, 3, async (full) => {
         try {
-          const res = await ask(`${host}/api/v4/projects/${encodeURIComponent(full)}/jobs?per_page=100`);
-          if (res.status === 401 || res.status === 403)
-            throw new Error(`GitLab ${res.status} on ${full}: check GITLAB_TOKEN.`);
-          if (!res.ok) throw new Error(`GitLab ${res.status} on ${full}`);
-          const list = await res.json();
-          jobs.set(full, gitlabJobs(Array.isArray(list) ? list : [], t));
+          const list = await pages(`${host}/api/v4/projects/${encodeURIComponent(full)}/jobs?per_page=100`, full);
+          jobs.set(full, gitlabJobs(list, t));
         } catch (e) {
           failed.push({
             name: full,
@@ -1129,13 +1146,9 @@ export function createPoller({
         .slice(0, MAX_ONLINE_RUNNERS);
       await limit(online, 3, async ([id, r]) => {
         try {
-          const res = await ask(`${host}/api/v4/runners/${id}/jobs?status=running&per_page=100`);
-          if (res.status === 401 || res.status === 403)
-            throw new Error(`GitLab ${res.status} on runner ${id}: check GITLAB_TOKEN.`);
-          if (!res.ok) throw new Error(`GitLab ${res.status} on runner ${id}`);
-          const list = await res.json();
+          const list = await pages(`${host}/api/v4/runners/${id}/jobs?status=running&per_page=100`, `runner ${id}`);
           const name = runnerName(r);
-          for (const raw of Array.isArray(list) ? list : []) {
+          for (const raw of list) {
             if (raw?.id == null || seen.has(raw.id)) continue;
             seen.add(raw.id);
             const j = gitlabJob(raw, t);

@@ -767,6 +767,10 @@ impl GitHub {
 /// At most this many projects' jobs are read from a group's list (one API page holds 100).
 const MAX_GROUP_PROJECTS: usize = 50;
 
+/// GitLab answers a list one page at a time (x-next-page names the next): read at most this
+/// many pages (500 items), so a huge list stays bounded.
+const MAX_GITLAB_PAGES: usize = 5;
+
 /// What each online runner is executing is one API call per runner: ask at most this many,
 /// so a big fleet stays bounded.
 const MAX_ONLINE_RUNNERS: usize = 20;
@@ -797,8 +801,9 @@ impl GitLab {
         GitLab { agent }
     }
 
-    /// A GET on GitLab's API with the target's token. Read-only: nothing else is sent.
-    fn get(&self, url: &str, project: &str, token: &str) -> Result<Value, String> {
+    /// A GET on GitLab's API with the target's token, and the page it says comes next
+    /// (x-next-page; none on the last page). Read-only: nothing else is sent.
+    fn get(&self, url: &str, project: &str, token: &str) -> Result<(Value, Option<u32>), String> {
         let mut res = self
             .agent
             .get(url)
@@ -812,11 +817,41 @@ impl GitLab {
         if !(200..300).contains(&status) {
             return Err(format!("GitLab {status} on {project}"));
         }
-        res.body_mut()
+        let next = res
+            .headers()
+            .get("x-next-page")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|n| *n > 0);
+        let body = res
+            .body_mut()
             .with_config()
             .limit(8 << 20)
             .read_json()
-            .map_err(|e| format!("GitLab: {e}"))
+            .map_err(|e| format!("GitLab: {e}"))?;
+        Ok((body, next))
+    }
+
+    /// A list endpoint's pages, concatenated into one array. The base URL already carries
+    /// per_page=100, and each next page appends &page=N; at most MAX_GITLAB_PAGES pages are
+    /// read. A failed page fails the whole list, the pages already read dropped, like a
+    /// first-page failure.
+    fn pages(&self, url: &str, project: &str, token: &str) -> Result<Value, String> {
+        let mut out = Vec::new();
+        let mut page: Option<u32> = None;
+        for _ in 0..MAX_GITLAB_PAGES {
+            let at = match page {
+                Some(n) => format!("{url}&page={n}"),
+                None => url.to_string(),
+            };
+            let (body, next) = self.get(&at, project, token)?;
+            out.extend(body.as_array().into_iter().flatten().cloned());
+            page = next;
+            if page.is_none() {
+                break;
+            }
+        }
+        Ok(Value::Array(out))
     }
 
     /// A project's runners, as (id, node) pairs.
@@ -826,14 +861,14 @@ impl GitLab {
             host.trim_end_matches('/'),
             encode_project(project)
         );
-        Ok(runners_from_gitlab(&self.get(&url, project, token)?))
+        Ok(runners_from_gitlab(&self.pages(&url, project, token)?))
     }
 
     /// The instance's runners, as (id, node) pairs: every runner the token can see. Listing
     /// them instance-wide may need an admin token.
     fn instance_runners(&self, host: &str, token: &str) -> Result<Vec<(u64, Node)>, String> {
         let url = format!("{}/api/v4/runners?per_page=100", host.trim_end_matches('/'));
-        Ok(runners_from_gitlab(&self.get(&url, "instance", token)?))
+        Ok(runners_from_gitlab(&self.pages(&url, "instance", token)?))
     }
 
     /// A group's runners, as (id, node) pairs. Subgroups are part of the path, encoded like a
@@ -849,7 +884,7 @@ impl GitLab {
             host.trim_end_matches('/'),
             encode_project(group)
         );
-        Ok(runners_from_gitlab(&self.get(
+        Ok(runners_from_gitlab(&self.pages(
             &url,
             &format!("group {group}"),
             token,
@@ -863,7 +898,7 @@ impl GitLab {
             host.trim_end_matches('/'),
             encode_project(project)
         );
-        Ok(jobs_from_gitlab(&self.get(&url, project, token)?))
+        Ok(jobs_from_gitlab(&self.pages(&url, project, token)?))
     }
 
     /// An online runner's running jobs, as (project key, job) pairs.
@@ -880,20 +915,20 @@ impl GitLab {
             runner
         );
         Ok(runner_jobs_from_gitlab(
-            &self.get(&url, &format!("runner {runner}"), token)?,
+            &self.pages(&url, &format!("runner {runner}"), token)?,
             name,
         ))
     }
 
-    /// A group's projects, newest activity first, at most MAX_GROUP_PROJECTS of them: the
-    /// first API page only, so a huge group is bounded.
+    /// A group's projects, newest activity first, at most MAX_GROUP_PROJECTS of them: its
+    /// list's pages are read (bounded), then the projects are cut, so a huge group is bounded.
     fn group_projects(&self, host: &str, group: &str, token: &str) -> Result<Vec<String>, String> {
         let url = format!(
             "{}/api/v4/groups/{}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true",
             host.trim_end_matches('/'),
             encode_project(group)
         );
-        let body = self.get(&url, &format!("group {group}"), token)?;
+        let body = self.pages(&url, &format!("group {group}"), token)?;
         Ok(body
             .as_array()
             .into_iter()
@@ -2388,6 +2423,159 @@ mod tests {
         assert!(
             seen[1].to_lowercase().contains("private-token: gl-token"),
             "{}",
+            seen[1]
+        );
+    }
+
+    #[test]
+    fn gitlab_project_jobs_follow_pages() {
+        let (base, server) = serve(vec![
+            (200, vec![], "[]".into()),
+            (
+                200,
+                vec![("x-next-page", "2".into())],
+                json!([gitlab_job(1, json!({}))]).to_string(),
+            ),
+            (
+                200,
+                vec![],
+                json!([gitlab_job(2, json!({"created_at": "2026-01-10T12:00:00Z"}))]).to_string(),
+            ),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app"]),
+            "gl-token",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        {
+            let state = p.state.lock().unwrap();
+            assert_eq!(state.targets[0].error, None);
+            assert_eq!(
+                state.jobs["group/app"]
+                    .iter()
+                    .map(|j| j.id)
+                    .collect::<Vec<_>>(),
+                vec![2, 1],
+                "jobs from both pages, newest first"
+            );
+        }
+        let seen = server.join().unwrap();
+        assert!(
+            seen[1].starts_with("GET /api/v4/projects/group%2Fapp/jobs?per_page=100 "),
+            "{}",
+            seen[1]
+        );
+        assert!(
+            seen[2].starts_with("GET /api/v4/projects/group%2Fapp/jobs?per_page=100&page=2 "),
+            "x-next-page is appended as page=2, keeping the query: {}",
+            seen[2]
+        );
+    }
+
+    #[test]
+    fn gitlab_list_pages_are_capped() {
+        let mut answers: Vec<Answer> = vec![(200, vec![], "[]".into())];
+        for page in 1..=5u64 {
+            answers.push((
+                200,
+                vec![("x-next-page", (page + 1).to_string())],
+                json!([gitlab_job(page, json!({}))]).to_string(),
+            ));
+        }
+        let (base, server) = serve(answers);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app"]),
+            "gl-token",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        {
+            let state = p.state.lock().unwrap();
+            let ids: Vec<u64> = state.jobs["group/app"].iter().map(|j| j.id).collect();
+            assert_eq!(ids.len(), 5, "five pages at most (500 items)");
+        }
+        let seen = server.join().unwrap();
+        let asked: Vec<&String> = seen
+            .iter()
+            .filter(|r| r.contains("/jobs?per_page=100"))
+            .collect();
+        assert_eq!(asked.len(), 5, "the sixth answer is never asked for");
+        assert!(
+            asked[4].starts_with("GET /api/v4/projects/group%2Fapp/jobs?per_page=100&page=5 "),
+            "{}",
+            asked[4]
+        );
+    }
+
+    #[test]
+    fn a_failing_gitlab_second_page_is_the_sources_error() {
+        let (base, server) = serve(vec![
+            (200, vec![], "[]".into()),
+            (
+                200,
+                vec![("x-next-page", "2".into())],
+                json!([gitlab_job(1, json!({}))]).to_string(),
+            ),
+            (500, vec![], "{}".into()),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app"]),
+            "gl-token",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        p.poll_github();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok, "the runners answered, so the target is a warning");
+            let error = t.error.as_deref().unwrap_or_default();
+            assert!(error.contains("group/app"), "{error}");
+            assert!(error.contains("GitLab 500"), "{error}");
+            assert!(
+                !state.jobs.contains_key("group/app"),
+                "the first page is not kept on its own"
+            );
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn gitlab_instance_runners_follow_pages() {
+        let (base, server) = serve(vec![
+            (
+                200,
+                vec![("x-next-page", "2".into())],
+                json!([{"id": 1, "description": "a", "online": true}]).to_string(),
+            ),
+            (
+                200,
+                vec![],
+                json!([{"id": 2, "description": "b", "online": true}]).to_string(),
+            ),
+            (200, vec![], "[]".into()),
+            (200, vec![], "[]".into()),
+        ]);
+        let mut t = gitlab_target(&base, &[]);
+        t.instance = true;
+        let mut p = gitlab_poller(t, "gl-token", "http://127.0.0.1:1");
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let names: Vec<&str> = state.targets[0]
+                .nodes
+                .iter()
+                .map(|n| n.name.as_str())
+                .collect();
+            assert_eq!(names, vec!["a", "b"], "runners from both pages");
+        }
+        let seen = server.join().unwrap();
+        assert!(
+            seen[1].starts_with("GET /api/v4/runners?per_page=100&page=2 "),
+            "the second page keeps the query string: {}",
             seen[1]
         );
     }

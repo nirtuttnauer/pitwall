@@ -86,6 +86,12 @@ Everything since 0.2.0. The first release published on GitHub.
   runner is named `runner <id>` in the warning and keeps the others, and a 401/403 says to
   check `GITLAB_TOKEN`. An instance-only target now shows its runners' jobs too, and GitLab
   repos still never reach GitHub's API.
+- **GitLab lists follow their pages.** Every list Pitwall reads from GitLab (project, group
+  and instance runners, projects' jobs, a group's projects and runners' jobs) now follows the
+  `x-next-page` header, up to 5 pages (500 items) per list, instead of stopping at the first
+  page of 100; a group still reads at most 50 projects after paging. A page that fails fails
+  that source like a first-page failure: it is named in the warning, no half list is kept, and
+  the other sources still update.
 - **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
   same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts
   bay-hours: each job that both started and finished holds a bay for

@@ -6,6 +6,11 @@ repos, and from a group's projects) and what each online runner is executing. Ea
 shown as a node with one bay, because a runner runs one job at a time, and the jobs fill the
 queue and those bays.
 
+GitLab answers a list one page at a time: when its `x-next-page` header names a page,
+Pitwall reads it too, at most **5 pages** (500 items) per list, so a huge project, group or
+instance stays bounded. A page that fails fails that whole list, like a first-page failure:
+no half list is shown, the source's warning is, and the rest still updates.
+
 ## Set it up
 
 In **Settings**, add a target and pick **GitLab**:
@@ -86,7 +91,7 @@ path; it is checked before it reaches a URL or a shell.
 - **A group's projects**, from
   `GET /api/v4/groups/{group}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true`:
   subgroups included, archived ones left out, newest activity first. Their jobs are read
-  like a repo's, from at most **50 projects** (the first API page of 100 is looked at), so a
+  like a repo's, from at most **50 projects** (up to 5 API pages of 100 are looked at), so a
   huge group stays bounded. A project listed both in `repos` and by the group is read once.
 - **An instance has no project queue**, but its online runners' running jobs show as above:
   an instance-only target has its runners and whatever they are running. It asks GitHub for

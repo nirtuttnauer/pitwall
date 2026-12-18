@@ -1009,3 +1009,81 @@ test("a runner 401 says to check GITLAB_TOKEN", async () => {
   assert.match(t.error, /runner 2/);
   assert.match(t.error, /check GITLAB_TOKEN/);
 });
+
+test("GitLab project jobs follow x-next-page: both pages, the second with page=2", async () => {
+  const first = jobsPath("https://gitlab.com", "group/proj");
+  const second = `${first}&page=2`;
+  const { poller, gl } = setup({
+    routes: {
+      [runnersPath("https://gitlab.com", "group/proj")]: [],
+      [first]: (res) => res(200, [job(1)], { "x-next-page": "2" }),
+      [second]: (res) => res(200, [job(2, { created_at: "2026-01-10T12:00:00Z" })], { "x-next-page": "" }),
+    },
+  });
+  await poller.pollOnce();
+  assert.deepEqual(
+    poller.state.jobs["group/proj"].map((j) => j.id),
+    [2, 1],
+    "jobs from both pages, newest first",
+  );
+  assert.equal(gl.calls[1].url, first, "the first page is the base path");
+  assert.equal(gl.calls[2].url, second, "x-next-page is appended as page=2, keeping the query");
+});
+
+test("GitLab list pages are capped at five, even when the server always says there is more", async () => {
+  const base = jobsPath("https://gitlab.com", "group/proj");
+  /** @type {Record<string, any>} */
+  const routes = { [runnersPath("https://gitlab.com", "group/proj")]: [] };
+  for (let page = 1; page <= 5; page++) {
+    const url = page === 1 ? base : `${base}&page=${page}`;
+    routes[url] = (res) => res(200, [job(page)], { "x-next-page": String(page + 1) });
+  }
+  const { poller, gl } = setup({ routes });
+  await poller.pollOnce();
+  const asked = gl.calls.filter((c) => c.url.startsWith(base)).map((c) => c.url);
+  assert.deepEqual(
+    asked,
+    [base, `${base}&page=2`, `${base}&page=3`, `${base}&page=4`, `${base}&page=5`],
+    "five pages at most (500 items)",
+  );
+  assert.deepEqual(
+    poller.state.jobs["group/proj"].map((j) => j.id).sort((a, b) => a - b),
+    [1, 2, 3, 4, 5],
+  );
+});
+
+test("a failing GitLab second page is the source's readable error, with no partial list", async () => {
+  const first = jobsPath("https://gitlab.com", "group/proj");
+  const { poller } = setup({
+    routes: {
+      [runnersPath("https://gitlab.com", "group/proj")]: [],
+      [first]: (res) => res(200, [job(1)], { "x-next-page": "2" }),
+      [`${first}&page=2`]: (res) => res(500, {}),
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true, "the runners answered, so the target is a warning");
+  assert.match(t.error, /GitLab 500 on group\/proj/);
+  assert.equal(poller.state.jobs["group/proj"], undefined, "the first page is not kept on its own");
+});
+
+test("GitLab instance runners follow x-next-page too", async () => {
+  const base = instanceRunnersPath("https://gitlab.com");
+  const { poller, gl } = setup({
+    config: { targets: [target({ repos: [], instance: true })] },
+    routes: {
+      [base]: (res) => res(200, [runner(1, { description: "a" })], { "x-next-page": "2" }),
+      [`${base}&page=2`]: (res) => res(200, [runner(2, { description: "b" })], { "x-next-page": "" }),
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
+      [runnerJobsPath("https://gitlab.com", 2)]: [],
+    },
+  });
+  await poller.pollOnce();
+  assert.deepEqual(
+    poller.state.targets[0].nodes.map((n) => n.name),
+    ["a", "b"],
+    "runners from both pages",
+  );
+  assert.equal(gl.calls[1].url, `${base}&page=2`, "the second page keeps the query string");
+});
