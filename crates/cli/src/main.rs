@@ -50,6 +50,8 @@ PLAN
                             (it never blocks a push)
   fleet plan <file>         Compare a desired-state file with your targets: the repos to
                             add and remove on each (nothing is changed)
+  fleet apply <file>        Apply that plan: removals first, then additions, one repo at a
+                            time. Without --yes it only prints the plan
 
 CHANGE (asks first; --yes to skip, needed when not at a terminal)
   rerun <job-id>            Rerun a finished job
@@ -323,22 +325,47 @@ fn run(args: Args) -> Result<(), String> {
             text::log,
         ),
         "fleet" => {
-            let file = match cmd.get(1) {
-                Some(&"plan") => cmd
-                    .get(2)
-                    .ok_or("fleet plan needs a file: pitwall fleet plan <file>")?,
+            let (sub, file) = match cmd.get(1).copied() {
+                Some(sub @ ("plan" | "apply")) => (
+                    sub,
+                    cmd.get(2)
+                        .ok_or(format!("fleet {sub} needs a file: pitwall fleet {sub} <file>"))?,
+                ),
                 Some(other) => {
                     return Err(format!(
-                        "Unknown fleet command {other:?}: for now it's `fleet plan <file>`."
+                        "Unknown fleet command {other:?}: use `fleet plan <file>` or `fleet apply <file>`."
                     ))
                 }
                 None => {
                     return Err(
-                        "fleet plan <file>: compare a desired-state file with your targets".into(),
+                        "fleet plan <file> or fleet apply <file>: compare a desired-state file with your targets, or apply it"
+                            .into(),
                     )
                 }
             };
-            (p.fleet_plan(std::path::Path::new(file))?, text::fleet_plan)
+            let file = std::path::Path::new(file);
+            if sub == "plan" {
+                (p.fleet_plan(file)?, text::fleet_plan)
+            } else {
+                let quiet = args.json;
+                let outcome = p.fleet_apply(file, args.yes, move |line| {
+                    if !quiet {
+                        eprintln!("{line}");
+                    }
+                })?;
+                if args.json {
+                    println!(
+                        "{}",
+                        serde_json::to_string_pretty(&outcome.document).expect("JSON serializes")
+                    );
+                } else {
+                    print!("{}", text::fleet_apply(&outcome.document, args.yes));
+                }
+                return match outcome.error {
+                    Some(e) => Err(e),
+                    None => Ok(()),
+                };
+            }
         }
         "rerun" | "rerun-failed" | "cancel" | "repo" => {
             let change = match first {

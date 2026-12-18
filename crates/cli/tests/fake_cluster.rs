@@ -558,3 +558,126 @@ fn eta_predicts_a_push_from_the_repo_in_this_folder() {
     let r = out.iter().find(|m| m["id"] == 2).unwrap();
     assert_eq!(r["result"]["structuredContent"]["repo"], "acme/app", "{r}");
 }
+
+/// The target's scale sets, by GitHub URL.
+fn scale_set_urls(f: &Fixture) -> Vec<String> {
+    f.cluster()["ars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["url"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_fleet_file_is_applied_for_real() {
+    if !can_run() {
+        eprintln!("skipped: needs node and python3");
+        return;
+    }
+    let f = Fixture::new("fleet-apply");
+    // Two scale sets on the target, so removing one still leaves one to copy settings from.
+    let mut c = f.cluster();
+    c["namespaces"]
+        .as_array_mut()
+        .unwrap()
+        .push("arc-old".into());
+    c["ars"].as_array_mut().unwrap().push(json!({
+        "ns": "arc-old", "release": "pi-k3s-old",
+        "url": "https://github.com/acme/old", "label": "pi-k3s"
+    }));
+    std::fs::write(f.dir.join("cluster.json"), c.to_string()).unwrap();
+    let fleet = f.dir.join("fleet.json");
+    std::fs::write(
+        &fleet,
+        json!({ "targets": [{ "id": "Pi", "repos": ["acme/app", "acme/new"] }] }).to_string(),
+    )
+    .unwrap();
+    let fleet = fleet.to_str().unwrap();
+
+    // Without --yes it is a dry run: the plan, then a line saying nothing was applied.
+    let dry = f.run(&["fleet", "apply", fleet]);
+    assert!(
+        dry.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dry.stderr)
+    );
+    let out = String::from_utf8(dry.stdout).unwrap();
+    assert!(
+        out.contains("+ acme/new") && out.contains("- acme/old"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with("Nothing applied. Pass --yes to apply it.\n"),
+        "{out}"
+    );
+    assert!(scale_set_urls(&f).contains(&"https://github.com/acme/old".to_string()));
+
+    // --yes applies it: the removal first, then the addition, each streamed.
+    let o = f.run(&["fleet", "apply", fleet, "--yes"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let err = String::from_utf8_lossy(&o.stderr);
+    let removed = err.find("pi: removing acme/old").expect(&err);
+    let added = err.find("pi: adding acme/new").expect(&err);
+    assert!(removed < added, "{err}");
+    let now = scale_set_urls(&f);
+    assert!(
+        now.contains(&"https://github.com/acme/app".to_string()),
+        "{now:?}"
+    );
+    assert!(
+        now.contains(&"https://github.com/acme/new".to_string()),
+        "{now:?}"
+    );
+    assert!(
+        !now.contains(&"https://github.com/acme/old".to_string()),
+        "{now:?}"
+    );
+
+    // And the same file now plans nothing.
+    let plan = f.json(&["fleet", "apply", fleet]);
+    assert_eq!(plan["applied"], json!([]));
+    assert_eq!(plan["add"], 0);
+    assert_eq!(plan["remove"], 0);
+
+    // A JSON apply: each change's result, with the host's last line as its message.
+    let back = f.dir.join("back.json");
+    std::fs::write(
+        &back,
+        json!({ "targets": [{ "id": "pi", "repos": ["acme/app"] }] }).to_string(),
+    )
+    .unwrap();
+    let out = f.json(&["fleet", "apply", back.to_str().unwrap(), "--yes"]);
+    assert_eq!(out["remove"], 1);
+    let done = &out["applied"][0];
+    assert_eq!(done["target"], "pi");
+    assert_eq!(done["op"], "remove");
+    assert_eq!(done["repo"], "acme/new");
+    assert_eq!(done["ok"], true);
+    assert!(done["message"].is_string(), "{done}");
+    assert!(!scale_set_urls(&f).contains(&"https://github.com/acme/new".to_string()));
+}
+
+#[test]
+fn a_down_target_changes_nothing() {
+    if !can_run() {
+        eprintln!("skipped: needs node and python3");
+        return;
+    }
+    let f = Fixture::new("fleet-down");
+    let mut c = f.cluster();
+    c["unreachable"] = true.into();
+    std::fs::write(f.dir.join("cluster.json"), c.to_string()).unwrap();
+    let fleet = f.dir.join("fleet.json");
+    std::fs::write(
+        &fleet,
+        json!({ "targets": [{ "id": "pi", "repos": ["acme/web"] }] }).to_string(),
+    )
+    .unwrap();
+    let o = f.run(&["fleet", "apply", fleet.to_str().unwrap(), "--yes"]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("isn't answering"), "{err}");
+    assert!(err.contains("acme/web"), "{err}");
+    assert_eq!(scale_set_urls(&f), ["https://github.com/acme/app"]);
+}

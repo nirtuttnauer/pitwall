@@ -732,11 +732,85 @@ fn plan_fleet(s: &Snapshot, config: &Config, file: &Path) -> Result<Value, Strin
     Ok(json!({ "v": 1, "at": s.now, "targets": targets, "add": adds, "remove": removes }))
 }
 
+/// What applying a fleet file did: the plan document with each change's result (`applied`), and
+/// the first failure, said with its target and repo (the apply stops there).
+#[derive(Debug)]
+pub struct FleetOutcome {
+    pub document: Value,
+    pub error: Option<String>,
+}
+
 impl Pitwall {
     /// The plan a fleet file implies, against what the targets serve now. Nothing is applied.
     pub fn fleet_plan(&mut self, file: &Path) -> Result<Value, String> {
         let snap = self.snapshot();
         plan_fleet(&snap, &self.config, file)
+    }
+
+    /// Apply a fleet file's plan: per target, the removals first (freeing bays), then the
+    /// additions, one repo at a time, each through the same checks as `repo add`/`repo
+    /// remove`. Without `yes` it only plans, a dry run. Progress lines go to `on_line`; the
+    /// first failure stops it.
+    pub fn fleet_apply(
+        &mut self,
+        file: &Path,
+        yes: bool,
+        on_line: impl FnMut(String) + Send + 'static,
+    ) -> Result<FleetOutcome, String> {
+        if !yes {
+            let mut document = self.fleet_plan(file)?;
+            document["applied"] = json!([]);
+            return Ok(FleetOutcome {
+                document,
+                error: None,
+            });
+        }
+        self.refuse_demo()?;
+        // Planning first checks the whole file: every target known, every repo plain, no
+        // target twice. Then each change is checked again against the live state as it goes.
+        let mut document = self.fleet_plan(file)?;
+        let targets = document["targets"].as_array().cloned().unwrap_or_default();
+        let sink = Arc::new(Mutex::new(on_line));
+        let mut applied = Vec::new();
+        let mut error = None;
+        'targets: for t in &targets {
+            let id = t["id"].as_str().unwrap_or_default();
+            let mut changes: Vec<(&str, String)> = Vec::new();
+            for (op, list) in [("remove", &t["remove"]), ("add", &t["add"])] {
+                for repo in list.as_array().into_iter().flatten() {
+                    changes.push((op, repo.as_str().unwrap_or_default().to_string()));
+                }
+            }
+            for (op, repo) in changes {
+                let doing = if op == "add" { "adding" } else { "removing" };
+                sink.lock().unwrap()(format!("{id}: {doing} {repo}"));
+                let change = match self.check_repo(op, &repo, Some(id)) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        applied.push(json!({ "target": id, "op": op, "repo": repo,
+                                             "ok": false, "error": e }));
+                        error = Some(format!("{id}: {doing} {repo} failed: {e}"));
+                        break 'targets;
+                    }
+                };
+                let lines = sink.clone();
+                let done = self.apply(&change, move |line| {
+                    lines.lock().unwrap()(format!("  {line}"));
+                });
+                match done {
+                    Ok(v) => applied.push(json!({ "target": id, "op": op, "repo": repo,
+                                                  "ok": true, "message": v["message"] })),
+                    Err(e) => {
+                        applied.push(json!({ "target": id, "op": op, "repo": repo,
+                                             "ok": false, "error": e }));
+                        error = Some(format!("{id}: {doing} {repo} failed: {e}"));
+                        break 'targets;
+                    }
+                }
+            }
+        }
+        document["applied"] = Value::Array(applied);
+        Ok(FleetOutcome { document, error })
     }
 }
 
@@ -1512,6 +1586,38 @@ mod tests {
         );
         let e = p.fleet_plan(&path).unwrap_err();
         assert!(e.contains("demo (garage)"), "{e}");
+        cleanup(&path);
+    }
+
+    #[test]
+    fn the_demo_fleet_apply_is_a_dry_run() {
+        let mut p = Pitwall::demo();
+        let path = fleet_file(
+            "apply-dry",
+            r#"{"targets":[{"id":"garage","repos":["acme/api","acme/new"]}]}"#,
+        );
+        let out = p.fleet_apply(&path, false, |_| {}).unwrap();
+        assert!(out.error.is_none());
+        // The same plan, plus an empty list of changes: nothing ran.
+        assert_eq!(out.document["applied"], json!([]));
+        assert_eq!(out.document["add"], 1);
+        assert_eq!(out.document["remove"], 2);
+        assert_eq!(
+            crate::text::fleet_apply(&out.document, false),
+            format!(
+                "{}Nothing applied. Pass --yes to apply it.\n",
+                crate::text::fleet_plan(&out.document)
+            )
+        );
+        cleanup(&path);
+    }
+
+    #[test]
+    fn the_demo_fleet_apply_refuses() {
+        let mut p = Pitwall::demo();
+        let path = fleet_file("apply-yes", r#"{"targets":[{"id":"demo","repos":[]}]}"#);
+        let e = p.fleet_apply(&path, true, |_| {}).unwrap_err();
+        assert_eq!(e, DEMO_REFUSAL);
         cleanup(&path);
     }
 }

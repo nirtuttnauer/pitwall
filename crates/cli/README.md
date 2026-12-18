@@ -29,6 +29,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall runners` | Each node's CPU and memory, and its bays: which repo and job, for how long, and how long that job usually takes |
 | `pitwall graph [--target <id>]` | Every runner as one tree: each target (up or down), its nodes, and each bay's job (repo, name, for how long), starting runner pod or free. `--json` is the stable document (`v`, `at`, `targets`) agents query |
 | `pitwall fleet plan <file>` | Compare a desired-state file (`{"targets":[{"id":"pi","repos":["acme/web"]}]}`) with what each target serves now: the repos to add (`+`) and remove (`-`), and the unchanged ones. Nothing is changed; `--json` is the plan document |
+| `pitwall fleet apply <file>` | Apply that plan: per target the removals first, then the additions, one repo at a time, each checked like `repo add`/`repo remove`. Without `--yes` it only prints the plan; `--json` adds each change's result (`applied`) |
 | `pitwall repos` | The repos with runners: pass rate, typical wait and run time, latest job |
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
@@ -72,6 +73,15 @@ from the last poll (the same ones `repos` lists), so the plan is what would be a
 removed if this were applied. Targets not in the file are left alone, and an unknown target
 is an error listing the known ones. Nothing is applied; `--json` is
 `{ v, at, targets, add, remove }`.
+
+`fleet apply` applies that plan: for each target, the removals first, then the additions (so
+bays are freed before they are allocated), one repo at a time, each through the same checks
+as `repo add`/`repo remove` against the live state, then the same host change over SSH. It
+prints a line per change and the steps the host reports, and stops at the first error (with
+the target and repo) with exit status 1. Without `--yes` it applies nothing: it prints the
+plan and stops. `--json` is the plan document plus `applied`, one
+`{ target, op, repo, ok, message | error }` per change (empty for a dry run). The demo plans
+but refuses to apply.
 
 ### How `eta` predicts a push
 

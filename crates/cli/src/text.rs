@@ -439,6 +439,26 @@ pub fn fleet_plan(v: &Value) -> String {
     out
 }
 
+/// A fleet apply: a dry run is the plan plus a line saying nothing was applied; an apply is
+/// how many of the planned changes went through.
+pub fn fleet_apply(v: &Value, yes: bool) -> String {
+    if !yes {
+        let mut out = fleet_plan(v);
+        out.push_str("Nothing applied. Pass --yes to apply it.\n");
+        return out;
+    }
+    let applied = v["applied"].as_array().cloned().unwrap_or_default();
+    if applied.is_empty() {
+        return "Nothing to apply.\n".into();
+    }
+    let ok = applied.iter().filter(|a| a["ok"] == true).count();
+    format!(
+        "Applied {ok} of {} change{}.\n",
+        applied.len(),
+        if applied.len() == 1 { "" } else { "s" }
+    )
+}
+
 pub fn repos(v: &Value) -> String {
     let mut rows = vec![vec![
         "REPO".into(),

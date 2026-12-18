@@ -24,7 +24,13 @@ Everything since 0.2.0. The first release published on GitHub.
   it serves now, and shows what would be added (`+`) or removed (`-`) per target, plus the
   unchanged ones. Targets not in the file are left alone; an unknown target or a bad repo is
   an error. `--json` is the plan document (`{ v: 1, at, targets, add, remove }`), also as the
-  MCP `fleet_plan` tool. Nothing is applied yet.
+  MCP `fleet_plan` tool. Nothing is applied by `plan`.
+- **Apply a fleet plan.** `pitwall fleet apply <file>` applies that plan: per target the
+  removals first, then the additions, one repo at a time, each through the same checks as
+  `pitwall repo add/remove` against the live state. It prints a line per change and the host's
+  steps, stops at the first error (naming the target and repo), and without `--yes` only
+  prints the plan. `--json` adds `applied` (each change's `target`, `op`, `repo`, `ok` and
+  `message` or `error`). The demo plans but refuses to apply.
 - **This machine as a runner, in one step.** **Settings › This machine as a runner** registers
   the computer Pitwall runs on as a self-hosted GitHub Actions runner: it downloads GitHub's
   runner for this OS and CPU, checks it against GitHub's published SHA-256, registers it with
