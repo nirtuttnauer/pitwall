@@ -1,3 +1,4 @@
+// @ts-check
 // Targets the dashboard watches. Shared by the page, the browser server and the poller;
 // the Tauri side re-checks hosts and labels in Rust before running anything.
 //
@@ -17,13 +18,41 @@ const SLUG_RE = new RegExp(`^${SLUG}$`);
 const REPO_RE = new RegExp(`^${SLUG}/${SLUG}$`);
 export const MAX_REPOS = 50;
 
-/** A GitHub owner or repo name, safe to put in an API path or a shell command unquoted. */
+/**
+ * A target as stored in config.json.
+ * @typedef {Object} Target
+ * @property {string} id
+ * @property {string} name
+ * @property {"ssh" | "github"} source
+ * @property {string[]} hosts
+ * @property {string[]} repos
+ * @property {string} label
+ * @property {number | null} slotsPerNode
+ * @property {boolean} enabled
+ */
+
+/**
+ * @typedef {Object} Config
+ * @property {Target[]} targets
+ */
+
+/**
+ * A GitHub owner or repo name, safe to put in an API path or a shell command unquoted.
+ * @param {unknown} s
+ * @returns {boolean}
+ */
 export const isSlug = (s) => typeof s === "string" && SLUG_RE.test(s) && !s.endsWith(".git");
-/** owner/name, each part a plain GitHub name. */
+/**
+ * owner/name, each part a plain GitHub name.
+ * @param {unknown} r
+ * @returns {boolean}
+ */
 export const isValidRepo = (r) => typeof r === "string" && REPO_RE.test(r) && !r.endsWith(".git");
 
+/** @returns {Config} */
 export const emptyConfig = () => ({ targets: [] });
 
+/** @returns {Target} */
 export function newTarget() {
   return {
     id: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
@@ -37,13 +66,21 @@ export function newTarget() {
   };
 }
 
-/** Returns { config, errors } — config is cleaned up; errors maps "index.field" to a message. */
+/**
+ * Returns { config, errors } — config is cleaned up; errors maps "index.field" to a message.
+ * @param {unknown} input
+ * @returns {{ config: Config, errors: Record<string, string> }}
+ */
 export function validateConfig(input) {
+  /** @type {Record<string, string>} */
   const errors = {};
-  const targets = Array.isArray(input?.targets) ? input.targets : [];
+  const raw = /** @type {{ targets?: unknown }} */ (input ?? {});
+  const targets = Array.isArray(raw.targets) ? raw.targets : [];
   const seen = new Set();
   const clean = targets.map((t, i) => {
+    /** @type {"github" | "ssh"} */
     const source = t.source === "github" ? "github" : "ssh";
+    /** @param {unknown} v @returns {string[]} */
     const list = (v) =>
       (Array.isArray(v) ? v : String(v ?? "").split(",")).map((h) => String(h).trim()).filter(Boolean);
     // A GitHub target has no SSH hosts, and an SSH target finds its repos on the cluster.
@@ -88,4 +125,5 @@ export function validateConfig(input) {
   return { config: { targets: clean }, errors };
 }
 
+/** @param {string} h */
 export const isValidHost = (h) => HOST.test(h);
