@@ -1498,6 +1498,10 @@ mod tests {
             assert_eq!(r.run_p50, w["runP50"].as_f64());
             assert_eq!(r.wait_p50, w["waitP50"].as_f64());
         }
+        for (r, w) in m.active_repos.iter().zip(e["repoInfo"].as_array().unwrap()) {
+            assert_eq!(r.owner, w[0].as_str().unwrap());
+            assert_eq!(r.url, w[1].as_str().unwrap());
+        }
         for (r, (want_last, want_at)) in m.active_repos.iter().zip(
             e["lastJob"]
                 .as_array()
