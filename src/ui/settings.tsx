@@ -1,6 +1,6 @@
 // Settings: the runner targets Pitwall watches, and how the app looks and notifies.
 
-import { Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,12 +18,14 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
+import { timeLabel } from "../format.js";
 import { ExtLink, Field, Section } from "./bits";
 import { HostRunnerSection } from "./host-runner";
 import { PluginSlot, useLoadedPlugins } from "./plugins";
 import {
   checkNow,
   installUpdate,
+  readAudit,
   type State,
   saveConfig,
   setAutoUpdate,
@@ -34,7 +36,7 @@ import {
   tauri,
   useStore,
 } from "./store";
-import type { Config, Model, Notify, TargetConfig, Theme } from "./types";
+import type { AuditEntry, Config, Model, Notify, TargetConfig, Theme } from "./types";
 
 type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source"> & {
   source: "ssh" | "github";
@@ -415,6 +417,92 @@ const CHECK_NOTE = {
   failed: "Couldn't check: no release found, or you're offline.",
 };
 
+/** When an entry happened: its time today, or the day and time for older ones. */
+function whenLabel(at: number): string {
+  const then = new Date(at);
+  const day =
+    then.toDateString() === new Date().toDateString()
+      ? ""
+      : `${then.toLocaleDateString([], { month: "short", day: "numeric" })} `;
+  return `${day}${timeLabel(at)}`;
+}
+
+/**
+ * The audit log's latest entries (audit.jsonl): what changed here and how it went. Read when
+ * the screen opens and on Refresh, never with the poll.
+ */
+function RecentChanges() {
+  const [entries, setEntries] = useState<AuditEntry[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the Refresh button: bumping it reads again
+  useEffect(() => {
+    let live = true;
+    setBusy(true);
+    readAudit(20)
+      .then((list) => {
+        if (!live) return;
+        setEntries(list);
+        setError("");
+      })
+      .catch((e) => {
+        if (live) setError(errorText(e));
+      })
+      .finally(() => {
+        if (live) setBusy(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+  return (
+    <Section
+      title="Recent changes"
+      note="what changed here, newest first"
+      action={
+        <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)} disabled={busy}>
+          <RefreshCw />
+          Refresh
+        </Button>
+      }
+    >
+      <Card className="gap-0 py-0">
+        {error ? (
+          <CardContent className="py-4 text-sm text-fail-ink">{error}</CardContent>
+        ) : entries === null ? (
+          <CardContent className="py-4 text-sm text-muted-foreground">Reading the audit log…</CardContent>
+        ) : entries.length === 0 ? (
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">Nothing recorded yet.</CardContent>
+        ) : (
+          <ul>
+            {entries.map((e, i) => (
+              <li
+                key={`${e.at}-${i}`}
+                className="flex min-w-0 items-baseline gap-2 border-t px-5 py-2.5 text-xs first:border-t-0"
+              >
+                <i
+                  role="img"
+                  aria-label={e.ok ? "Applied" : "Failed"}
+                  title={e.ok ? "Applied" : "Failed"}
+                  className={cn("size-1.5 shrink-0 self-center rounded-full", e.ok ? "bg-pass" : "bg-fail")}
+                />
+                <span className="shrink-0 font-mono text-muted-foreground tabular-nums">{whenLabel(e.at)}</span>
+                <span className="shrink-0 font-medium">{e.source}</span>
+                <span className="shrink-0 text-muted-foreground">{e.action}</span>
+                {e.target && <span className="max-w-40 shrink-0 truncate font-mono">{e.target}</span>}
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                  {e.message ?? (e.ok ? "done" : "failed")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </Section>
+  );
+}
+
 type RailItem = { id: string; label: string; pro: boolean };
 
 /**
@@ -646,6 +734,7 @@ export function SettingsScreen({ m }: { m: Model | null }) {
             )}
           </Card>
         </Section>
+        <RecentChanges />
         <PluginsSection />
         <PluginSlot name="settings" className="grid gap-10" />
         <TargetDialog />

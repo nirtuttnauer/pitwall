@@ -17,7 +17,7 @@ import type { Config, Screen } from "./types";
 export { act, closeLog, latestJob, openExternal, openLog, sweep } from "./store/actions";
 export { type PanelPayload, updateChrome } from "./store/chrome";
 export { setupNotifications } from "./store/notify";
-export { readHealth, readHistory, saveConfig } from "./store/source";
+export { readAudit, readHealth, readHistory, saveConfig } from "./store/source";
 export { now, type State, saved, useStore } from "./store/state";
 export { checkNow, installUpdate, setAutoUpdate } from "./store/updates";
 export {

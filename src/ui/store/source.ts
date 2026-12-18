@@ -11,6 +11,7 @@ import { healthLines, healthSince, parseHealth, pruneHealth } from "../logic";
 import { tauri } from "../tauri";
 import type {
   AddableRepo,
+  AuditEntry,
   Config,
   HealthSample,
   HistoryRecord,
@@ -29,6 +30,8 @@ export interface Source {
   readHistory: () => Promise<HistoryRecord[]>;
   /** The hosts' health samples (see health.js); with since, only the ones after then. */
   readHealth: (since?: number) => Promise<HealthSample[]>;
+  /** The local audit log's latest entries, newest first (see audit.js). */
+  readAudit: (limit?: number) => Promise<AuditEntry[]>;
   loadConfig: () => Promise<Config>;
   saveConfig: (next: Config) => Promise<void>;
   doAction: (req: ActionRequest) => Promise<void>;
@@ -59,6 +62,7 @@ async function demoSource(): Promise<Source> {
     readState: async () => d.demoState(Date.now()) as unknown as RawState,
     readHistory: async () => d.demoHistory(Date.now()) as HistoryRecord[],
     readHealth: async (since) => healthSince(d.demoHealth(Date.now()) as HealthSample[], since),
+    readAudit: async () => [], // the demo changes nothing, so there is nothing to record
     loadConfig: async () => config,
     saveConfig: async () => {
       throw new Error("This is the demo: targets aren't saved.");
@@ -144,6 +148,7 @@ async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
     readState: async () => ({ ...poller.state, now: Date.now() }),
     readHistory: async () => history,
     readHealth: async (since) => healthSince(health, since),
+    readAudit: (limit = 20) => invoke("read_audit", { limit }),
     loadConfig: async () => validateConfig(await invoke("load_config")).config as Config,
     saveConfig: async (next) => {
       await invoke("save_config", { config: next });
@@ -243,6 +248,11 @@ function serverSource(): Source {
     readState: () => getJson("/api/state"),
     readHistory: () => list("/api/history"),
     readHealth: (since) => list(since ? `/api/health?since=${since}` : "/api/health"),
+    readAudit: async (limit = 20) => {
+      const body = await getJson(`/api/audit?limit=${limit}`);
+      if (!Array.isArray(body?.entries)) throw new Error("the server sent no audit entries");
+      return body.entries as AuditEntry[];
+    },
     loadConfig: () => getJson("/api/config"),
     saveConfig: async (next) => {
       const res = await send("/api/config", "PUT", next);
@@ -295,6 +305,7 @@ export async function chooseSource() {
 
 export const readHistory = () => ready.then(() => source.readHistory());
 export const readHealth = (since?: number) => ready.then(() => source.readHealth(since));
+export const readAudit = (limit?: number) => ready.then(() => source.readAudit(limit));
 export const saveConfig = (next: Config) => ready.then(() => source.saveConfig(next));
 export const addableRepos = (targetId: string) => ready.then(() => source.addableRepos(targetId));
 export const changeRepo = (change: RepoChange, onLine: (line: string) => void) =>

@@ -355,6 +355,12 @@ alert on it with Alertmanager. It answers this machine only, unless you set
 `PITWALL_METRICS_TOKEN`. [docs/metrics.md](docs/metrics.md) lists the metrics, with example
 alert rules.
 
+**Recent changes.** Every change Pitwall applies is kept in `audit.jsonl` beside
+`config.json`, and Settings lists the latest under Recent changes. The browser version
+serves them at `GET /api/audit?limit=N`: newest first, damaged lines skipped, `N` 20 by
+default and at most 200. It is read-only and answers this machine only, like the rest of
+the API.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzip as gzipCallback } from "node:zlib";
 import { runAction } from "./src/actions.js";
-import { appendAudit, auditEntry } from "./src/audit.js";
+import { appendAudit, auditEntry, readAudit } from "./src/audit.js";
 import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
 import { demoConfig, demoHealth, demoHistory, demoLog, demoState } from "./src/demo.js";
 import { displaySummary, displayText } from "./src/display.js";
@@ -949,6 +949,7 @@ const server = createServer(async (req, res) => {
         () => ({ error: "This is the demo: there are no GitHub repos to add." }),
       ],
       ["/api/host-runner", "GET", 200, "json", async () => hostRunners.status()],
+      ["/api/audit", "GET", 200, "json", () => ({ entries: [] })],
     ];
     for (const [p, method, status, kind, handler] of demos)
       if (path === p && (method === null || req.method === method)) {
@@ -970,6 +971,14 @@ const server = createServer(async (req, res) => {
   ];
   for (const [p, method, handler] of reads)
     if (path === p && (method === null || req.method === method)) return json(res, 200, handler());
+
+  // The local audit log (src/audit.js), newest first: Settings' "Recent changes" reads it.
+  // Read-only; a missing file is an empty list. At most 200 entries, 20 by default.
+  if (path === "/api/audit" && req.method === "GET") {
+    const asked = Math.floor(Number(url.searchParams.get("limit")));
+    const limit = Number.isFinite(asked) && asked > 0 ? Math.min(asked, 200) : 20;
+    return json(res, 200, { entries: await readAudit(AUDIT, limit) });
+  }
 
   // Settings' "Check for updates": ask GitHub now.
   if (path === "/api/check-update" && req.method === "POST") {

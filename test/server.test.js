@@ -1,7 +1,7 @@
 // Starts the real server on a free port with an empty data folder (so it never runs ssh or gh).
 
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -212,6 +212,60 @@ test("with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and
     assert.equal((await get("/api/display", { Host: `localhost:${srv.port}` })).status, 200);
   } finally {
     srv.stop();
+  }
+});
+
+test("/api/audit reads the local audit log newest first, with a limit, and never writes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-audit-api-"));
+  const srv = await startServer({ env: { PITWALL_DATA: dir, PITWALL_RUNNERS: join(dir, "runners") } });
+  try {
+    const get = (path) => fetch(srv.url + path);
+    // No log yet: an empty list, not an error.
+    assert.deepEqual(await (await get("/api/audit")).json(), { entries: [] });
+
+    const entry = (at) => ({
+      at,
+      source: "server",
+      action: "config",
+      target: null,
+      detail: {},
+      ok: true,
+      message: `change ${at}`,
+    });
+    const lines = Array.from({ length: 250 }, (_, i) => JSON.stringify(entry(i + 1)));
+    const file = join(dir, "audit.jsonl");
+    // Damaged lines among the entries are skipped, not an error.
+    await writeFile(
+      file,
+      `${[...lines.slice(0, 120), "not json", '{"at":1}', "[1,2]", ...lines.slice(120)].join("\n")}\n`,
+    );
+    const before = await readFile(file, "utf8");
+
+    // Newest first, 20 by default.
+    const def = (await (await get("/api/audit")).json()).entries;
+    assert.equal(def.length, 20);
+    assert.equal(def[0].at, 250);
+    assert.equal(def[19].at, 231);
+    assert.deepEqual(Object.keys(def[0]), ["at", "source", "action", "target", "detail", "ok", "message"]);
+
+    assert.deepEqual(
+      (await (await get("/api/audit?limit=2")).json()).entries.map((e) => e.at),
+      [250, 249],
+    );
+    // At most 200, however many are asked for; a limit that isn't a number is the default.
+    assert.equal((await (await get("/api/audit?limit=999")).json()).entries.length, 200);
+    assert.equal((await (await get("/api/audit?limit=abc")).json()).entries.length, 20);
+    assert.equal((await (await get("/api/audit?limit=0")).json()).entries.length, 20);
+
+    // Reading never writes: the log is exactly as it was.
+    assert.equal(await readFile(file, "utf8"), before);
+
+    // The same Host rule as the rest of the API.
+    const port = new URL(srv.url).port;
+    assert.equal((await httpRequest(port, "/api/audit", { headers: { Host: `evil.example:${port}` } })).status, 403);
+  } finally {
+    srv.stop();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

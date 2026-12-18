@@ -129,6 +129,9 @@ export interface Poller {
 }
 export type CreatePoller = (options: PollerOptions) => Poller;
 
+/** One entry of the local audit log (audit.js documents the fields). */
+export type { AuditEntry } from "./types";
+
 /** The line-per-record history file (history.js). */
 export interface HistoryFile {
   parseLines: (text: string) => HistoryRecord[];

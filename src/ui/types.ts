@@ -499,6 +499,24 @@ export interface HistoryRecord {
   memPeak?: number;
 }
 
+/** One entry of the local audit log (see src/audit.js, and the CLI's audit.rs). */
+export interface AuditEntry {
+  /** When it happened, epoch milliseconds. */
+  at: number;
+  /** Who made the change: "server", "cli" or "desktop". */
+  source: string;
+  /** What kind of change: "config", "action", "repo", "host-runner" or "fleet". */
+  action: string;
+  /** What it was about (a target, repo, runner), or null. */
+  target: string | null;
+  /** The specifics, per action. */
+  detail: Record<string, unknown>;
+  /** Whether the change went through. */
+  ok: boolean;
+  /** The result in words, or null. */
+  message: string | null;
+}
+
 /** One reading of a target host's vitals (see health.js). */
 export type HealthSample = {
   t: number;

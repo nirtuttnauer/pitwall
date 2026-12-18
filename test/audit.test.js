@@ -6,7 +6,15 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { AUDIT_ACTIONS, AUDIT_FIELDS, AUDIT_SOURCES, appendAudit, auditEntry } from "../src/audit.js";
+import {
+  AUDIT_ACTIONS,
+  AUDIT_FIELDS,
+  AUDIT_SOURCES,
+  appendAudit,
+  auditEntry,
+  parseAudit,
+  readAudit,
+} from "../src/audit.js";
 
 let dir;
 before(async () => {
@@ -67,4 +75,31 @@ test("appendAudit writes one JSON line per change", async () => {
   // Appending keeps what was there.
   assert.equal(JSON.parse(lines[0]).at, 2);
   assert.equal(JSON.parse(lines[1]).target, "acme/app");
+});
+
+test("parseAudit keeps whole entries, newest first, up to a limit", () => {
+  const line = (at) =>
+    JSON.stringify(auditEntry({ at, source: "server", action: "config", ok: true, message: `saved ${at}` }));
+  const text = [line(1), "not json", "", "[1,2]", '{"at":2}', line(2), line(3)].join("\n");
+  const all = parseAudit(text);
+  assert.deepEqual(
+    all.map((e) => e.at),
+    [3, 2, 1],
+  );
+  assert.deepEqual(
+    parseAudit(text, 2).map((e) => e.at),
+    [3, 2],
+  );
+  assert.deepEqual(parseAudit("", 20), []);
+});
+
+test("readAudit is empty for a missing file and never writes", async () => {
+  const file = join(dir, "audit-read.jsonl");
+  assert.deepEqual(await readAudit(file, 20), []);
+  await appendAudit(file, auditEntry({ at: 1, source: "cli", action: "repo", ok: false, message: "nope" }));
+  const before = await readFile(file, "utf8");
+  const entries = await readAudit(file, 20);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].source, "cli");
+  assert.equal(await readFile(file, "utf8"), before);
 });

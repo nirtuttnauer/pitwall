@@ -14,6 +14,12 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Recent changes in Settings.** The audit log (`audit.jsonl`) is now shown in the page,
+  in both the browser version and the desktop app: time, source, action, target, whether it
+  worked and its message, newest first, read when Settings opens (with a refresh button).
+  The browser version serves it at `GET /api/audit?limit=N` (read-only, 20 by default, at
+  most 200, damaged lines skipped), and the desktop app reads the same file through a
+  `read_audit` command.
 - **Team sync, the first slice: export and import a bundle.** `pitwall export [--out FILE]`
   writes one self-contained JSON bundle (`v`, `at`, `config`, `history`, `health`) of the local
   `config.json`, finished-job history and host health samples - never host-runner records,
