@@ -190,7 +190,7 @@ import { bestRun } from "./ghost.js";
  * @typedef {Object} Target
  * @property {string} id
  * @property {string} name
- * @property {"ssh" | "github"} [source]
+ * @property {"ssh" | "github" | "gitlab"} [source]
  * @property {string} label
  * @property {string[]} hosts
  * @property {boolean} ok

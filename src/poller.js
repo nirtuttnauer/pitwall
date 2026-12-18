@@ -6,11 +6,13 @@
 //                        message); full: false may leave out the scale sets and node list
 //                        (targets with source "github" have no cluster: their runners come from GitHub)
 //   ghToken()         -> string            a GitHub token (from `gh auth token`)
+//   gitlabToken()     -> string            a GitLab token (GITLAB_TOKEN), for "gitlab" targets
 //   getConfig()       -> { targets }       the targets to watch (see config.js)
 //   hostRunners()     -> { runners, usage } | null   optional: the runners registered on this machine
 //                        ("This machine as a runner", hostrunner.js) and its CPU and memory now
 
 import { authorOf } from "./authors.js";
+import { GITLAB_HOST } from "./config.js";
 import { EVERY_MS as HEALTH_EVERY_MS, healthSample } from "./health.js";
 import { historyRecord as record } from "./history.js";
 import { withLocal } from "./hostrunner.js";
@@ -60,7 +62,7 @@ import { buildModel } from "./model.js";
  * @typedef {Object} Target
  * @property {string} id
  * @property {string} name
- * @property {"ssh" | "github"} source
+ * @property {"ssh" | "github" | "gitlab"} source
  * @property {string} label
  * @property {string[]} hosts
  * @property {number | null} slotsPerNode
@@ -302,6 +304,7 @@ import { buildModel } from "./model.js";
  * @typedef {Object} PollerOptions
  * @property {(hosts: string[], opts: { full: boolean }) => Promise<{ host: string | null, stdout: string }>} piSnapshot
  * @property {() => Promise<string>} ghToken
+ * @property {() => string | Promise<string>} [gitlabToken]
  * @property {() => { targets?: import("./config.js").Target[] } | null | undefined} getConfig
  * @property {typeof globalThis.fetch} [fetch]
  * @property {() => number} [now]
@@ -590,6 +593,7 @@ export function applySnapshot(t, host, data, { shapes, usageByRunner, cache, onR
 export function createPoller({
   piSnapshot,
   ghToken,
+  gitlabToken,
   getConfig,
   fetch = globalThis.fetch,
   now = Date.now,
@@ -638,7 +642,7 @@ export function createPoller({
 
   // ---------- Targets ----------
 
-  /** A GitHub target's repos, from its config: they serve no scale sets to read them from. */
+  /** A GitHub or GitLab target's repos, from its config: they serve no scale sets to read them from. */
   /**
    * @param {import("./config.js").Target} t
    * @returns {Repo[]}
@@ -646,7 +650,8 @@ export function createPoller({
   const configRepos = (t) =>
     (t.repos ?? []).map((full) => {
       const [owner, name] = full.split("/");
-      return { owner, name, url: `https://github.com/${owner}/${name}` };
+      const base = t.source === "gitlab" ? (t.host || GITLAB_HOST).replace(/\/+$/, "") : "https://github.com";
+      return { owner, name, url: `${base}/${owner}/${name}` };
     });
 
   /**
@@ -655,12 +660,13 @@ export function createPoller({
    */
   function blankTarget(t) {
     const github = t.source === "github";
+    const gitlab = t.source === "gitlab";
     return {
       id: t.id,
       name: t.name,
-      source: github ? "github" : "ssh",
+      source: github ? "github" : gitlab ? "gitlab" : "ssh",
       label: t.label,
-      hosts: github ? [] : t.hosts,
+      hosts: t.source === "github" || t.source === "gitlab" ? [] : t.hosts,
       slotsPerNode: t.slotsPerNode,
       ok: false,
       error: null,
@@ -673,7 +679,7 @@ export function createPoller({
       vitals: null,
       runnerCpuM: NaN,
       runnerRequests: [],
-      repos: github ? configRepos(t) : (cache[t.id] ?? []),
+      repos: github || gitlab ? configRepos(t) : (cache[t.id] ?? []),
     };
   }
 
@@ -681,11 +687,13 @@ export function createPoller({
     const enabled = (getConfig()?.targets ?? []).filter((t) => t.enabled !== false);
     state.targets = enabled.map((t) => {
       const prev = state.targets.find((p) => p.id === t.id);
-      const github = t.source === "github";
+      const source = t.source === "github" ? "github" : t.source === "gitlab" ? "gitlab" : "ssh";
       const same =
         prev &&
-        prev.source === (github ? "github" : "ssh") &&
-        (github ? JSON.stringify(prev.repos) === JSON.stringify(configRepos(t)) : prev.hosts.join() === t.hosts.join());
+        prev.source === source &&
+        (source === "ssh"
+          ? prev.hosts.join() === t.hosts.join()
+          : JSON.stringify(prev.repos) === JSON.stringify(configRepos(t)));
       if (!same) shapes.delete(t.id);
       return same ? { ...prev, name: t.name, label: t.label, slotsPerNode: t.slotsPerNode } : blankTarget(t);
     });
@@ -694,12 +702,14 @@ export function createPoller({
   /** @returns {Promise<void>} */
   async function pollTargets() {
     syncTargets();
+    const configured = new Map((getConfig()?.targets ?? []).map((c) => [c.id, c]));
     // This machine's own runners and readings, once a pass, for the GitHub targets that show them.
     const local =
       hostRunners && state.targets.some((t) => t.source === "github") ? await hostRunners().catch(() => null) : null;
     await Promise.all(
       state.targets.map(async (t) => {
         if (t.source === "github") return pollRunners(t, local);
+        if (t.source === "gitlab") return pollGitLab(t, configured.get(t.id));
         const seq = (asked.get(t.id) ?? 0) + 1;
         asked.set(t.id, seq);
         t.askedAt = now();
@@ -820,6 +830,99 @@ export function createPoller({
           ok: false,
           error: String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e),
         });
+    } finally {
+      t.askedAt = null;
+    }
+  }
+
+  // ---------- GitLab project runners ----------
+
+  /**
+   * A GitLab target: its project runners, each a node with one bay (a runner runs one job at a
+   * time). Read-only, and runners only: GitLab's jobs are not fetched yet, so these targets show
+   * who could take work, not the work itself.
+   * @param {Target} t
+   * @param {import("./config.js").Target | undefined} conf
+   * @returns {Promise<void>}
+   */
+  async function pollGitLab(t, conf) {
+    t.askedAt = now();
+    try {
+      const token = String((await gitlabToken?.()) ?? "").trim();
+      if (!token) {
+        Object.assign(t, { ok: false, error: "No GitLab token. Set GITLAB_TOKEN.", checkedAt: now() });
+        return;
+      }
+      const host = (conf?.host || GITLAB_HOST).replace(/\/+$/, "");
+      /**
+       * @param {string} url
+       * @returns {Promise<Response>}
+       */
+      const ask = (url) => {
+        const ctl = typeof AbortController === "function" ? new AbortController() : null;
+        return withDeadline(
+          fetch(url, {
+            headers: { "PRIVATE-TOKEN": token },
+            ...(ctl ? { signal: ctl.signal } : {}),
+          }),
+          cfg.ghTimeoutMs,
+          now,
+          `GitLab didn't answer within ${Math.round(cfg.ghTimeoutMs / 1000)}s`,
+        ).catch((e) => {
+          ctl?.abort();
+          throw e;
+        });
+      };
+      /** @type {{ name: string, error: string }[]} */
+      const failed = [];
+      /** @type {Map<number, any>} */
+      const byId = new Map(); // runner id -> runner, once, even if two projects list it
+      await limit(t.repos, 3, async (r) => {
+        const full = `${r.owner}/${r.name}`;
+        try {
+          const res = await ask(`${host}/api/v4/projects/${encodeURIComponent(full)}/runners?per_page=100`);
+          if (res.status === 401 || res.status === 403)
+            throw new Error(`GitLab ${res.status} on ${full}: check GITLAB_TOKEN.`);
+          if (!res.ok) throw new Error(`GitLab ${res.status} on ${full}`);
+          const list = await res.json();
+          for (const run of Array.isArray(list) ? list : [])
+            if (run?.id != null && !byId.has(run.id)) byId.set(run.id, run);
+        } catch (e) {
+          failed.push({
+            name: full,
+            error: String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e),
+          });
+        }
+      });
+      if (failed.length === t.repos.length) {
+        Object.assign(t, { ok: false, error: failed[0]?.error ?? "No GitLab project answered.", checkedAt: now() });
+        return;
+      }
+      const nodes = [...byId.values()]
+        .map((r) => ({
+          name: String(r.description ?? "").trim() || `runner-${r.id}`,
+          cpuM: NaN,
+          mem: NaN,
+          ready: r.online === true || r.status === "online",
+          control: false,
+          arch: undefined,
+          schedulable: true,
+          usage: null,
+          slotsFixed: 1, // a runner runs one job at a time
+          runner: true,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      Object.assign(t, {
+        ok: true,
+        error: failed.length
+          ? `Couldn't refresh ${failed.map((f) => f.name).join(", ")} (${failed[0].error}). Showing the other projects.`
+          : null,
+        checkedAt: now(),
+        lastOkAt: now(),
+        host: null,
+        nodes,
+        pods: [],
+      });
     } finally {
       t.askedAt = null;
     }
@@ -1077,8 +1180,12 @@ export function createPoller({
 
   /** @returns {Promise<void>} */
   async function pollGitHub() {
-    if (!state.repos.length) {
-      state.jobs = {}; // no targets left: drop their old jobs
+    // GitLab targets' repos never go to GitHub's API. The union in state.repos stays whole for
+    // display; a repo is polled here unless GitLab targets are all that serve it.
+    const gitlab = new Set(state.targets.filter((t) => t.source === "gitlab").map((t) => t.id));
+    const repos = state.repos.filter((r) => r.targetIds.some((id) => !gitlab.has(id)));
+    if (!repos.length) {
+      state.jobs = {}; // no GitHub-served targets: drop their old jobs
       return;
     }
     if (state.github.pausedUntil && now() < state.github.pausedUntil) return; // still rate limited
@@ -1091,7 +1198,7 @@ export function createPoller({
     let limited = null;
     askedUrls = new Set();
     listedRuns = new Set();
-    const results = await limit(state.repos, 3, async (r) => {
+    const results = await limit(repos, 3, async (r) => {
       const key = `${r.owner}/${r.name}`;
       if (limited) return [key, state.jobs[key] ?? []];
       try {
@@ -1134,7 +1241,7 @@ export function createPoller({
         error: pausedMessage(/** @type {RateLimited} */ (limited).until),
         warning: null,
       };
-    else if (failed.length === state.repos.length)
+    else if (failed.length === repos.length)
       state.github = { ...base, ok: false, error: failed[0].error, warning: null };
     else if (failed.length)
       state.github = {

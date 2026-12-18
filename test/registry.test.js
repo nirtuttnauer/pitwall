@@ -32,6 +32,17 @@ test("plain runners from GitHub get no runners from here", () => {
   );
 });
 
+test("GitLab targets get no runners from the GitHub repo flow either", () => {
+  const conf = {
+    targets: [{ id: "gl", name: "GitLab", source: "gitlab", repos: ["group/app"], label: "gl", hosts: [] }],
+  };
+  const live = { targets: [{ id: "gl", source: "gitlab", repos: [] }] };
+  assert.throws(
+    () => checkRepoChange(live, conf, { op: "add", targetId: "gl", owner: "group", repo: "app" }),
+    /GitLab/,
+  );
+});
+
 test("a change must name a configured target, plain names, and fit what's there", () => {
   const ok = checkRepoChange(state, config, { op: "add", targetId: "pi", owner: "acme", repo: "web" });
   assert.deepEqual(ok, { op: "add", owner: "acme", repo: "web", hosts: ["tuttnpi"], label: "pi-k3s" });

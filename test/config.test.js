@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSlug, isValidHost, isValidRepo, newTarget, validateConfig } from "../src/config.js";
+import { isSlug, isValidGitLabHost, isValidHost, isValidRepo, newTarget, validateConfig } from "../src/config.js";
 
 test("accepts a normal target and tidies it", () => {
   const { config, errors } = validateConfig({
@@ -104,4 +104,56 @@ test("plain runners from GitHub: repos instead of SSH hosts", () => {
   assert.ok(errs(Array.from({ length: 51 }, (_, i) => `o/r${i}`)));
   // An unknown source is an SSH target, which still needs its hosts.
   assert.ok(validateConfig({ targets: [{ name: "x", label: "l", source: "ftp" }] }).errors["0.hosts"]);
+});
+
+test("GitLab runners: group/project repos, an optional https host, no SSH hosts", () => {
+  const ok = validateConfig({
+    targets: [
+      {
+        name: "GitLab fleet",
+        source: "gitlab",
+        hosts: ["ignored"],
+        repos: "group/app, group/web, group/app",
+        label: "gl-runner",
+      },
+    ],
+  });
+  assert.deepEqual(ok.errors, {});
+  const t = ok.config.targets[0];
+  assert.equal(t.source, "gitlab");
+  assert.deepEqual(t.hosts, []);
+  assert.deepEqual(t.repos, ["group/app", "group/web"]);
+  assert.equal(t.host, "https://gitlab.com", "the default when empty");
+  const host = (h) =>
+    validateConfig({ targets: [{ name: "x", label: "l", source: "gitlab", repos: ["group/app"], host: h }] });
+  assert.equal(host("https://gitlab.example.com/").config.targets[0].host, "https://gitlab.example.com");
+  assert.equal(host("https://gitlab.example.com:8443").config.targets[0].host, "https://gitlab.example.com:8443");
+  assert.deepEqual(host("https://gitlab.example.com").errors, {});
+  for (const bad of [
+    "http://gitlab.com",
+    "https://gitlab.com/group",
+    "https://gitlab.com/api/v4",
+    "ftp://gitlab.com",
+    "gitlab.com",
+    "https://user@gitlab.com",
+    "https://gitlab.com?x=1",
+    "https://gitlab.com#x",
+  ])
+    assert.ok(host(bad).errors["0.host"], bad);
+  assert.ok(isValidGitLabHost("https://gitlab.com"));
+  assert.ok(isValidGitLabHost("https://gitlab.example.com:8443/"));
+  assert.ok(!isValidGitLabHost(""), "empty is not a host; validation fills in the default");
+  const errs = (repos) =>
+    validateConfig({ targets: [{ name: "x", label: "l", source: "gitlab", repos }] }).errors["0.repos"];
+  assert.ok(errs([]));
+  assert.ok(errs(["group"]));
+  // GitLab subgroups are not supported in this slice: one slash, group/project.
+  assert.ok(errs(["group/sub/project"]));
+  assert.ok(errs(["group/app; rm -rf /"]));
+  assert.ok(errs(Array.from({ length: 51 }, (_, i) => `g/p${i}`)));
+  // The usual label and bays checks apply.
+  const bad = validateConfig({
+    targets: [{ name: "x", label: "a b", source: "gitlab", repos: ["g/p"], slotsPerNode: 33 }],
+  });
+  assert.ok(bad.errors["0.label"] && bad.errors["0.slotsPerNode"]);
 });

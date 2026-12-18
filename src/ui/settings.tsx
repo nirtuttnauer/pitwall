@@ -38,17 +38,19 @@ import {
 } from "./store";
 import type { AuditEntry, Config, Model, Notify, TargetConfig, Theme } from "./types";
 
-type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source"> & {
-  source: "ssh" | "github";
+type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source" | "host"> & {
+  source: "ssh" | "github" | "gitlab";
   hosts: string;
   repos: string;
+  host: string;
   slotsPerNode: string;
 };
 const toDraft = (t: TargetConfig): Draft => ({
   ...t,
-  source: t.source === "github" ? "github" : "ssh",
+  source: t.source === "github" ? "github" : t.source === "gitlab" ? "gitlab" : "ssh",
   hosts: t.hosts.join(", "),
   repos: (t.repos ?? []).join(", "),
+  host: t.host ?? "",
   slotsPerNode: t.slotsPerNode == null ? "" : String(t.slotsPerNode),
 });
 const split = (text: string) =>
@@ -59,7 +61,8 @@ const split = (text: string) =>
 const fromDraft = (d: Draft): TargetConfig => ({
   ...d,
   hosts: d.source === "ssh" ? split(d.hosts) : [],
-  repos: d.source === "github" ? split(d.repos) : [],
+  repos: d.source === "ssh" ? [] : split(d.repos),
+  host: d.source === "gitlab" ? d.host.trim() : "",
   label: d.label.trim(),
   slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
 });
@@ -85,7 +88,8 @@ function TargetDialog() {
   }, [targetDialog]);
 
   const edit = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
-  const github = draft.source === "github";
+  const remote = draft.source !== "ssh";
+  const gitlab = draft.source === "gitlab";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -127,9 +131,11 @@ function TargetDialog() {
           <DialogHeader>
             <DialogTitle>{isNew ? "Add a runner target" : `Edit ${draft.name || "target"}`}</DialogTitle>
             <DialogDescription>
-              {github
-                ? "Self-hosted runners on any machine, without Kubernetes. Pitwall reads them and their jobs from GitHub, so there is nothing to set up on the machines."
-                : "A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos."}
+              {gitlab
+                ? "GitLab project runners, read from GitLab. Pitwall lists each runner as a node; GitLab's jobs aren't fetched yet."
+                : remote
+                  ? "Self-hosted runners on any machine, without Kubernetes. Pitwall reads them and their jobs from GitHub, so there is nothing to set up on the machines."
+                  : "A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
@@ -149,6 +155,9 @@ function TargetDialog() {
                 <ToggleGroupItem value="github" className="flex-1">
                   Any machine
                 </ToggleGroupItem>
+                <ToggleGroupItem value="gitlab" className="flex-1">
+                  GitLab
+                </ToggleGroupItem>
               </ToggleGroup>
             </div>
             <Field
@@ -161,17 +170,35 @@ function TargetDialog() {
               hint="What to call it in Pitwall."
               spellCheck
             />
-            {github ? (
-              <Field
-                id="t-repos"
-                name="Repos"
-                className="font-mono text-[13px]"
-                value={draft.repos}
-                onChange={(e) => edit({ repos: e.target.value })}
-                placeholder="octo-org/app, octo-org/api"
-                error={errors.repos}
-                hint="owner/name of each repo whose jobs run on these runners, separated by commas."
-              />
+            {remote ? (
+              <>
+                <Field
+                  id="t-repos"
+                  name="Repos"
+                  className="font-mono text-[13px]"
+                  value={draft.repos}
+                  onChange={(e) => edit({ repos: e.target.value })}
+                  placeholder={gitlab ? "group/project, group/other" : "octo-org/app, octo-org/api"}
+                  error={errors.repos}
+                  hint={
+                    gitlab
+                      ? "group/project of each GitLab project whose runners these are, separated by commas. Subgroups aren't supported yet."
+                      : "owner/name of each repo whose jobs run on these runners, separated by commas."
+                  }
+                />
+                {gitlab && (
+                  <Field
+                    id="t-host"
+                    name="GitLab host"
+                    className="font-mono text-[13px]"
+                    value={draft.host}
+                    onChange={(e) => edit({ host: e.target.value })}
+                    placeholder="https://gitlab.com"
+                    error={errors.host}
+                    hint="Leave empty for gitlab.com, or give your instance's https URL with no path."
+                  />
+                )}
+              </>
             ) : (
               <Field
                 id="t-hosts"
@@ -191,7 +218,7 @@ function TargetDialog() {
                 className="font-mono text-[13px]"
                 value={draft.label}
                 onChange={(e) => edit({ label: e.target.value })}
-                placeholder={github ? "self-hosted" : "pi-k3s"}
+                placeholder={remote ? (gitlab ? "gitlab-runner" : "self-hosted") : "pi-k3s"}
                 error={errors.label}
                 hint={
                   <>
@@ -201,7 +228,7 @@ function TargetDialog() {
               />
               <Field
                 id="t-slots"
-                name={github ? "Bays" : "Bays per node"}
+                name={remote ? "Bays" : "Bays per node"}
                 type="number"
                 min={1}
                 max={32}
@@ -210,9 +237,11 @@ function TargetDialog() {
                 placeholder="Auto"
                 error={errors.slotsPerNode}
                 hint={
-                  github
-                    ? "Leave empty: one per runner GitHub lists. Set it for org runners it doesn't list to you."
-                    : "Leave empty to size from each node's CPU."
+                  gitlab
+                    ? "Leave empty: one per runner GitLab lists."
+                    : remote
+                      ? "Leave empty: one per runner GitHub lists. Set it for org runners it doesn't list to you."
+                      : "Leave empty to size from each node's CPU."
                 }
               />
             </div>
@@ -260,7 +289,7 @@ function TargetRow({
   const bays = `${live?.slots} bay${live?.slots === 1 ? "" : "s"}`;
   const size =
     t.enabled && live?.ok
-      ? t.source === "github"
+      ? t.source === "github" || t.source === "gitlab"
         ? runners
           ? `${runners} runner${runners === 1 ? "" : "s"} · ${bays}`
           : bays
@@ -294,7 +323,7 @@ function TargetRow({
             {size && <span className="text-xs text-muted-foreground tabular-nums">{size}</span>}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {(t.source === "github" ? (t.repos ?? []) : t.hosts).map((h) => (
+            {(t.source === "github" || t.source === "gitlab" ? (t.repos ?? []) : t.hosts).map((h) => (
               <Badge key={h} variant="outline" className="font-mono font-normal text-muted-foreground">
                 {h}
               </Badge>
@@ -304,9 +333,11 @@ function TargetRow({
             runs-on <span className="font-mono text-foreground/80">{t.label}</span> ·{" "}
             {t.source === "github"
               ? "runners from GitHub"
-              : t.slotsPerNode
-                ? `${t.slotsPerNode} bays per node`
-                : "bays sized automatically"}
+              : t.source === "gitlab"
+                ? "runners from GitLab"
+                : t.slotsPerNode
+                  ? `${t.slotsPerNode} bays per node`
+                  : "bays sized automatically"}
           </div>
         </div>
         <Switch

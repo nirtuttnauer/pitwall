@@ -27,6 +27,8 @@ export function checkRepoChange(state, config, { op, targetId, owner, repo } = {
     throw new Error(
       `${conf.name} reads its runners from GitHub: add its repos in Settings, and register runners on GitHub.`,
     );
+  if (conf.source === "gitlab")
+    throw new Error(`${conf.name} reads its runners from GitLab: its projects are listed in Settings.`);
   if (!isSlug(owner) || !isSlug(repo)) throw new Error("That isn't a GitHub repo name.");
   const has = (live.repos ?? []).some(
     (r) => r.owner.toLowerCase() === owner.toLowerCase() && r.name.toLowerCase() === repo.toLowerCase(),

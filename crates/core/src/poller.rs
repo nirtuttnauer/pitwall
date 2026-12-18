@@ -32,6 +32,16 @@ pub struct Node {
     pub arch: Option<String>,
     pub schedulable: bool,
     pub usage: Option<Usage>,
+    /// A plain runner's fixed bay count (one: a runner runs one job at a time).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slots_fixed: Option<u32>,
+    /// A self-hosted runner shown as a node, rather than a Kubernetes node.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub runner: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -386,15 +396,21 @@ struct Shape {
 }
 
 pub(crate) fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>) -> TargetState {
-    // Plain runners: the repos come from the config, as there are no scale sets to read.
+    // Plain and GitLab runners: the repos come from the config, as there are no scale sets to
+    // read them from.
     let configured = || {
+        let base = t.gitlab_host().trim_end_matches('/');
         t.repos
             .iter()
             .filter_map(|r| r.split_once('/'))
             .map(|(owner, name)| Repo {
                 owner: owner.into(),
                 name: name.into(),
-                url: format!("https://github.com/{owner}/{name}"),
+                url: if t.is_gitlab() {
+                    format!("{base}/{owner}/{name}")
+                } else {
+                    format!("https://github.com/{owner}/{name}")
+                },
                 target_ids: vec![],
             })
             .collect()
@@ -403,7 +419,11 @@ pub(crate) fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>
         id: t.id.clone(),
         name: t.name.clone(),
         label: t.label.clone(),
-        hosts: t.hosts.clone(),
+        hosts: if t.source == "ssh" {
+            t.hosts.clone()
+        } else {
+            vec![]
+        },
         slots_per_node: t.slots_per_node,
         ok: false,
         error: None,
@@ -414,7 +434,7 @@ pub(crate) fn blank_target(t: &crate::config::Target, cached: Option<&Vec<Repo>>
         vitals: None,
         runner_cpu_m: f64::NAN,
         runner_requests: vec![],
-        repos: if t.is_github() {
+        repos: if t.is_github() || t.is_gitlab() {
             configured()
         } else {
             cached.cloned().unwrap_or_default()
@@ -529,6 +549,8 @@ pub fn apply_snapshot(
                     .map(String::from),
                 schedulable: !n["spec"]["unschedulable"].as_bool().unwrap_or(false),
                 usage: node_use.get(&name).cloned(),
+                slots_fixed: None,
+                runner: false,
                 name,
             }
         })
@@ -740,6 +762,115 @@ impl GitHub {
     }
 }
 
+// ---------- GitLab ----------
+
+/// The GitLab token, from GITLAB_TOKEN. Empty when unset: the target says so.
+fn gitlab_token() -> String {
+    std::env::var("GITLAB_TOKEN").unwrap_or_default()
+}
+
+/// GitLab's API for project runners. The host is each target's own (gitlab.com unless the
+/// config says otherwise), and PRIVATE-TOKEN is the only auth it needs.
+struct GitLab {
+    agent: ureq::Agent,
+}
+
+impl GitLab {
+    fn new() -> Self {
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
+        let agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .timeout_global(Some(Duration::from_secs(20)))
+            .tls_config(tls)
+            .user_agent("pitwall")
+            .build()
+            .into();
+        GitLab { agent }
+    }
+
+    /// A project's runners, as nodes. Read-only: one GET, and nothing else.
+    fn runners(&self, host: &str, project: &str, token: &str) -> Result<Vec<Node>, String> {
+        let url = format!(
+            "{}/api/v4/projects/{}/runners?per_page=100",
+            host.trim_end_matches('/'),
+            encode_project(project)
+        );
+        let mut res = self
+            .agent
+            .get(&url)
+            .header("PRIVATE-TOKEN", token)
+            .call()
+            .map_err(|e| format!("GitLab: {e}"))?;
+        let status = res.status().as_u16();
+        if status == 401 || status == 403 {
+            return Err(format!("GitLab {status} on {project}: check GITLAB_TOKEN."));
+        }
+        if !(200..300).contains(&status) {
+            return Err(format!("GitLab {status} on {project}"));
+        }
+        let body: Value = res
+            .body_mut()
+            .with_config()
+            .limit(8 << 20)
+            .read_json()
+            .map_err(|e| format!("GitLab: {e}"))?;
+        Ok(nodes_from_runners(&body))
+    }
+}
+
+/// group/project -> group%2Fproject, as a project's path in GitLab's API.
+fn encode_project(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// GitLab's runners as nodes: one bay each (a runner runs one job at a time), ready when
+/// online. No usage: GitLab doesn't report the machine's CPU or memory.
+fn nodes_from_runners(body: &Value) -> Vec<Node> {
+    let mut seen = HashSet::new();
+    let mut nodes: Vec<Node> = body
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let id = r["id"].as_u64()?;
+            if !seen.insert(id) {
+                return None;
+            }
+            let desc = r["description"].as_str().unwrap_or_default().trim();
+            Some(Node {
+                name: if desc.is_empty() {
+                    format!("runner-{id}")
+                } else {
+                    desc.to_string()
+                },
+                cpu_m: f64::NAN,
+                mem: f64::NAN,
+                ready: r["online"].as_bool().unwrap_or(false)
+                    || r["status"].as_str() == Some("online"),
+                control: false,
+                arch: None,
+                schedulable: true,
+                usage: None,
+                slots_fixed: Some(1),
+                runner: true,
+            })
+        })
+        .collect();
+    nodes.sort_by(|a, b| a.name.cmp(&b.name));
+    nodes
+}
+
 /// How often to ask, and how much.
 #[derive(Clone, Debug)]
 pub struct Settings {
@@ -777,6 +908,9 @@ pub struct Poller {
     shapes: HashMap<String, Shape>,
     repo_cache: HashMap<String, Vec<Repo>>,
     github: GitHub,
+    gitlab: GitLab,
+    /// For tests: the GitLab token, so no test has to touch the environment.
+    gitlab_token: Option<String>,
     job_cache: HashMap<u64, CachedRun>,
 }
 
@@ -794,6 +928,8 @@ impl Poller {
             shapes: HashMap::new(),
             repo_cache: HashMap::new(),
             github: GitHub::new(),
+            gitlab: GitLab::new(),
+            gitlab_token: None,
             job_cache: HashMap::new(),
         }
     }
@@ -846,6 +982,14 @@ impl Poller {
             .filter(|t| t.is_github())
             .map(|t| t.id.clone())
             .collect();
+        // GitLab targets are polled from GitLab instead of over SSH (their runners are nodes).
+        let gitlab: HashSet<String> = self
+            .config
+            .targets
+            .iter()
+            .filter(|t| t.is_gitlab())
+            .map(|t| t.id.clone())
+            .collect();
         for t in targets.iter_mut().filter(|t| github.contains(&t.id)) {
             t.ok = false;
             t.error = Some(
@@ -857,7 +1001,7 @@ impl Poller {
         let results: Vec<(String, SnapshotResult)> = std::thread::scope(|s| {
             let handles: Vec<_> = targets
                 .iter()
-                .filter(|t| !github.contains(&t.id))
+                .filter(|t| !github.contains(&t.id) && !gitlab.contains(&t.id))
                 .map(|t| {
                     let full = self
                         .shapes
@@ -912,10 +1056,74 @@ impl Poller {
                 }
             }
         }
+        self.poll_gitlab(&mut targets);
         let repos = union_repos(&targets);
         let mut state = self.state.lock().unwrap();
         state.targets = targets;
         state.repos = repos;
+    }
+
+    /// GitLab targets: each project's runners become nodes, one bay each. Read-only, and runners
+    /// only: GitLab's jobs are not fetched yet, so these targets show who could take work, not
+    /// the work itself.
+    fn poll_gitlab(&self, targets: &mut [TargetState]) {
+        let confs: Vec<&crate::config::Target> = self
+            .config
+            .targets
+            .iter()
+            .filter(|t| t.is_gitlab() && t.enabled)
+            .collect();
+        if confs.is_empty() {
+            return;
+        }
+        let token = self.gitlab_token.clone().unwrap_or_else(gitlab_token);
+        for conf in confs {
+            let Some(t) = targets.iter_mut().find(|t| t.id == conf.id) else {
+                continue;
+            };
+            let now = now_ms();
+            if token.is_empty() {
+                t.ok = false;
+                t.error = Some("No GitLab token. Set GITLAB_TOKEN.".into());
+                t.checked_at = Some(now);
+                continue;
+            }
+            let mut failed: Vec<(String, String)> = vec![];
+            let mut nodes: Vec<Node> = vec![];
+            for r in &t.repos {
+                match self.gitlab.runners(conf.gitlab_host(), &r.full(), &token) {
+                    Ok(mut ns) => nodes.append(&mut ns),
+                    Err(e) => failed.push((r.full(), e)),
+                }
+            }
+            nodes.sort_by(|a, b| a.name.cmp(&b.name));
+            nodes.dedup_by(|a, b| a.name == b.name);
+            t.checked_at = Some(now);
+            if failed.len() == t.repos.len() {
+                t.ok = false;
+                t.error = Some(
+                    failed
+                        .first()
+                        .map(|f| f.1.clone())
+                        .unwrap_or_else(|| "No GitLab project answered.".into()),
+                );
+                continue;
+            }
+            t.ok = true;
+            t.error = if failed.is_empty() {
+                None
+            } else {
+                let names: Vec<_> = failed.iter().map(|f| f.0.as_str()).collect();
+                Some(format!(
+                    "Couldn't refresh {} ({}). Showing the other projects.",
+                    names.join(", "),
+                    failed[0].1
+                ))
+            };
+            t.host = None;
+            t.nodes = nodes;
+            t.pods = vec![];
+        }
     }
 
     /// Every job of a repo's recent runs, with its labels; filtered by target label by the caller.
@@ -1030,6 +1238,19 @@ impl Poller {
             let s = self.state.lock().unwrap();
             (s.repos.clone(), s.targets.clone(), s.github.paused_until)
         };
+        // GitLab targets' repos never go to GitHub's API. The union in state.repos stays whole
+        // for display; a repo is polled here unless GitLab targets are all that serve it.
+        let gitlab: HashSet<&str> = self
+            .config
+            .targets
+            .iter()
+            .filter(|t| t.is_gitlab())
+            .map(|t| t.id.as_str())
+            .collect();
+        let repos: Vec<Repo> = repos
+            .into_iter()
+            .filter(|r| r.target_ids.iter().any(|id| !gitlab.contains(id.as_str())))
+            .collect();
         if repos.is_empty() {
             self.state.lock().unwrap().jobs.clear();
             return;
@@ -1276,13 +1497,21 @@ mod tests {
     /// few seconds without one, so a test expecting too many requests fails instead of hanging.
     type Answer = (u16, Vec<(&'static str, String)>, String);
     fn serve(answers: Vec<Answer>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        serve_for(answers, std::time::Duration::from_secs(3))
+    }
+
+    /// serve, waiting `wait` for each answer: a short wait when no request is expected.
+    fn serve_for(
+        answers: Vec<Answer>,
+        wait: std::time::Duration,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         l.set_nonblocking(true).unwrap();
         let base = format!("http://{}", l.local_addr().unwrap());
         let h = std::thread::spawn(move || {
             let mut seen = vec![];
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            let deadline = std::time::Instant::now() + wait;
             for (status, headers, body) in answers {
                 let mut s = loop {
                     match l.accept() {
@@ -1329,6 +1558,7 @@ mod tests {
             source: "ssh".into(),
             hosts: vec![],
             repos: vec![],
+            host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: None,
             enabled: true,
@@ -1529,6 +1759,7 @@ mod tests {
             source: "ssh".into(),
             hosts: vec!["pi".into()],
             repos: vec![],
+            host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: None,
             enabled: true,
@@ -1577,5 +1808,179 @@ mod tests {
         assert_eq!(j.pr, Some(9), "a commit names its pull request exactly");
         assert_eq!(j.started_at, None, "a queued job hasn't started");
         assert_eq!(j.labels, vec!["pi-k3s"]);
+    }
+
+    // ---------- GitLab ----------
+
+    fn gitlab_target(base: &str, repos: &[&str]) -> crate::config::Target {
+        crate::config::Target {
+            id: "g1".into(),
+            name: "GitLab".into(),
+            source: "gitlab".into(),
+            hosts: vec![],
+            repos: repos.iter().map(|r| r.to_string()).collect(),
+            host: base.into(),
+            label: "gl-runner".into(),
+            slots_per_node: None,
+            enabled: true,
+        }
+    }
+
+    fn gitlab_poller(t: crate::config::Target, token: &str, gh_base: &str) -> Poller {
+        let mut p = Poller::with_github(
+            crate::config::Config { targets: vec![t] },
+            Settings::default(),
+            GitHub::at(gh_base, "t"),
+        );
+        p.gitlab_token = Some(token.into());
+        p
+    }
+
+    #[test]
+    fn gitlab_runners_become_nodes() {
+        let body = json!([
+            {"id": 2, "description": "linux-2", "online": false, "status": "offline"},
+            {"id": 1, "description": "linux-1", "online": true, "status": "online"},
+            {"id": 3, "description": "", "online": false, "status": "online"}
+        ])
+        .to_string();
+        let (base, server) = serve(vec![(200, vec![], body)]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app"]),
+            "gl-token",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok);
+            assert_eq!(t.error, None);
+            let got: Vec<_> = t
+                .nodes
+                .iter()
+                .map(|n| {
+                    (
+                        n.name.as_str(),
+                        n.ready,
+                        n.slots_fixed,
+                        n.runner,
+                        n.usage.is_none(),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                got,
+                vec![
+                    ("linux-1", true, Some(1), true, true),
+                    ("linux-2", false, Some(1), true, true),
+                    ("runner-3", true, Some(1), true, true),
+                ]
+            );
+            assert_eq!(state.repos[0].full(), "group/app");
+        }
+        let seen = server.join().unwrap();
+        assert!(
+            seen[0].starts_with("GET /api/v4/projects/group%2Fapp/runners?per_page=100 "),
+            "{}",
+            seen[0]
+        );
+        assert!(
+            seen[0].to_lowercase().contains("private-token: gl-token"),
+            "{}",
+            seen[0]
+        );
+    }
+
+    #[test]
+    fn a_failing_gitlab_project_keeps_the_others() {
+        let (base, server) = serve(vec![
+            (
+                200,
+                vec![],
+                json!([{"id": 1, "description": "app-1", "online": true}]).to_string(),
+            ),
+            (500, vec![], "{}".into()),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app", "group/web"]),
+            "t",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        let state = p.state.lock().unwrap();
+        let t = &state.targets[0];
+        assert!(t.ok);
+        assert!(
+            t.error.as_deref().unwrap_or_default().contains("group/web"),
+            "{:?}",
+            t.error
+        );
+        assert_eq!(t.nodes.len(), 1);
+        assert_eq!(t.nodes[0].name, "app-1");
+        drop(state);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn gitlab_without_a_token_says_so() {
+        let mut p = gitlab_poller(
+            gitlab_target("http://127.0.0.1:1", &["group/app"]),
+            "",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        let state = p.state.lock().unwrap();
+        let t = &state.targets[0];
+        assert!(!t.ok);
+        assert!(
+            t.error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("GITLAB_TOKEN"),
+            "{:?}",
+            t.error
+        );
+    }
+
+    #[test]
+    fn a_gitlab_401_says_to_check_the_token() {
+        let (base, server) = serve(vec![(401, vec![], "{}".into())]);
+        let mut p = gitlab_poller(
+            gitlab_target(&base, &["group/app"]),
+            "bad",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        let state = p.state.lock().unwrap();
+        let error = state.targets[0].error.clone().unwrap_or_default();
+        assert!(error.contains("check GITLAB_TOKEN"), "{error}");
+        drop(state);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn gitlab_repos_never_reach_github() {
+        let (gl, gl_server) = serve(vec![(200, vec![], "[]".into())]);
+        let (gh, gh_server) = serve_for(
+            vec![(200, vec![], "{}".into())],
+            std::time::Duration::from_millis(300),
+        );
+        let mut p = gitlab_poller(gitlab_target(&gl, &["group/app"]), "t", &gh);
+        p.poll_targets();
+        p.poll_github();
+        let gl_seen = gl_server.join().unwrap();
+        assert_eq!(gl_seen.len(), 1, "the runners were asked for");
+        let gh_seen = gh_server.join().unwrap();
+        assert!(
+            gh_seen.is_empty(),
+            "no GitHub request for a GitLab repo: {gh_seen:?}"
+        );
+        let state = p.state.lock().unwrap();
+        assert!(
+            state.repos.iter().any(|r| r.full() == "group/app"),
+            "still shown"
+        );
+        assert!(state.jobs.is_empty());
     }
 }

@@ -260,6 +260,9 @@ pub(crate) fn node_slots(t: &TargetState, n: &Node) -> usize {
     if !n.ready || !n.schedulable {
         return 0;
     }
+    if let Some(s) = n.slots_fixed {
+        return s as usize; // a plain runner: one job at a time
+    }
     if let Some(s) = t.slots_per_node {
         return s as usize;
     }
@@ -911,6 +914,7 @@ mod tests {
             source: "ssh".into(),
             hosts: vec![],
             repos: vec![],
+            host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: Some(1),
             enabled: true,
@@ -926,6 +930,8 @@ mod tests {
             arch: None,
             schedulable: true,
             usage: None,
+            slots_fixed: None,
+            runner: false,
         }];
         let job = |id: u64, status: &str, created: i64, started: Option<i64>| Job {
             id,
@@ -1061,6 +1067,7 @@ mod tests {
             source: "ssh".into(),
             hosts: vec![],
             repos: vec![],
+            host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: None,
             enabled: true,
@@ -1078,6 +1085,8 @@ mod tests {
                 arch: None,
                 schedulable: c["schedulable"].as_bool().unwrap(),
                 usage: None,
+                slots_fixed: None,
+                runner: false,
             };
             assert_eq!(
                 node_slots(&t, &n),
@@ -1085,6 +1094,38 @@ mod tests {
                 "{c}"
             );
         }
+    }
+
+    #[test]
+    fn a_plain_runner_node_has_one_bay() {
+        let cfg = crate::config::Target {
+            id: "t".into(),
+            name: "GitLab".into(),
+            source: "gitlab".into(),
+            hosts: vec![],
+            repos: vec!["group/app".into()],
+            host: String::new(),
+            label: "gl-runner".into(),
+            slots_per_node: Some(8),
+            enabled: true,
+        };
+        let t = crate::poller::blank_target(&cfg, None);
+        let n = Node {
+            name: "runner-1".into(),
+            cpu_m: 4000.0,
+            mem: 0.0,
+            ready: true,
+            control: false,
+            arch: None,
+            schedulable: true,
+            usage: None,
+            slots_fixed: Some(1),
+            runner: true,
+        };
+        assert_eq!(node_slots(&t, &n), 1, "a runner runs one job at a time");
+        let mut offline = n.clone();
+        offline.ready = false;
+        assert_eq!(node_slots(&t, &offline), 0);
     }
 
     #[test]
@@ -1099,6 +1140,7 @@ mod tests {
             source: "ssh".into(),
             hosts: vec![],
             repos: vec![],
+            host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: None,
             enabled: true,

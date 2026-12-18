@@ -11,14 +11,18 @@ pub struct Target {
     pub id: String,
     pub name: String,
     /// "ssh": a Kubernetes cluster reached over SSH. "github": plain self-hosted runners, read
-    /// from GitHub for the repos listed (no SSH). Configs from before it are "ssh".
+    /// from GitHub for the repos listed (no SSH). "gitlab": GitLab project runners, read from
+    /// GitLab for the repos (group/project) listed. Configs from before them are "ssh".
     #[serde(default = "ssh")]
     pub source: String,
     #[serde(default)]
     pub hosts: Vec<String>,
-    /// owner/name of each repo a "github" target watches.
+    /// owner/name of each repo a "github" or "gitlab" target watches.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// A "gitlab" target's instance, like https://gitlab.com. Empty means gitlab.com.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub host: String,
     pub label: String,
     pub slots_per_node: Option<u32>,
     pub enabled: bool,
@@ -33,12 +37,52 @@ impl Target {
     pub fn is_github(&self) -> bool {
         self.source == "github"
     }
+
+    /// GitLab project runners, read from GitLab, with no cluster to reach.
+    pub fn is_gitlab(&self) -> bool {
+        self.source == "gitlab"
+    }
+
+    /// The GitLab instance to ask: the configured host, or gitlab.com.
+    pub fn gitlab_host(&self) -> &str {
+        if self.host.is_empty() {
+            "https://gitlab.com"
+        } else {
+            &self.host
+        }
+    }
 }
 
 /// owner/name.
 pub fn valid_repo(r: &str) -> bool {
     r.split_once('/')
         .is_some_and(|(o, n)| valid_slug(o) && valid_slug(n))
+}
+
+/// A GitLab host: https, a host name (and maybe a port), and no path beyond "/".
+/// Empty is not a host; a target with no host uses gitlab.com.
+pub fn valid_gitlab_host(h: &str) -> bool {
+    let Some(rest) = h.strip_prefix("https://") else {
+        return false;
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if rest.is_empty()
+        || rest.contains(['/', '?', '#', '@'])
+        || rest.chars().any(char::is_whitespace)
+    {
+        return false;
+    }
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (rest, None),
+    };
+    !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && port.is_none_or(|p| {
+            !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()) && p.parse::<u16>().is_ok()
+        })
 }
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug)]
@@ -62,12 +106,19 @@ pub fn validate(config: &Config) -> Result<(), String> {
         if t.name.trim().is_empty() || t.name.chars().count() > 40 {
             return Err("Each target needs a name of up to 40 characters.".into());
         }
-        if t.is_github() {
+        if t.is_github() || t.is_gitlab() {
+            let kind = if t.is_gitlab() { "GitLab" } else { "GitHub" };
             if !t.hosts.is_empty() {
-                return Err(format!("{}: a GitHub target has no SSH hosts.", t.name));
+                return Err(format!("{}: a {kind} target has no SSH hosts.", t.name));
             }
             if t.repos.is_empty() || t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r)) {
                 return Err(format!("{}: repos must be 1–50 owner/name pairs.", t.name));
+            }
+            if t.is_gitlab() && !t.host.is_empty() && !valid_gitlab_host(&t.host) {
+                return Err(format!(
+                    "{}: the GitLab host must be an https URL with no path.",
+                    t.name
+                ));
             }
         } else if t.source != "ssh" {
             return Err(format!("{}: unknown source {:?}.", t.name, t.source));
@@ -191,6 +242,47 @@ mod tests {
     fn labels() {
         assert!(valid_label("pi-k3s"));
         assert!(!valid_label("-x") && !valid_label("a b") && !valid_label(""));
+    }
+
+    #[test]
+    fn gitlab_targets() {
+        assert!(valid_gitlab_host("https://gitlab.com"));
+        assert!(valid_gitlab_host("https://gitlab.example.com:8443/"));
+        for bad in [
+            "",
+            "http://gitlab.com",
+            "https://gitlab.com/group",
+            "https://user@gitlab.com",
+            "https://gitlab.com?x=1",
+            "gitlab.com",
+            "https://gitlab.com//",
+            "https://gitlab.com:99999",
+        ] {
+            assert!(!valid_gitlab_host(bad), "{bad:?}");
+        }
+        let base = r#"{"id":"gl","name":"GitLab","source":"gitlab","repos":["group/app"],"label":"gl","slotsPerNode":null,"enabled":true"#;
+        let no_repos = r#"{"id":"gl","name":"GitLab","source":"gitlab","label":"gl","slotsPerNode":null,"enabled":true"#;
+        let parse_from = |base: &str, extra: &str| {
+            let text = format!("{{\"targets\":[{base}{extra}}}]}}");
+            serde_json::from_str::<Config>(&text).unwrap()
+        };
+        let parse = |extra: &str| parse_from(base, extra);
+        let c = parse(r#","host":"https://gitlab.example.com""#);
+        assert!(validate(&c).is_ok());
+        assert_eq!(c.targets[0].gitlab_host(), "https://gitlab.example.com");
+        let c = parse("");
+        assert_eq!(c.targets[0].gitlab_host(), "https://gitlab.com");
+        assert!(validate(&parse(r#","host":"http://gitlab.com""#)).is_err());
+        assert!(validate(&parse(r#","host":"https://gitlab.com/group""#)).is_err());
+        assert!(validate(&parse(r#","hosts":["pi"]"#)).is_err());
+        assert!(validate(&parse_from(no_repos, r#","repos":[]"#)).is_err());
+        // Subgroups are not supported in this slice: one slash, group/project.
+        assert!(validate(&parse_from(no_repos, r#","repos":["group/sub/project"]"#)).is_err());
+        let many = format!(
+            r#","repos":{:?}"#,
+            (0..51).map(|i| format!("g/p{i}")).collect::<Vec<_>>()
+        );
+        assert!(validate(&parse_from(no_repos, &many)).is_err());
     }
 
     #[test]

@@ -6,6 +6,8 @@
 //   { id, name, source: "ssh", hosts: ["ssh-alias", "fallback"], label: "runs-on label", slotsPerNode: null | n, enabled }
 // or plain self-hosted runners (no Kubernetes), read from GitHub's runner list for the repos named:
 //   { id, name, source: "github", repos: ["owner/name"], label, slotsPerNode, enabled }
+// or GitLab project runners, read from a GitLab instance (gitlab.com unless host says otherwise):
+//   { id, name, source: "gitlab", host: "https://gitlab.com", repos: ["group/project"], label, slotsPerNode, enabled }
 
 // SSH destinations: alias, host name or user@host. Never starts with "-", so it can't be read as an ssh option.
 const HOST = /^(?:[A-Za-z0-9_][A-Za-z0-9._-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
@@ -17,15 +19,18 @@ const SLUG = "[A-Za-z0-9_][A-Za-z0-9._-]{0,99}";
 const SLUG_RE = new RegExp(`^${SLUG}$`);
 const REPO_RE = new RegExp(`^${SLUG}/${SLUG}$`);
 export const MAX_REPOS = 50;
+/** The GitLab instance a target uses when its host is empty. */
+export const GITLAB_HOST = "https://gitlab.com";
 
 /**
  * A target as stored in config.json.
  * @typedef {Object} Target
  * @property {string} id
  * @property {string} name
- * @property {"ssh" | "github"} source
+ * @property {"ssh" | "github" | "gitlab"} source
  * @property {string[]} hosts
  * @property {string[]} repos
+ * @property {string} [host] a "gitlab" target's instance, like https://gitlab.com
  * @property {string} label
  * @property {number | null} slotsPerNode
  * @property {boolean} enabled
@@ -48,6 +53,23 @@ export const isSlug = (s) => typeof s === "string" && SLUG_RE.test(s) && !s.ends
  * @returns {r is string}
  */
 export const isValidRepo = (r) => typeof r === "string" && REPO_RE.test(r) && !r.endsWith(".git");
+
+/**
+ * A GitLab host: https, a host name (and maybe a port), and no path beyond "/".
+ * Empty is not a host; validation fills in the default, https://gitlab.com.
+ * @param {unknown} h
+ * @returns {boolean}
+ */
+export function isValidGitLabHost(h) {
+  if (typeof h !== "string") return false;
+  if (!/^https:\/\/[^/?#@\s]+\/?$/.test(h)) return false;
+  try {
+    const u = new URL(h);
+    return u.protocol === "https:" && !!u.hostname && !u.username && !u.password && !u.search && !u.hash;
+  } catch {
+    return false;
+  }
+}
 
 /** @returns {Config} */
 export const emptyConfig = () => ({ targets: [] });
@@ -78,15 +100,24 @@ export function validateConfig(input) {
   const targets = Array.isArray(raw.targets) ? raw.targets : [];
   const seen = new Set();
   const clean = targets.map((t, i) => {
-    /** @type {"github" | "ssh"} */
-    const source = t.source === "github" ? "github" : "ssh";
+    /** @type {"github" | "gitlab" | "ssh"} */
+    const source = t.source === "github" ? "github" : t.source === "gitlab" ? "gitlab" : "ssh";
     /** @param {unknown} v @returns {string[]} */
     const list = (v) =>
       (Array.isArray(v) ? v : String(v ?? "").split(",")).map((h) => String(h).trim()).filter(Boolean);
-    // A GitHub target has no SSH hosts, and an SSH target finds its repos on the cluster.
+    // A GitHub or GitLab target has no SSH hosts, and an SSH target finds its repos on the cluster.
     const hosts = source === "ssh" ? list(t.hosts) : [];
     const repos =
-      source === "github" ? [...new Set(list(t.repos).map((r) => r.replace(/^https:\/\/github\.com\//, "")))] : [];
+      source === "ssh"
+        ? []
+        : [...new Set(list(t.repos).map((r) => (source === "github" ? r.replace(/^https:\/\/github\.com\//, "") : r)))];
+    // GitLab subgroups are not supported yet: owner/name is the project path.
+    const host =
+      source === "gitlab"
+        ? String(t.host ?? "")
+            .trim()
+            .replace(/\/+$/, "") || GITLAB_HOST
+        : "";
     const out = {
       id: /^[A-Za-z0-9_-]{1,40}$/.test(t.id ?? "") && !seen.has(t.id) ? t.id : newTarget().id,
       // By code points, not UTF-16 units, so an emoji is one character and never split in half
@@ -95,6 +126,7 @@ export function validateConfig(input) {
       source,
       hosts,
       repos,
+      ...(source === "gitlab" ? { host } : {}),
       label: String(t.label ?? "").trim(),
       slotsPerNode:
         t.slotsPerNode === null || t.slotsPerNode === "" || t.slotsPerNode === undefined
@@ -106,11 +138,15 @@ export function validateConfig(input) {
     if (!out.name) errors[`${i}.name`] = "Give it a name.";
     // Characters, not bytes (the Rust side counts chars too), and refused rather than cut.
     else if ([...out.name].length > 40) errors[`${i}.name`] = "Up to 40 characters.";
-    if (source === "github") {
-      if (!repos.length) errors[`${i}.repos`] = "Add at least one repo, like octo-org/app.";
+    if (source === "github" || source === "gitlab") {
+      if (!repos.length)
+        errors[`${i}.repos`] = `Add at least one repo, like ${source === "gitlab" ? "group/project" : "octo-org/app"}.`;
       else if (repos.length > MAX_REPOS) errors[`${i}.repos`] = `Up to ${MAX_REPOS} repos.`;
       else if (!repos.every(isValidRepo))
-        errors[`${i}.repos`] = "Use owner/name, like octo-org/app, separated by commas.";
+        errors[`${i}.repos`] =
+          `Use owner/name, like ${source === "gitlab" ? "group/project" : "octo-org/app"}, separated by commas.`;
+      if (source === "gitlab" && !isValidGitLabHost(host))
+        errors[`${i}.host`] = "Use an https URL with no path, like https://gitlab.com.";
     } else if (!hosts.length) errors[`${i}.hosts`] = "Add at least one SSH host.";
     else if (hosts.length > 4) errors[`${i}.hosts`] = "Up to 4 hosts.";
     else if (!hosts.every((h) => HOST.test(h)))

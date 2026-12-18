@@ -278,6 +278,7 @@ let history = await loadPrunedLog(HISTORY, parseLines, prune, toLines);
 let health = await loadPrunedLog(HEALTH, parseHealth, pruneHealth, healthLines);
 
 const ghToken = async () => (await run("gh", ["auth", "token"])).stdout;
+const gitlabToken = () => process.env.GITLAB_TOKEN ?? "";
 
 // "This machine as a runner" (src/hostrunner-local.js): off until someone registers one in Settings.
 const hostRunners = createHostRunners({
@@ -323,6 +324,7 @@ const poller = createPoller({
     appendFile(HEALTH, `${healthLines(samples).join("\n")}\n`).catch(() => {});
   },
   ghToken,
+  gitlabToken,
   hostRunners: () => hostRunners.live(),
   getConfig: () => config,
   getHistory: () => /** @type {import("./src/model.js").HistoryRun[]} */ (history),

@@ -182,7 +182,7 @@ export interface Target {
   host?: string | null;
   hosts: string[];
   /** "github": plain self-hosted runners read from GitHub, with no cluster or SSH. */
-  source?: "ssh" | "github";
+  source?: "ssh" | "github" | "gitlab";
   label: string;
   ok: boolean;
   error?: string | null;
@@ -282,7 +282,7 @@ export interface RawState {
     lastOkAt?: number | null;
     askedAt?: number | null;
     host?: string | null;
-    source?: "ssh" | "github";
+    source?: "ssh" | "github" | "gitlab";
     label: string;
     hosts: string[];
     slotsPerNode?: number | null;
@@ -387,10 +387,12 @@ export interface TargetConfig {
   id: string;
   name: string;
   /** Missing in configs written before plain runners: "ssh". */
-  source?: "ssh" | "github";
+  source?: "ssh" | "github" | "gitlab";
   hosts: string[];
-  /** owner/name, for a "github" target. */
+  /** owner/name, for a "github" or "gitlab" target. */
   repos?: string[];
+  /** A "gitlab" target's instance; empty means https://gitlab.com. */
+  host?: string;
   label: string;
   slotsPerNode: number | null;
   enabled: boolean;

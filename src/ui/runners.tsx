@@ -679,7 +679,11 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
             <div className="flex flex-wrap items-baseline gap-2.5 text-xs text-muted-foreground">
               <h3 className="text-[15px] font-semibold text-foreground">{T.name}</h3>
               <Badge variant="outline" className="font-mono font-normal">
-                {T.source === "github" ? "GitHub runners" : (T.host ?? T.hosts[0])}
+                {T.source === "github"
+                  ? "GitHub runners"
+                  : T.source === "gitlab"
+                    ? "GitLab runners"
+                    : (T.host ?? T.hosts[0])}
               </Badge>
               <span>
                 runs-on: <span className="font-mono">{T.label}</span>

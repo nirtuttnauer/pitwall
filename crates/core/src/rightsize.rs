@@ -293,6 +293,8 @@ mod tests {
             arch: None,
             schedulable: true,
             usage: None,
+            slots_fixed: None,
+            runner: false,
         }
     }
 

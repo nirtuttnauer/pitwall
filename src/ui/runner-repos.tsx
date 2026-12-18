@@ -21,7 +21,7 @@ interface LiveTarget {
   name: string;
   label: string;
   ok: boolean;
-  source?: "ssh" | "github";
+  source?: "ssh" | "github" | "gitlab";
   repos?: { owner: string; name: string; url: string }[];
 }
 
@@ -36,8 +36,10 @@ const key = (owner: string, name: string) => `${owner}/${name}`;
 /** The section's button, and the dialog it opens. The dialog's work outlives closing it. */
 export function RunnerRepos() {
   const { data } = useStore();
-  // Only clusters get runners from here; plain runners are registered on GitHub.
-  const targets = ((data?.targets ?? []) as unknown as LiveTarget[]).filter((t) => t.id && t.source !== "github");
+  // Only clusters get runners from here; plain and GitLab runners are managed where they run.
+  const targets = ((data?.targets ?? []) as unknown as LiveTarget[]).filter(
+    (t) => t.id && (t.source ?? "ssh") === "ssh",
+  );
   const [open, setOpen] = useState(false);
   const [targetId, setTargetId] = useState<string | null>(null);
   const [run, setRun] = useState<Run | null>(null);

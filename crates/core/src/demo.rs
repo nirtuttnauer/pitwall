@@ -377,6 +377,8 @@ pub fn state(now: i64) -> State {
                 cpu_m: used.0,
                 mem: used.1,
             }),
+            slots_fixed: None,
+            runner: false,
         };
     State {
         targets: vec![TargetState {
