@@ -109,7 +109,7 @@ export interface ReplayJob {
 export interface ReplayData {
   from: number;
   to: number;
-  targets: { id: string; name: string; slots: number; lanes: ReplayJob[][] }[];
+  targets: { id: string; name: string; slots: number; lanes: ReplayJob[][]; byCreated: ReplayJob[] }[];
   jobs: ReplayJob[];
   failures: ReplayJob[];
   depth: number[];
@@ -147,8 +147,7 @@ export const replayDay = rewind.replayDay as unknown as (
   targets?: { id: string; name: string; slots: number }[],
 ) => ReplayData;
 export const frameAt = rewind.frameAt as unknown as (rp: ReplayData, t: number) => ReplayFrame;
-export const advance = rewind.advance as unknown as (rp: ReplayData, t: number, step: number) => number;
-export const firstMoment = rewind.firstMoment as unknown as (rp: ReplayData) => number;
+export { advance, firstMoment } from "../replay.js";
 export const dayStart = rewind.dayStart as (t: number) => number;
 export const replayHash = rewind.replayHash as (t: number) => string;
 export const parseReplayHash = rewind.parseReplayHash as (hash: string) => { day: number; t: number | null } | null;
