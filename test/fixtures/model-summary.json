@@ -103,7 +103,19 @@
         }
       ]
     },
-    "nodeMetrics": null,
+    "nodeMetrics": {
+      "items": [
+        {
+          "metadata": {
+            "name": "n1"
+          },
+          "usage": {
+            "cpu": "2000m",
+            "memory": "4Gi"
+          }
+        }
+      ]
+    },
     "podMetrics": null,
     "vitals": {
       "hostname": "n1",
@@ -197,7 +209,8 @@
     "queueRun": [420000],
     "nodeVitals": [[["n1", 1.5, 4], null]],
     "spansMuted": [false, false, false],
-    "nodeArch": [["arm64", "arm64"]]
+    "nodeArch": [["arm64", "arm64"]],
+    "nodeUsage": [[[2000, 4294967296], null]]
   },
   "jobs": {
     "acme/web": [

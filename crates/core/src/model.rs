@@ -1243,6 +1243,37 @@ mod tests {
             .map(|t| t.as_array().unwrap().iter().map(|a| a.as_str()).collect())
             .collect();
         assert_eq!(arch, want_arch);
+        let usage: Vec<Vec<Option<(i64, i64)>>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.nodes
+                    .iter()
+                    .map(|n| {
+                        n.node
+                            .usage
+                            .as_ref()
+                            .map(|u| (u.cpu_m.round() as i64, u.mem.round() as i64))
+                    })
+                    .collect()
+            })
+            .collect();
+        let want_usage: Vec<Vec<Option<(i64, i64)>>> = e["nodeUsage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|u| {
+                        u.as_array()
+                            .map(|v| (v[0].as_i64().unwrap(), v[1].as_i64().unwrap()))
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(usage, want_usage);
         let vitals: Vec<Vec<Option<(String, f64, f64)>>> = m
             .targets
             .iter()
