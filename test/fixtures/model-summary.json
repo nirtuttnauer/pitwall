@@ -105,7 +105,17 @@
     },
     "nodeMetrics": null,
     "podMetrics": null,
-    "vitals": null
+    "vitals": {
+      "hostname": "n1",
+      "load": 1.5,
+      "cpus": 4,
+      "tempMilliC": 58000,
+      "memTotal": 8589934592,
+      "memAvailable": 4294967296,
+      "uptime": 900000,
+      "throttled": "0x0",
+      "k3sRestarts": 2
+    }
   },
   "expect": {
     "totalSlots": 6,
@@ -182,7 +192,8 @@
     "lastAt": [1796990280000],
     "quietRepos": [],
     "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]]],
-    "queueRun": [420000]
+    "queueRun": [420000],
+    "nodeVitals": [[["n1", 1.5, 4], null]]
   },
   "jobs": {
     "acme/web": [

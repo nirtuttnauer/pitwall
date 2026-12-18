@@ -1231,6 +1231,41 @@ mod tests {
             })
             .collect();
         assert_eq!(nodes, want_nodes);
+        let vitals: Vec<Vec<Option<(String, f64, f64)>>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.nodes
+                    .iter()
+                    .map(|n| {
+                        n.vitals
+                            .as_ref()
+                            .map(|v| (v.hostname.clone(), v.load, v.cpus))
+                    })
+                    .collect()
+            })
+            .collect();
+        let want_vitals: Vec<Vec<Option<(String, f64, f64)>>> = e["nodeVitals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|n| {
+                        n.as_array().map(|v| {
+                            (
+                                v[0].as_str().unwrap().to_string(),
+                                v[1].as_f64().unwrap(),
+                                v[2].as_f64().unwrap(),
+                            )
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(vitals, want_vitals);
         assert_eq!(
             m.quiet_repos
                 .iter()
