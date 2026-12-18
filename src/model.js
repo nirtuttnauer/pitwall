@@ -109,6 +109,7 @@ import { bestRun } from "./ghost.js";
  * @property {Pod} [pod]
  * @property {Job} [job]
  */
+/** A waiting runner pod: its occupant, plus the repo and since time a bay shows. @typedef {Occupant & { repo?: string, since?: number }} Waiting */
 
 /**
  * A bay on a node: empty, or holding a job or a runner pod still picking one up.
@@ -210,7 +211,7 @@ import { bestRun } from "./ghost.js";
  * A target with its view: nodes and bays, the queue and timeline lanes.
  * @typedef {Omit<Target, "nodes"> & {
  *   nodes: Node[],
- *   waiting: Occupant[],
+ *   waiting: Waiting[],
  *   queue: QueueItem[],
  *   lanes: Span[][],
  *   spans: Span[],
@@ -469,6 +470,7 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
   /** @type {Map<string, Node>} */
   const nodeByName = new Map(nodes.map((n) => [n.name, n]));
   /** @type {Occupant[]} */
+  /** @type {Waiting[]} */
   const waiting = []; // runner pods the scheduler hasn't placed yet
   /** @type {Set<number>} */
   const placedJobs = new Set();
@@ -477,7 +479,12 @@ function targetView(T, { all, now, filter, shown, from, expected, loading, lastD
     if (pod.node && nodeByName.has(pod.node)) {
       /** @type {Node} */ (nodeByName.get(pod.node)).occupants.push(o);
       if (o.job) placedJobs.add(o.job.id);
-    } else waiting.push(o);
+    } else
+      waiting.push({
+        ...o,
+        repo: o.job?.repo ?? o.pod?.repo,
+        since: t(o.job?.startedAt) || t(o.pod?.startedAt),
+      });
   }
   // Running jobs GitHub knows about but whose pod we didn't see: put them where there's room.
   for (const j of running) {

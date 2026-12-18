@@ -1517,6 +1517,31 @@ mod tests {
             assert_eq!(b.since, w["since"].as_i64());
             assert_eq!(b.repo.as_deref(), w["repo"].as_str());
         }
+        let waiting: Vec<(Option<String>, Option<String>, Option<i64>)> = m
+            .targets
+            .iter()
+            .flat_map(|t| &t.waiting)
+            .map(|b| {
+                (
+                    b.pod.as_ref().map(|p| p.name.clone()),
+                    b.repo.clone(),
+                    b.since,
+                )
+            })
+            .collect();
+        let want_waiting: Vec<(Option<String>, Option<String>, Option<i64>)> = e["waitingContents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| {
+                (
+                    w[0].as_str().map(String::from),
+                    w[1].as_str().map(String::from),
+                    w[2].as_i64(),
+                )
+            })
+            .collect();
+        assert_eq!(waiting, want_waiting);
         assert_eq!(
             m.targets
                 .iter()

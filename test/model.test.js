@@ -469,6 +469,9 @@ test("the model summary matches the shared fixture", () => {
       targetRunning: m.targets.map((T) => T.runningCount),
       targetQueue: m.targets.map((T) => T.queue.length),
       targetWaiting: m.targets.map((T) => T.waiting.length),
+      waitingContents: m.targets.flatMap((T) =>
+        T.waiting.map((b) => [b.pod?.name ?? null, b.repo ?? null, b.since ?? null]),
+      ),
       bays: m.targets.flatMap((T) =>
         T.nodes.flatMap((n) =>
           n.bays
