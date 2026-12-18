@@ -10,7 +10,6 @@ import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
 import * as rightsize from "../rightsize.js";
-import * as vitals from "../vitals.js";
 import * as whatif from "../whatif.js";
 import type {
   AuthorFilter,
@@ -45,7 +44,7 @@ export const failureReasons = reasons.failureReasons as unknown as (
 ) => Map<number, Reason>;
 
 /** How long a step took, or has taken so far; null when it hasn't started or GitHub gave no times. */
-export const stepMs = ghost.stepMs as unknown as (s: Step, now: number) => number | null;
+export { stepMs } from "../ghost.js";
 export interface StepLayout {
   total: number;
   segments: { start: number; len: number; took: number | null; ghost: number | null }[];
@@ -217,4 +216,4 @@ export type PiPower = {
   everThrottled: boolean;
   everSoft: boolean;
 };
-export const piPower = vitals.piPower as unknown as (hex?: string | null) => PiPower | null;
+export { piPower } from "../vitals.js";
