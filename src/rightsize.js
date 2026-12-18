@@ -15,8 +15,8 @@ const MI = 2 ** 20;
  * A runner request as the poller reports it.
  * @typedef {Object} RunnerRequest
  * @property {string} repo
- * @property {number} [cpuM]
- * @property {number} [mem]
+ * @property {number | null} [cpuM]
+ * @property {number | null} [mem]
  */
 
 /**
@@ -24,7 +24,7 @@ const MI = 2 ** 20;
  * @typedef {Object} Target
  * @property {string} id
  * @property {string} name
- * @property {number} [slotsPerNode]
+ * @property {number | null} [slotsPerNode]
  * @property {number} [runnerCpuM]
  * @property {{ ready?: boolean, schedulable?: boolean, cpuM?: number, mem?: number }[]} [nodes]
  * @property {RunnerRequest[]} [runnerRequests]
@@ -35,7 +35,7 @@ const MI = 2 ** 20;
  * A history record, as far as right-sizing reads it.
  * @typedef {Object} HistoryLine
  * @property {string} repo
- * @property {number} completed
+ * @property {number | null} [completed]
  * @property {number} [cpuPeak]
  * @property {number} [memPeak]
  * @property {string} [target]
@@ -49,7 +49,7 @@ const MI = 2 ** 20;
  * @property {{ cpuM: number, mem: number, assumed: boolean }} request
  * @property {{ cpuP95: number, memP95: number, memMax: number }} used
  * @property {{ cpuM: number, mem: number } | null} suggest
- * @property {string} verdict
+ * @property {"few-runs" | "no-request" | "under" | "over" | "fits"} verdict
  * @property {string} [yaml]
  */
 
@@ -155,7 +155,12 @@ export function rightSize(targets, history, now, { days = 14, minRuns = 5 } = {}
   /** @type {Map<string, HistoryLine[]>} */
   const recentByRepo = new Map();
   for (const r of history) {
-    if (r.completed >= from && r.completed <= now && Number.isFinite(r.cpuPeak) && Number.isFinite(r.memPeak)) {
+    if (
+      (r.completed ?? 0) >= from &&
+      (r.completed ?? 0) <= now &&
+      Number.isFinite(r.cpuPeak) &&
+      Number.isFinite(r.memPeak)
+    ) {
       const rs = recentByRepo.get(r.repo);
       if (rs) rs.push(r);
       else recentByRepo.set(r.repo, [r]);
@@ -184,11 +189,13 @@ export function rightSize(targets, history, now, { days = 14, minRuns = 5 } = {}
             memP95: quantile(/** @type {number[]} */ (rs.map((r) => r.memPeak)), 0.95),
             memMax: rs.length ? Math.max(...rs.map((r) => r.memPeak ?? NaN)) : NaN,
           };
-          if (rs.length < minRuns) return { repo, runs: rs.length, request, used, suggest: null, verdict: "few-runs" };
+          if (rs.length < minRuns)
+            return { repo, runs: rs.length, request, used, suggest: null, verdict: /** @type {const} */ ("few-runs") };
           const suggest = {
             cpuM: Math.max(CPU_FLOOR, ceilTo(used.cpuP95 * CPU_HEADROOM, CPU_STEP)),
             mem: Math.max(MEM_FLOOR, ceilTo(Math.max(used.memP95 * MEM_HEADROOM, used.memMax * 1.1), MEM_STEP)),
           };
+          /** @type {"few-runs" | "no-request" | "under" | "over" | "fits"} */
           let verdict = "fits";
           if (!known(request.cpuM)) verdict = "no-request";
           else if (used.cpuP95 > request.cpuM * 1.1 || (known(request.mem) && used.memMax > request.mem))

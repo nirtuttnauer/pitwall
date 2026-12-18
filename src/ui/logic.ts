@@ -7,7 +7,6 @@ import * as insights from "../insights.js";
 import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
-import * as rightsize from "../rightsize.js";
 import * as whatif from "../whatif.js";
 import type {
   AuthorFilter,
@@ -18,9 +17,7 @@ import type {
   Insights,
   Model,
   RawState,
-  RightSize,
   Step,
-  Target,
 } from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
@@ -190,12 +187,7 @@ export interface HistoryFile {
 }
 
 /** Runner requests against measured use, per target and repo (rightsize.js). */
-export const rightSize = rightsize.rightSize as unknown as (
-  targets: Target[],
-  history: HistoryRecord[],
-  now: number,
-  opts?: { days?: number; minRuns?: number },
-) => RightSize;
+export { rightSize } from "../rightsize.js";
 
 /** The Raspberry Pi throttle bits, decoded once in src/vitals.js. */
 export type PiPower = {
