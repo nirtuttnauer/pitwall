@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { authorOf } from "../src/authors.js";
 import { ago, clock, dur, pct } from "../src/format.js";
 import { bytes, cpuM, stepName } from "../src/poller.js";
+import { cpuQuantity, memQuantity } from "../src/rightsize.js";
 
 const cases = JSON.parse(readFileSync(new URL("./fixtures/parity.json", import.meta.url), "utf8"));
 const each = (name, fn) =>
@@ -31,3 +32,6 @@ test("invalid Kubernetes quantities are refused", () => {
   assert.ok(Number.isNaN(bytes("1ki")), "binary suffixes are Ki");
   assert.ok(Number.isNaN(bytes("1.5.5Gi")), "one number, one unit");
 });
+
+each("sizingCpu", ([m, want]) => assert.equal(cpuQuantity(m), want, `cpuQuantity(${m})`));
+each("sizingMem", ([b, want]) => assert.equal(memQuantity(b), want, `memQuantity(${b})`));

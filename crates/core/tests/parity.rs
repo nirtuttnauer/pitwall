@@ -2,7 +2,7 @@
 //! test/fixtures/parity.json. The page reads the same file in test/parity.test.js.
 #![cfg(feature = "poll")]
 
-use pitwall_core::{authors, format, poller};
+use pitwall_core::{authors, format, poller, rightsize};
 use serde_json::Value;
 
 fn cases() -> Value {
@@ -92,5 +92,25 @@ fn authors_match_the_page() {
 fn invalid_quantities_are_refused() {
     for q in ["1ki", "1.5.5Gi"] {
         assert_eq!(poller::bytes(&Value::String(q.into())), None, "bytes({q})");
+    }
+}
+
+#[test]
+fn sizing_matches_the_page() {
+    for v in cases()["sizingCpu"].as_array().unwrap() {
+        let m = v[0].as_f64().unwrap();
+        assert_eq!(
+            rightsize::cpu_quantity(m),
+            v[1].as_str().unwrap(),
+            "cpu({m})"
+        );
+    }
+    for v in cases()["sizingMem"].as_array().unwrap() {
+        let b = v[0].as_f64().unwrap();
+        assert_eq!(
+            rightsize::mem_quantity(b),
+            v[1].as_str().unwrap(),
+            "mem({b})"
+        );
     }
 }
