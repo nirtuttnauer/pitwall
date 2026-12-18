@@ -35,6 +35,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall prs` | Pull requests' runs: passing, failing or running, with the failed jobs and steps |
 | `pitwall health` | The hosts' load, temperature, memory, uptime and Pi throttling; each node's use |
 | `pitwall audit [--limit N]` | The local audit log (`audit.jsonl` beside `config.json`): every applied change from the CLI, the MCP server and the browser version, newest first. `N` defaults to 20 (`0` for all); `--json` is the entries |
+| `pitwall cost [--days N] [--hourly RATE]` | Bay-hours and jobs over the last `N` days of stored history (default 30, 1..365), per target and per repo, busiest first. Text rounds bay-hours to one decimal and lists the five busiest repos; `--json` has every repo and the exact sums. `--hourly` also estimates the cost at that price per bay-hour |
 | `pitwall export [--out FILE] [--encrypt]` | One JSON bundle of the local data: `config.json`, `history.jsonl` and `health.jsonl`. `--out` picks the file (default `pitwall-export-YYYY-MM-DD.json` here, `-` for stdout) and `--json` prints it instead. `--encrypt` seals it with a passphrase instead: age's binary format, `.json.age` by default |
 | `pitwall import FILE [--config] [--dry-run]` | Merge a bundle back: history by id, health by target and time, pruned to the usual windows. An encrypted bundle is decrypted first, with the same passphrase source. `--config` also imports the bundle's config (validated, then asks; `--yes` to skip). `--dry-run` does all of it read-only: no question, no write |
 | `pitwall bundle inspect FILE` | What a bundle holds, without importing it: version and time, the config's targets, history records (count, distinct repos, oldest and newest), health samples (count, distinct targets, oldest and newest). An encrypted bundle is decrypted the same way as `import`. `--json` is the summary document; nothing is written |
@@ -87,6 +88,26 @@ the target and repo) with exit status 1. Without `--yes` it applies nothing: it 
 plan and stops. `--json` is the plan document plus `applied`, one
 `{ target, op, repo, ok, message | error }` per change (empty for a dry run). The demo plans
 but refuses to apply.
+
+### The cost ledger
+
+`pitwall cost` reads the same stored history as every command (`history.jsonl` beside
+`config.json`, or `--history`) and counts bay-hours: a job that both started and finished
+held a bay for `(completed - started) / 3.6e6` hours, counted in the window it finished in
+and attributed to its target (its id, or `unknown` when the record doesn't say) and its repo.
+`--days N` picks the window (default 30, 1..365). Text rounds bay-hours to one decimal and
+shows at most the five busiest repos; `--json` keeps every repo and the exact sums:
+
+```json
+{ "v": 1, "at": "2026-12-18T02:41:00Z", "days": 30, "hourly": null,
+  "targets": [{ "id": "pi", "name": "Pi", "bayHours": 24.1, "jobs": 271 }],
+  "repos": [{ "repo": "acme/webshop", "bayHours": 12.4, "jobs": 120 }],
+  "totalBayHours": 38.6, "totalCost": null }
+```
+
+`--hourly RATE` (a non-negative number) fills `hourly` and `totalCost` and adds
+`Estimated cost at RATE/hour` to the text. There is no default price: without it nothing is
+estimated.
 
 ### Team sync: export and import
 

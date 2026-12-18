@@ -1144,6 +1144,112 @@ pub fn health(s: &Snapshot) -> Value {
     json!({ "targets": targets })
 }
 
+// ---------- The cost ledger ----------
+
+/// The cost ledger's default window, and the longest it takes.
+pub const COST_DAYS: usize = 30;
+pub const MAX_COST_DAYS: usize = 365;
+
+/// One entry per target (or repo): its bay-hours and how many jobs made them.
+#[derive(Default)]
+struct Ledger {
+    bay_hours: f64,
+    jobs: u64,
+}
+
+impl Ledger {
+    fn add(&mut self, hours: f64) {
+        self.bay_hours += hours;
+        self.jobs += 1;
+    }
+}
+
+/// Entries as (key, bay-hours, jobs), busiest first, ties by key.
+fn ledger_rows(entries: BTreeMap<String, Ledger>) -> Vec<(String, f64, u64)> {
+    let mut rows: Vec<(String, f64, u64)> = entries
+        .into_iter()
+        .map(|(key, l)| (key, l.bay_hours, l.jobs))
+        .collect();
+    rows.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    rows
+}
+
+impl Pitwall {
+    /// The cost ledger: bay-hours from stored history over the last `days` days, one entry per
+    /// target and per repo. Each finished job took a bay for as long as it ran
+    /// ((completed - started) / 3.6e6 hours), in the window it finished in, attributed to its
+    /// target (its id, or "unknown" when it doesn't say) and its repo. `hourly` is a price per
+    /// bay-hour: with it the document has an estimated cost, without it both are null (no
+    /// default price is invented). It reads history only, so no target is polled.
+    pub fn cost(&self, days: usize, hourly: Option<f64>) -> Result<Value, String> {
+        if !(1..=MAX_COST_DAYS).contains(&days) {
+            return Err(format!(
+                "--days takes 1 to {MAX_COST_DAYS} days, not {days}."
+            ));
+        }
+        if let Some(rate) = hourly {
+            if !rate.is_finite() || rate < 0.0 {
+                return Err(format!(
+                    "--hourly takes a non-negative number, like 0.08, not {rate}."
+                ));
+            }
+        }
+        let at = now_ms();
+        let cutoff = at - days as i64 * 86_400_000;
+        let mut by_target: BTreeMap<String, Ledger> = BTreeMap::new();
+        let mut by_repo: BTreeMap<String, Ledger> = BTreeMap::new();
+        let mut total = 0.0f64;
+        for r in &self.history {
+            // Only a job that both started and finished took a bay for a measurable time.
+            let (Some(started), Some(completed)) = (r.started, r.completed) else {
+                continue;
+            };
+            if completed <= started || completed < cutoff {
+                continue;
+            }
+            let hours = (completed - started) as f64 / 3_600_000.0;
+            total += hours;
+            let target = r
+                .target
+                .as_deref()
+                .filter(|t| !t.is_empty())
+                .unwrap_or("unknown");
+            by_target.entry(target.to_string()).or_default().add(hours);
+            by_repo.entry(r.repo.clone()).or_default().add(hours);
+        }
+        let name = |id: &str| {
+            self.config
+                .targets
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.name.clone())
+                .unwrap_or_else(|| id.to_string())
+        };
+        let targets: Vec<Value> = ledger_rows(by_target)
+            .into_iter()
+            .map(|(id, bay_hours, jobs)| {
+                json!({ "id": id, "name": name(&id), "bayHours": bay_hours, "jobs": jobs })
+            })
+            .collect();
+        let repos: Vec<Value> = ledger_rows(by_repo)
+            .into_iter()
+            .map(|(repo, bay_hours, jobs)| {
+                json!({ "repo": repo, "bayHours": bay_hours, "jobs": jobs })
+            })
+            .collect();
+        Ok(json!({
+            "v": 1,
+            "at": iso(at),
+            "days": days,
+            "hourly": hourly,
+            "targets": targets,
+            "repos": repos,
+            "totalBayHours": total,
+            "totalCost": hourly.map(|rate| rate * total),
+        }))
+    }
+}
+
 /// The local audit log (audit.jsonl): applied changes, newest first, at most `limit` of them
 /// (0: all). Damaged lines are skipped; a missing file is an empty list.
 pub fn audit(path: &Path, limit: usize) -> Value {
@@ -2228,6 +2334,182 @@ mod tests {
             })
             .collect();
         assert!(ranks.windows(2).all(|w| w[0] <= w[1]), "{ranks:?}");
+    }
+
+    // ---------- The cost ledger ----------
+
+    fn cost_pitwall(config: Value, history: &[Value]) -> Pitwall {
+        Pitwall::live(
+            serde_json::from_value(config).unwrap(),
+            history
+                .iter()
+                .map(|r| serde_json::from_value(r.clone()).unwrap())
+                .collect(),
+        )
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-9
+    }
+
+    #[test]
+    fn cost_counts_bay_hours_per_target_and_repo() {
+        let now = now_ms();
+        let h = 3_600_000i64;
+        let p = cost_pitwall(
+            two_targets(),
+            &[
+                json!({"id": 1, "repo": "acme/app", "started": now - 2*h, "completed": now - h, "target": "pi"}),
+                json!({"id": 2, "repo": "acme/app", "started": now - 4*h, "completed": now - h, "target": "pi"}),
+                json!({"id": 3, "repo": "acme/web", "started": now - 3*h, "completed": now - 2*h, "target": "mini"}),
+                // Old records say no target: it is "unknown".
+                json!({"id": 4, "repo": "acme/web", "started": now - 5*h, "completed": now - 4*h}),
+                // Outside the 30-day window (it still counts with --days 60).
+                json!({"id": 5, "repo": "acme/old", "started": now - 50*24*h, "completed": now - 50*24*h + 2*h, "target": "pi"}),
+                // No times, no duration, or a backwards one: not a bay-hour.
+                json!({"id": 6, "repo": "acme/app", "started": now - h}),
+                json!({"id": 7, "repo": "acme/app", "completed": now - h}),
+                json!({"id": 8, "repo": "acme/app", "started": now - h, "completed": now - h}),
+                json!({"id": 9, "repo": "acme/app", "started": now - h, "completed": now - 2*h}),
+            ],
+        );
+        let doc = p.cost(30, None).unwrap();
+        let mut want = keys(&doc);
+        want.sort_unstable();
+        assert_eq!(
+            want,
+            [
+                "at",
+                "days",
+                "hourly",
+                "repos",
+                "targets",
+                "totalBayHours",
+                "totalCost",
+                "v"
+            ]
+        );
+        assert_eq!(doc["v"], 1);
+        assert!(doc["at"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(doc["days"], 30);
+        assert!(doc["hourly"].is_null());
+        assert!(doc["totalCost"].is_null());
+        assert!(close(doc["totalBayHours"].as_f64().unwrap(), 6.0));
+
+        let targets = doc["targets"].as_array().unwrap();
+        let got: Vec<(&str, &str, f64, u64)> = targets
+            .iter()
+            .map(|t| {
+                (
+                    t["id"].as_str().unwrap(),
+                    t["name"].as_str().unwrap(),
+                    t["bayHours"].as_f64().unwrap(),
+                    t["jobs"].as_u64().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(got[0].0, "pi");
+        assert_eq!(got[0].1, "Pi"); // the config's name
+        assert!(close(got[0].2, 4.0) && got[0].3 == 2);
+        assert_eq!(got[1], ("mini", "Mac mini", 1.0, 1));
+        assert_eq!(got[2], ("unknown", "unknown", 1.0, 1));
+
+        let repos = doc["repos"].as_array().unwrap();
+        assert_eq!(repos[0]["repo"], "acme/app");
+        assert!(close(repos[0]["bayHours"].as_f64().unwrap(), 4.0));
+        assert_eq!(repos[0]["jobs"], 2);
+        assert_eq!(repos[1]["repo"], "acme/web");
+        assert!(close(repos[1]["bayHours"].as_f64().unwrap(), 2.0));
+
+        // The window: a longer one takes the 50-day-old record too.
+        let wide = p.cost(60, None).unwrap();
+        assert!(close(wide["totalBayHours"].as_f64().unwrap(), 8.0));
+        assert!(close(wide["targets"][0]["bayHours"].as_f64().unwrap(), 6.0));
+    }
+
+    #[test]
+    fn cost_is_only_priced_when_asked() {
+        let now = now_ms();
+        let p = cost_pitwall(
+            two_targets(),
+            &[
+                json!({"id": 1, "repo": "acme/app", "started": now - 7_200_000,
+                     "completed": now, "target": "pi"}),
+            ],
+        );
+        assert!(!crate::text::cost(&p.cost(30, None).unwrap()).contains("Estimated cost"));
+        let priced = p.cost(30, Some(0.08)).unwrap();
+        assert_eq!(priced["hourly"], 0.08);
+        assert!(close(priced["totalCost"].as_f64().unwrap(), 0.16));
+        let text = crate::text::cost(&priced);
+        assert!(text.contains("Estimated cost at 0.08/hour: 0.16"), "{text}");
+        // A rate of zero is a real answer, not "no price".
+        let free = p.cost(30, Some(0.0)).unwrap();
+        assert_eq!(free["hourly"], 0.0);
+        assert_eq!(free["totalCost"], 0.0);
+    }
+
+    #[test]
+    fn cost_text_rounds_and_shows_the_five_busiest_repos() {
+        let now = now_ms();
+        let h = 3_600_000i64;
+        let history: Vec<Value> = (0..7)
+            .map(|i| {
+                json!({"id": i, "repo": format!("acme/r{i}"), "started": now - (i as i64 + 1) * h,
+                       "completed": now, "target": "pi"})
+            })
+            .collect();
+        let p = cost_pitwall(two_targets(), &history);
+        let doc = p.cost(30, Some(0.5)).unwrap();
+        let repos = doc["repos"].as_array().unwrap();
+        assert_eq!(repos.len(), 7);
+        assert_eq!(repos[0]["repo"], "acme/r6");
+        let text = crate::text::cost(&doc);
+        assert!(
+            text.starts_with("Last 30 days · 7 jobs · 28.0 bay-hours\n"),
+            "{text}"
+        );
+        assert!(text.contains("  Pi  28.0 bay-hours · 7 jobs\n"), "{text}");
+        assert!(text.contains("Repos\n"), "{text}");
+        assert!(text.contains("acme/r6"), "{text}");
+        assert!(!text.contains("acme/r0"), "{text}");
+        assert!(text.contains("Estimated cost at 0.5/hour: 14.00"), "{text}");
+    }
+
+    #[test]
+    fn cost_refuses_bad_flags() {
+        let now = now_ms();
+        let p = cost_pitwall(
+            two_targets(),
+            &[json!({"id": 1, "repo": "acme/app", "started": now - 1000,
+                     "completed": now, "target": "pi"})],
+        );
+        for (days, hourly, why) in [
+            (0, None, "1 to 365"),
+            (366, None, "1 to 365"),
+            (30, Some(-0.1), "non-negative"),
+            (30, Some(f64::NAN), "non-negative"),
+            (30, Some(f64::INFINITY), "non-negative"),
+        ] {
+            let e = p.cost(days, hourly).unwrap_err();
+            assert!(e.contains(why), "{days} {hourly:?}: {e}");
+        }
+        assert!(p.cost(1, Some(0.0)).is_ok());
+        assert!(p.cost(365, None).is_ok());
+    }
+
+    #[test]
+    fn cost_of_nothing_is_zero() {
+        let p = cost_pitwall(two_targets(), &[]);
+        let doc = p.cost(30, Some(0.08)).unwrap();
+        assert_eq!(doc["targets"], json!([]));
+        assert_eq!(doc["repos"], json!([]));
+        assert_eq!(doc["totalBayHours"], 0.0);
+        assert_eq!(doc["totalCost"], 0.0);
+        assert_eq!(
+            crate::text::cost(&doc),
+            "Last 30 days · 0 jobs · 0.0 bay-hours\nEstimated cost at 0.08/hour: 0.00\n"
+        );
     }
 
     #[test]

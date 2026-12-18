@@ -14,6 +14,15 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
+  same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts
+  bay-hours: each job that both started and finished holds a bay for
+  `(completed - started) / 3.6e6` hours, counted in the window it finished in, per target
+  (its id, or `unknown`) and per repo. Text rounds bay-hours to one decimal and lists the five
+  busiest repos; `--hourly` adds the estimated cost at that price per bay-hour (no default
+  price is invented). `--json` is
+  `{ v, at, days, hourly, targets, repos, totalBayHours, totalCost }`, with every repo and the
+  exact sums.
 - **Recent changes in Settings.** The audit log (`audit.jsonl`) is now shown in the page,
   in both the browser version and the desktop app: time, source, action, target, whether it
   worked and its message, newest first, read when Settings opens (with a refresh button).

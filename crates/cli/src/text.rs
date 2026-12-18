@@ -839,6 +839,58 @@ pub fn health(v: &Value) -> String {
     out
 }
 
+/// The cost ledger: the window's jobs and bay-hours, per target, the five busiest repos and,
+/// when a rate was given, the estimated cost. Bay-hours are rounded to one decimal here;
+/// `--json` keeps the exact sums.
+pub fn cost(v: &Value) -> String {
+    let jobs: u64 = v["targets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| n(&t["jobs"]))
+        .sum();
+    let mut out = format!(
+        "Last {} days · {jobs} jobs · {:.1} bay-hours\n",
+        n(&v["days"]),
+        v["totalBayHours"].as_f64().unwrap_or(0.0),
+    );
+    if let Some(targets) = v["targets"].as_array().filter(|t| !t.is_empty()) {
+        out.push_str(&ledger_table(targets, |t| s(&t["name"]).to_string()));
+    }
+    if let Some(repos) = v["repos"].as_array().filter(|r| !r.is_empty()) {
+        out.push_str("Repos\n");
+        out.push_str(&ledger_table(&repos[..repos.len().min(5)], |r| {
+            s(&r["repo"]).to_string()
+        }));
+    }
+    if let Some(rate) = v["hourly"].as_f64() {
+        let _ = writeln!(
+            out,
+            "Estimated cost at {rate}/hour: {:.2}",
+            v["totalCost"].as_f64().unwrap_or(0.0)
+        );
+    }
+    out
+}
+
+/// Rows of "name  bay-hours · jobs", names padded to line up.
+fn ledger_table(list: &[Value], label: impl Fn(&Value) -> String) -> String {
+    let rows: Vec<Vec<String>> = list
+        .iter()
+        .map(|x| {
+            vec![
+                format!("  {}", label(x)),
+                format!(
+                    "{:.1} bay-hours · {} jobs",
+                    x["bayHours"].as_f64().unwrap_or(0.0),
+                    n(&x["jobs"])
+                ),
+            ]
+        })
+        .collect();
+    table(&rows)
+}
+
 pub fn log(v: &Value) -> String {
     let j = &v["job"];
     let mut out = format!(

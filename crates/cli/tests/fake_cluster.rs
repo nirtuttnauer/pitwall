@@ -345,6 +345,78 @@ fn reads_the_cluster_and_github() {
 }
 
 #[test]
+fn cost_ledgers_the_stored_history() {
+    let f = Fixture::new("cost");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let hour = 3_600_000i64;
+    let records = [
+        json!({"id": 1, "repo": "acme/app", "started": now - 2*hour, "completed": now - hour, "target": "pi"}),
+        json!({"id": 2, "repo": "acme/app", "started": now - 3*hour, "completed": now - hour, "target": "pi"}),
+        json!({"id": 3, "repo": "acme/web", "started": now - 4*hour, "completed": now - 3*hour}),
+        // No completed time: it never took a measured bay-hour.
+        json!({"id": 4, "repo": "acme/web", "started": now - hour}),
+        // Older than the default window.
+        json!({"id": 5, "repo": "acme/web", "started": now - 40*24*hour, "completed": now - 40*24*hour + hour}),
+    ];
+    let history: String = records.iter().map(|r| format!("{r}\n")).collect();
+    std::fs::write(f.dir.join("history.jsonl"), history).unwrap();
+
+    let doc = f.json(&["cost"]);
+    assert_eq!(doc["v"], 1);
+    assert_eq!(doc["days"], 30);
+    assert!(doc["hourly"].is_null() && doc["totalCost"].is_null());
+    assert_eq!(doc["totalBayHours"].as_f64().unwrap(), 4.0);
+    assert_eq!(doc["targets"][0]["id"], "pi");
+    assert_eq!(doc["targets"][0]["name"], "Pi");
+    assert_eq!(doc["targets"][0]["jobs"], 2);
+    assert_eq!(doc["targets"][1]["id"], "unknown");
+    assert_eq!(doc["targets"][1]["name"], "unknown");
+    assert_eq!(doc["repos"][0]["repo"], "acme/app");
+    assert_eq!(doc["repos"][0]["bayHours"].as_f64().unwrap(), 3.0);
+
+    let priced = f.json(&["cost", "--hourly", "0.1"]);
+    assert_eq!(priced["hourly"], 0.1);
+    assert!((priced["totalCost"].as_f64().unwrap() - 0.4).abs() < 1e-9);
+    let wide = f.json(&["cost", "--days", "365"]);
+    assert_eq!(wide["totalBayHours"].as_f64().unwrap(), 5.0);
+
+    let text = String::from_utf8(f.run(&["cost", "--hourly", "0.1"]).stdout).unwrap();
+    assert!(
+        text.starts_with("Last 30 days · 3 jobs · 4.0 bay-hours\n"),
+        "{text}"
+    );
+    assert!(text.contains("Pi"), "{text}");
+    assert!(text.contains("Repos\n"), "{text}");
+    assert!(text.contains("Estimated cost at 0.1/hour: 0.40"), "{text}");
+    assert!(!String::from_utf8(f.run(&["cost"]).stdout)
+        .unwrap()
+        .contains("Estimated cost"));
+
+    // The demo costs its fictional history, and a bad flag is a readable error.
+    let demo = f.json(&["--demo", "cost", "--hourly", "0.08"]);
+    assert!(demo["totalBayHours"].as_f64().unwrap() > 0.0);
+    assert!(!demo["targets"].as_array().unwrap().is_empty());
+    for (args, why) in [
+        (vec!["cost", "--days", "0"], "1 to 365"),
+        (vec!["cost", "--days", "366"], "1 to 365"),
+        (vec!["cost", "--hourly", "-1"], "non-negative"),
+        (vec!["cost", "--hourly", "nan"], "non-negative"),
+        (vec!["cost", "--hourly", "lots"], "takes a number"),
+    ] {
+        let o = f.run(&args);
+        assert!(!o.status.success(), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&o.stderr).contains(why),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    }
+}
+
+#[test]
 fn changes_ask_first_then_act() {
     if !can_run() {
         eprintln!("skipped: needs node and python3");

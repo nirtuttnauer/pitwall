@@ -62,6 +62,9 @@ LOOK
   health                    The hosts' vitals and each node's CPU and memory use
   audit                     Applied changes (fleet, repo, host runner, rerun, cancel), newest first
       --limit <n>           at most n entries (default 20, 0 for all)
+  cost                      Bay-hours and jobs per target and repo from stored history
+      --days <n>            the last n days (default 30, 1 to 365)
+      --hourly <rate>       also estimate the cost, at this price per bay-hour
   log <job-id>              The end of a job's log (live while it runs)
       --lines <n>           lines from the end (default 200, 0 for all)
 
@@ -172,6 +175,8 @@ struct Args {
     add_bays: Option<usize>,
     limit: Option<usize>,
     lines: Option<usize>,
+    days: Option<usize>,
+    hourly: Option<f64>,
     org: Option<String>,
     group: Option<String>,
     watch: Option<String>,
@@ -229,6 +234,14 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             }
             "--limit" => a.limit = Some(number("--limit", next_value(&mut it, "--limit")?)?),
             "--lines" => a.lines = Some(number("--lines", next_value(&mut it, "--lines")?)?),
+            "--days" => a.days = Some(number("--days", next_value(&mut it, "--days")?)?),
+            "--hourly" => {
+                let v = next_value(&mut it, "--hourly")?;
+                a.hourly = Some(
+                    v.parse::<f64>()
+                        .map_err(|_| format!("--hourly takes a number, like 0.08, not {v:?}"))?,
+                );
+            }
             "--org" => a.org = Some(next_value(&mut it, "--org")?),
             "--group" => a.group = Some(next_value(&mut it, "--group")?),
             "--watch" => a.watch = Some(next_value(&mut it, "--watch")?),
@@ -564,6 +577,10 @@ fn run(args: Args) -> Result<(), String> {
         "repos" => (ops::repos(&p.snapshot()), text::repos),
         "prs" => (ops::prs(&p.snapshot()), text::prs),
         "health" => (ops::health(&p.snapshot()), text::health),
+        "cost" => (
+            p.cost(args.days.unwrap_or(ops::COST_DAYS), args.hourly)?,
+            text::cost,
+        ),
         "eta" => {
             let repo = match args.command.get(1).or(args.repo.as_ref()) {
                 Some(r) => r.clone(),
@@ -811,6 +828,17 @@ mod tests {
         let a = parse("bundle inspect bundle.json --json");
         assert_eq!(a.command, ["bundle", "inspect", "bundle.json"]);
         assert!(a.json);
+        let a = parse("cost --days 7 --hourly 0.08 --json");
+        assert_eq!(a.command, ["cost"]);
+        assert_eq!(a.days, Some(7));
+        assert_eq!(a.hourly, Some(0.08));
+        assert!(a.json);
+        assert!(parse_args(["--days".to_string(), "x".into()].into_iter()).is_err());
+        assert!(parse_args(["--hourly".to_string(), "x".into()].into_iter()).is_err());
+        assert!(parse_args(["--hourly".to_string()].into_iter()).is_err());
+        // The range and the sign are checked where the ledger is made.
+        assert_eq!(parse("cost --days 0").days, Some(0));
+        assert_eq!(parse("cost --hourly -1").hourly, Some(-1.0));
     }
 
     #[test]
