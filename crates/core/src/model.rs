@@ -1627,6 +1627,18 @@ mod tests {
             assert_eq!(r.owner, w[0].as_str().unwrap());
             assert_eq!(r.url, w[1].as_str().unwrap());
         }
+        for (r, w) in m.active_repos.iter().zip(e["lastInfo"].as_array().unwrap()) {
+            let kind = r.last.as_ref().map(|j| match j.kind {
+                Kind::Running => "running",
+                Kind::Queued => "queued",
+                Kind::Success => "success",
+                Kind::Failure => "failure",
+                Kind::Cancelled => "cancelled",
+                Kind::Skipped => "skipped",
+            });
+            assert_eq!(r.last.as_ref().map(|j| j.job.name.as_str()), w[0].as_str());
+            assert_eq!(kind, w[1].as_str());
+        }
         for (r, (want_last, want_at)) in m.active_repos.iter().zip(
             e["lastJob"]
                 .as_array()

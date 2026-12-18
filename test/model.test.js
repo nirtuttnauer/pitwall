@@ -536,6 +536,7 @@ test("the model summary matches the shared fixture", () => {
       })),
       repoInfo: m.activeRepos.map((r) => [r.owner, r.url]),
       lastJob: m.activeRepos.map((r) => r.last?.id ?? null),
+      lastInfo: m.activeRepos.map((r) => (r.last ? [r.last.name, r.last.kind] : null)),
       lastAt: m.activeRepos.map((r) => (Number.isFinite(r.lastAt) ? r.lastAt : null)),
     },
     c.expect,

@@ -229,7 +229,8 @@
     "bayOrder": [[["job:3", "free", "free"], ["pod:r-2", "free", "free"]]],
     "queueSince": [1796990280000],
     "holdingFlags": [[true, true]],
-    "waitingContents": [["r-3", "web", 1796989800000]]
+    "waitingContents": [["r-3", "web", 1796989800000]],
+    "lastInfo": [["test", "running"]]
   },
   "jobs": {
     "acme/web": [
