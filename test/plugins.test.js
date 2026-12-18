@@ -145,7 +145,7 @@ test("listeners hear events after they happen; a broken one is logged, never thr
     reg.emit("config", { targets: ["pi"] }, { log: (m) => logged.push(m) });
     reg.emit("action", { action: "cancelRun" }, { log: (m) => logged.push(m) });
     reg.emit("repos", {}, { log: (m) => logged.push(m) });
-    await new Promise((r) => setTimeout(r, 10));
+    await new Promise((r) => setImmediate(r)); // the rejected listener's microtasks
     assert.deepEqual(heard, [{ targets: ["pi"] }]);
     assert.deepEqual(logged, ["Plugin ear: action listener: deaf", "Plugin ear: repos listener: late"]);
   } finally {
