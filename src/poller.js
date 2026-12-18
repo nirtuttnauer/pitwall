@@ -12,6 +12,7 @@
 
 import { authorOf } from "./authors.js";
 import { EVERY_MS as HEALTH_EVERY_MS, healthSample } from "./health.js";
+import { historyRecord as record } from "./history.js";
 import { withLocal } from "./hostrunner.js";
 import { buildModel } from "./model.js";
 
@@ -437,9 +438,8 @@ class RateLimited extends Error {
 }
 
 /**
- * A finished job as kept in history: small, flat, times in ms.
- * usage is the runner pod's sampled CPU (millicores) and memory (bytes), when it was seen running.
- * seen: { eta, baysBusy } — the start time first predicted for it, and how many bays were busy when it started.
+ * A finished job as kept in history: small, flat, times in ms. The record format lives in
+ * history.js; this keeps the poller's own types on it.
  * @param {string} repo
  * @param {Job} j
  * @param {Usage | null | undefined} usage
@@ -447,39 +447,7 @@ class RateLimited extends Error {
  * @returns {HistoryRecord}
  */
 export function historyRecord(repo, j, usage, seen = {}) {
-  /** @param {string | null | undefined} s @returns {number | null} */
-  const t = (s) => (s ? Date.parse(s) : null);
-  return {
-    id: j.id,
-    repo,
-    name: j.name,
-    branch: j.branch,
-    sha: j.sha ?? null,
-    target: j.targetId,
-    attempt: j.attempt ?? 1,
-    result: j.conclusion,
-    failed: j.steps.find((s) => s.conclusion === "failure")?.name ?? null,
-    // A re-run keeps the first attempt's creation time; its own wait starts when it was re-queued,
-    // which GitHub doesn't report, so it is counted from its start (a wait of zero, not a negative one).
-    created:
-      t(j.startedAt) !== null && /** @type {number} */ (t(j.startedAt)) < /** @type {number} */ (t(j.createdAt))
-        ? t(j.startedAt)
-        : t(j.createdAt),
-    started: t(j.startedAt),
-    completed: t(j.completedAt),
-    steps: j.steps.filter((s) => /** @type {number} */ (s.ms) > 0).map((s) => [s.name, s.ms]),
-    // Who ran it (authors.js), so per-author numbers (failure rate, compute, loops) work over time.
-    ...(j.author ? { author: { kind: j.author.kind, name: j.author.name, login: j.author.login } } : {}),
-    ...(Number.isFinite(seen.eta) ? { eta: Math.round(/** @type {number} */ (seen.eta)) } : {}),
-    ...(Number.isFinite(seen.baysBusy) ? { baysBusy: seen.baysBusy } : {}),
-    ...(usage
-      ? {
-          cpuAvg: Math.round(usage.cpuSum / usage.n),
-          cpuPeak: Math.round(usage.cpuPeak),
-          memPeak: Math.round(usage.memPeak),
-        }
-      : {}),
-  };
+  return /** @type {HistoryRecord} */ (record(repo, j, usage, seen));
 }
 
 /** The repo a scale set serves. An org-level scale set names none, and a broken URL names
