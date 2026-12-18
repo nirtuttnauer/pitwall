@@ -128,7 +128,23 @@
         }
       ]
     },
-    "podMetrics": null,
+    "podMetrics": {
+      "items": [
+        {
+          "metadata": {
+            "name": "r-1"
+          },
+          "containers": [
+            {
+              "usage": {
+                "cpu": "900m",
+                "memory": "1Gi"
+              }
+            }
+          ]
+        }
+      ]
+    },
     "vitals": {
       "hostname": "n1",
       "load": 1.5,
@@ -255,7 +271,9 @@
     "queueJob": [4],
     "targetCpu": [[1200, null], [null, null]],
     "targetRequests": [[["acme/web", 1200, 2147483648]], []],
-    "targetPods": [[["r-1", "Running", "n1"], ["r-2", "Running", "n2"], ["r-3", "Pending", null]], []]
+    "targetPods": [[["r-1", "Running", "n1"], ["r-2", "Running", "n2"], ["r-3", "Pending", null]], []],
+    "podStarted": [[1796986800000, 1796988600000, 1796989800000], []],
+    "podUsage": [[[900, 1073741824], null, null], []]
   },
   "jobs": {
     "acme/web": [

@@ -1327,6 +1327,45 @@ mod tests {
             })
             .collect();
         assert_eq!(pods, want_pods);
+        let pod_times: Vec<Vec<Option<i64>>> = m
+            .targets
+            .iter()
+            .map(|t| t.target.pods.iter().map(|p| p.started_at).collect())
+            .collect();
+        let want_times: Vec<Vec<Option<i64>>> = e["podStarted"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_array().unwrap().iter().map(|x| x.as_i64()).collect())
+            .collect();
+        assert_eq!(pod_times, want_times);
+        let pod_usage: Vec<Vec<Option<(f64, f64)>>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.target
+                    .pods
+                    .iter()
+                    .map(|p| p.usage.as_ref().map(|u| (u.cpu_m, u.mem)))
+                    .collect()
+            })
+            .collect();
+        let want_usage: Vec<Vec<Option<(f64, f64)>>> = e["podUsage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|u| {
+                        u.as_array()
+                            .map(|v| (v[0].as_f64().unwrap(), v[1].as_f64().unwrap()))
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(pod_usage, want_usage);
         assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
             e["targetSlots"]
