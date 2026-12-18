@@ -119,7 +119,7 @@ import { buildModel } from "./model.js";
  * @property {string[]} labels
  * @property {string} status
  * @property {string | null} conclusion
- * @property {string} createdAt
+ * @property {string | null} createdAt
  * @property {string | null} startedAt
  * @property {string | null} completedAt
  * @property {string | null} runner
@@ -624,6 +624,8 @@ export function createPoller({
     jobs: {}, // "owner/name" -> [job]
   };
   const cache = { ...repoCache }; // targetId -> repos, so GitHub can start before the first SSH returns
+  /** @type {Map<string, Job[]>} */
+  const glJobs = new Map(); // GitLab project "group/name" -> its jobs, merged into state.jobs
   /** @type {Map<string, RunnerUsage>} */
   const usageByRunner = new Map(); // runner pod name -> CPU/memory samples while it ran
   const inHistory = new Set(recorded); // job ids already written to history
@@ -835,12 +837,93 @@ export function createPoller({
     }
   }
 
-  // ---------- GitLab project runners ----------
+  // ---------- GitLab project runners and jobs ----------
+
+  /**
+   * A GitLab job as the poller's Job. GitLab's list answer has no commit message, so the
+   * title is the ref and the author comes from the ref alone (no login).
+   * @param {any} j
+   * @param {Target} t
+   * @returns {Job}
+   */
+  const gitlabJob = (j, t) => {
+    const ref = String(j.ref ?? "");
+    const raw = String(j.status ?? "");
+    const status =
+      raw === "running"
+        ? "in_progress"
+        : raw === "pending" || raw === "created"
+          ? "queued"
+          : ["success", "failed", "canceled", "skipped"].includes(raw)
+            ? "completed"
+            : raw;
+    const conclusion =
+      raw === "success"
+        ? "success"
+        : raw === "failed"
+          ? "failure"
+          : raw === "canceled"
+            ? "cancelled"
+            : raw === "skipped"
+              ? "skipped"
+              : null;
+    // A merge request pipeline runs on refs/merge-requests/<n>/head (or /merge).
+    const mr = /^refs\/merge-requests\/(\d+)\/(?:head|merge)$/.exec(ref);
+    const runner = j.runner;
+    const runnerName = runner
+      ? String(runner.description ?? "").trim() || (runner.id != null ? `runner-${runner.id}` : null)
+      : null;
+    return {
+      id: j.id,
+      runId: j.pipeline?.id ?? 0,
+      name: String(j.name ?? ""),
+      workflow: String(j.stage ?? ""),
+      title: ref,
+      pr: mr ? Number(mr[1]) : null,
+      branch: ref,
+      sha: null,
+      attempt: 1,
+      event: "push",
+      actor: undefined,
+      author: authorOf({ branch: ref }),
+      labels: Array.isArray(j.tag_list) ? j.tag_list.map(String) : [],
+      label: t.label,
+      targetId: t.id,
+      status,
+      conclusion,
+      createdAt: j.created_at ?? null,
+      startedAt: j.started_at ?? null,
+      completedAt: j.finished_at ?? null,
+      runner: runnerName,
+      url: String(j.web_url ?? ""),
+      steps: [],
+    };
+  };
+
+  /**
+   * GitLab's jobs, once each, newest first.
+   * @param {any[]} list
+   * @param {Target} t
+   * @returns {Job[]}
+   */
+  const gitlabJobs = (list, t) => {
+    /** @type {Set<unknown>} */
+    const seen = new Set();
+    /** @type {Job[]} */
+    const out = [];
+    for (const j of list) {
+      if (j?.id == null || seen.has(j.id)) continue;
+      seen.add(j.id);
+      out.push(gitlabJob(j, t));
+    }
+    /** @param {Job} j @returns {number} */
+    const at = (j) => (j.createdAt ? Date.parse(j.createdAt) : -Infinity);
+    return out.sort((a, b) => at(b) - at(a));
+  };
 
   /**
    * A GitLab target: its project runners, each a node with one bay (a runner runs one job at a
-   * time). Read-only, and runners only: GitLab's jobs are not fetched yet, so these targets show
-   * who could take work, not the work itself.
+   * time), and its projects' jobs, which the model's queue and bays then use.
    * @param {Target} t
    * @param {import("./config.js").Target | undefined} conf
    * @returns {Promise<void>}
@@ -912,10 +995,42 @@ export function createPoller({
           runner: true,
         }))
         .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+      // The projects' jobs, under each project's full name. A failed project keeps its last
+      // good list, and the others still update.
+      /** @type {Map<string, Job[]>} */
+      const jobs = new Map();
+      await limit(t.repos, 3, async (r) => {
+        const full = `${r.owner}/${r.name}`;
+        try {
+          const res = await ask(`${host}/api/v4/projects/${encodeURIComponent(full)}/jobs?per_page=100`);
+          if (res.status === 401 || res.status === 403)
+            throw new Error(`GitLab ${res.status} on ${full}: check GITLAB_TOKEN.`);
+          if (!res.ok) throw new Error(`GitLab ${res.status} on ${full}`);
+          const list = await res.json();
+          jobs.set(full, gitlabJobs(Array.isArray(list) ? list : [], t));
+        } catch (e) {
+          failed.push({
+            name: full,
+            error: String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e),
+          });
+          const prev = glJobs.get(full);
+          if (prev) jobs.set(full, prev);
+        }
+      });
+      // Forget projects no GitLab target serves any more; take the fresh lists.
+      const served = new Set(
+        state.targets.filter((x) => x.source === "gitlab").flatMap((x) => x.repos.map((r) => `${r.owner}/${r.name}`)),
+      );
+      for (const key of [...glJobs.keys()]) if (!served.has(key)) glJobs.delete(key);
+      for (const [key, list] of jobs) {
+        if (list.length) glJobs.set(key, list);
+        else glJobs.delete(key);
+      }
+      const names = [...new Set(failed.map((f) => f.name))];
       Object.assign(t, {
         ok: true,
         error: failed.length
-          ? `Couldn't refresh ${failed.map((f) => f.name).join(", ")} (${failed[0].error}). Showing the other projects.`
+          ? `Couldn't refresh ${names.join(", ")} (${failed[0].error}). Showing the other projects.`
           : null,
         checkedAt: now(),
         lastOkAt: now(),
@@ -1117,7 +1232,12 @@ export function createPoller({
       jobCache.set(r.id, { done: r.status === "completed", attempt: r.run_attempt, jobs: mapped });
       return mapped;
     });
-    return perRun.flat().sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    return perRun
+      .flat()
+      .sort(
+        (a, b) =>
+          (b.createdAt ? Date.parse(b.createdAt) : -Infinity) - (a.createdAt ? Date.parse(a.createdAt) : -Infinity),
+      );
   }
 
   /** Note what was predicted for waiting jobs and how busy the bays were when jobs started, for history. */
@@ -1183,12 +1303,34 @@ export function createPoller({
     // GitLab targets' repos never go to GitHub's API. The union in state.repos stays whole for
     // display; a repo is polled here unless GitLab targets are all that serve it.
     const gitlab = new Set(state.targets.filter((t) => t.source === "gitlab").map((t) => t.id));
+    /** @type {Set<string>} */
+    const gitlabRepos = new Set(
+      state.repos.filter((r) => r.targetIds.every((id) => gitlab.has(id))).map((r) => `${r.owner}/${r.name}`),
+    );
+    /**
+     * Keep GitLab's own jobs: its API is separate from GitHub's, so they stay under their
+     * project even when GitHub has nothing to poll, is paused, or a repo fails.
+     * @param {Record<string, Job[]>} jobs
+     * @returns {Record<string, Job[]>}
+     */
+    const withGitLab = (jobs) => {
+      for (const key of Object.keys(jobs)) if (gitlabRepos.has(key) && !glJobs.has(key)) delete jobs[key];
+      for (const [key, list] of glJobs) if (gitlabRepos.has(key)) jobs[key] = list;
+      return jobs;
+    };
     const repos = state.repos.filter((r) => r.targetIds.some((id) => !gitlab.has(id)));
     if (!repos.length) {
-      state.jobs = {}; // no GitHub-served targets: drop their old jobs
+      // No GitHub-served targets: drop their old jobs but keep GitLab's.
+      state.jobs = withGitLab({});
+      trackEstimates();
+      recordFinished();
       return;
     }
-    if (state.github.pausedUntil && now() < state.github.pausedUntil) return; // still rate limited
+    if (state.github.pausedUntil && now() < state.github.pausedUntil) {
+      // Still rate limited: GitHub keeps its last list, and GitLab (another API) keeps updating.
+      withGitLab(state.jobs);
+      return;
+    }
     state.github.pausedUntil = null;
 
     // Each repo stands alone: one that fails keeps its last good jobs and is named in a warning.
@@ -1227,7 +1369,7 @@ export function createPoller({
         return [key, state.jobs[key] ?? []];
       }
     });
-    state.jobs = Object.fromEntries(results);
+    state.jobs = withGitLab(Object.fromEntries(results));
     // A clean pass saw everything still in use: forget runs GitHub no longer lists and URLs no longer asked for.
     if (!limited && !failed.length) {
       for (const id of jobCache.keys()) if (!listedRuns.has(id)) jobCache.delete(id);

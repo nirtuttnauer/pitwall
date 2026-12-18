@@ -14,13 +14,15 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
-- **GitLab project runners, a second runner source (first slice).** A target can now be
+- **GitLab project runners and jobs, a second runner source (first slice).** A target can now be
   `source: "gitlab"` with `repos` of `group/project` and an optional `host` (default
   `https://gitlab.com`, https with no path). Pitwall reads each project's runners with
-  `GITLAB_TOKEN` and shows every runner as a node with one bay; it is read-only and does not
-  fetch GitLab's jobs yet, and GitLab subgroups aren't supported in this slice. GitLab repos
-  never reach GitHub's API. Works in the browser version and the Rust core (terminal UI and
-  CLI), with validation in `src/config.js` and `crates/core/src/config.rs`.
+  `GITLAB_TOKEN` and shows every runner as a node with one bay, and reads the projects' jobs
+  into the queue and bays: pipeline and stage, ref as the title and branch, merge-request refs
+  as the PR number, GitLab's status and conclusion, runner, URL and times. It is read-only,
+  GitLab jobs have no steps or logs, and GitLab subgroups aren't supported in this slice.
+  GitLab repos never reach GitHub's API. Works in the browser version and the Rust core
+  (terminal UI and CLI), with validation in `src/config.js` and `crates/core/src/config.rs`.
   See [docs/gitlab.md](docs/gitlab.md).
 - **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
   same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts

@@ -1,9 +1,9 @@
-# GitLab project runners
+# GitLab project runners and jobs
 
-Pitwall can watch runners registered on GitLab projects as well as GitHub runners.
-This is the first slice: a GitLab target is **read-only**, and Pitwall reads its
-**runners**, not its jobs. Each runner is shown as a node with one bay, because a
-runner runs one job at a time.
+Pitwall can watch GitLab projects as well as GitHub runners. A GitLab target is
+**read-only**: Pitwall reads its **runners** and its **jobs**. Each runner is shown as a node
+with one bay, because a runner runs one job at a time, and the projects' jobs fill the queue
+and those bays.
 
 ## Set it up
 
@@ -12,13 +12,13 @@ In **Settings**, add a target and pick **GitLab**:
 | Field | Meaning |
 | --- | --- |
 | Name | What the dashboard calls it |
-| Repos | `group/project` of each project whose runners these are, separated by commas (up to 50) |
+| Repos | `group/project` of each project to watch, separated by commas (up to 50) |
 | GitLab host | Leave empty for `https://gitlab.com`, or give your instance's https URL with no path |
-| Runner label | The `runs-on` label these runners have, like `gitlab-runner` |
+| Runner label | The label these runners have, like `gitlab-runner` |
 | Bays | Leave empty: one per runner GitLab lists |
 
-Pitwall needs a GitLab token in `GITLAB_TOKEN` with access to each project's runners
-(a personal, group or project access token that can read them). In the browser version
+Pitwall needs a GitLab token in `GITLAB_TOKEN` with access to each project's runners and
+jobs (a personal, group or project access token that can read them). In the browser version
 it is read from the server's environment; the terminal UI and CLI read it from theirs.
 Without one, the target says so instead of guessing.
 
@@ -39,19 +39,32 @@ slice**, so `group/subgroup/project` is refused.
   `GET /api/v4/projects/{group%2Fproject}/runners`, is a node named from its
   description (or `runner-<id>` when it has none). An offline runner shows as offline
   and offers no bay.
-- **One failing project keeps the others.** Its runners are missing and the target
-  names it in a warning; the other projects still update. A 401 or 403 says to check
-  `GITLAB_TOKEN`.
-- **The page and the terminal UI** show the target like any other: its runner nodes,
-  their bays, and the targets' union of repos.
+- **The projects' jobs**, from `GET /api/v4/projects/{group%2Fproject}/jobs?per_page=100`,
+  under each project's full name. GitLab's fields become the dashboard's:
+  - the pipeline's id is the run, the stage is the workflow, and the ref is the title and
+    branch (there is no commit message in this answer);
+  - a `refs/merge-requests/<n>/head` or `/merge` ref gives pull request `<n>`;
+  - `running` is running, `pending` and `created` are queued, and `success`, `failed`,
+    `canceled` and `skipped` are completed with that conclusion (another status stays as
+    GitLab wrote it);
+  - the runner's description (or `runner-<id>`) is the machine, `web_url` the link, and
+    `tag_list` the labels. The job is tagged with the target's own label and id.
+
+  Jobs are listed once each, newest first, and the author comes from the ref alone (GitLab
+  gives no login here): a person, or the agent a `claude/...`-style branch names.
+- **One failing project keeps the others.** Its runners or jobs are missing and the target
+  names it in a warning; the other projects still update, and a failed project keeps its
+  last good jobs. A 401 or 403 says to check `GITLAB_TOKEN`.
+- **The page and the terminal UI** show the target like any other: its runner nodes, their
+  bays, the queue GitLab's jobs make, and the targets' union of repos.
 
 ## What it can't show yet
 
-Pitwall does not fetch GitLab jobs in this slice, so a GitLab target has no queue,
-running jobs, pull requests, history or insights from GitLab. Its runners are nodes
-that are ready (or not) for work. There is also no CPU, memory or temperature: GitLab
-does not report the machine, and Pitwall does not SSH into it. The GitHub repo admin
-flow (**Add repo**) is for cluster targets only and is not offered for GitLab ones.
+GitLab's jobs have no steps in this answer, so a job shows as one row rather than a step
+bar, and its log isn't fetched (no GitLab log viewer). There is no CPU, memory or
+temperature either: GitLab does not report the machine, and Pitwall does not SSH into it.
+The GitHub repo admin flow (**Add repo**) is for cluster targets only and is not offered for
+GitLab ones.
 
 GitLab repos are never sent to GitHub's API: the poller keeps them out of its GitHub
 requests, even though they stay in the dashboard's combined repo list.

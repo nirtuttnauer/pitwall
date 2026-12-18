@@ -171,8 +171,8 @@ the details.
 
 **GitLab runners?** Add a target, pick **GitLab**, list `group/project` repos and the runners'
 `runs-on` label, and set `GITLAB_TOKEN` in the environment. Pitwall reads each project's
-runners from GitLab (or your own `host`) as nodes with one bay each; this first slice is
-read-only and does not fetch GitLab's jobs. [docs/gitlab.md](docs/gitlab.md) has the details.
+runners from GitLab (or your own `host`) as nodes with one bay each, and its jobs into the
+queue and bays. It is read-only. [docs/gitlab.md](docs/gitlab.md) has the details.
 
 **This computer as a runner?** **Settings › This machine as a runner** registers the machine
 Pitwall runs on as a self-hosted runner in one step: it downloads GitHub's runner, checks its

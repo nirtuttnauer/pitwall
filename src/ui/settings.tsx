@@ -132,7 +132,7 @@ function TargetDialog() {
             <DialogTitle>{isNew ? "Add a runner target" : `Edit ${draft.name || "target"}`}</DialogTitle>
             <DialogDescription>
               {gitlab
-                ? "GitLab project runners, read from GitLab. Pitwall lists each runner as a node; GitLab's jobs aren't fetched yet."
+                ? "GitLab project runners and jobs, read from GitLab. Pitwall lists each runner as a node and the projects' jobs in the queue."
                 : remote
                   ? "Self-hosted runners on any machine, without Kubernetes. Pitwall reads them and their jobs from GitHub, so there is nothing to set up on the machines."
                   : "A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos."}
@@ -182,7 +182,7 @@ function TargetDialog() {
                   error={errors.repos}
                   hint={
                     gitlab
-                      ? "group/project of each GitLab project whose runners these are, separated by commas. Subgroups aren't supported yet."
+                      ? "group/project of each GitLab project whose runners and jobs these are, separated by commas. Subgroups aren't supported yet."
                       : "owner/name of each repo whose jobs run on these runners, separated by commas."
                   }
                 />
