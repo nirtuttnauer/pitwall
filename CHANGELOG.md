@@ -36,6 +36,15 @@ Everything since 0.2.0. The first release published on GitHub.
   steps, stops at the first error (naming the target and repo), and without `--yes` only
   prints the plan. `--json` adds `applied` (each change's `target`, `op`, `repo`, `ok` and
   `message` or `error`). The demo plans but refuses to apply.
+- **Agent mode: propose, don't touch.** The MCP server gains three read-only tools, offered
+  without `--allow-write`: `propose_fleet_change` (a fleet file's plan plus
+  `pitwall fleet apply <file> --yes`), `propose_rightsize` (one target's per-repo right-sizing
+  suggestion, the exact `gha-runner-scale-set` values and the helm command) and
+  `propose_runner_setup` (the checked request, its exposure reasons and the `config.sh`
+  arguments for this machine as a runner, with `pitwall host-runner add ...`). Each returns
+  `{ at, kind, summary, detail, applies: false, approve_with }`: they never apply anything, and
+  a human approves. Right-sizing now reads CPU and memory peaks from stored history in the
+  Rust core too.
 - **This machine as a runner, in one step.** **Settings › This machine as a runner** registers
   the computer Pitwall runs on as a self-hosted GitHub Actions runner: it downloads GitHub's
   runner for this OS and CPU, checks it against GitHub's published SHA-256, registers it with

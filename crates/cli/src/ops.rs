@@ -838,6 +838,41 @@ impl Pitwall {
         plan_fleet(&snap, &self.config, file)
     }
 
+    /// One target's right-sizing view: per repo its runner request, what its jobs really used
+    /// (from stored history) and a suggestion with the scale set's values, plus the bays now
+    /// and after. Reads only; changes nothing.
+    pub fn rightsize(&mut self, target: &str) -> Result<Value, String> {
+        let snap = self.snapshot();
+        let known: Vec<String> = snap
+            .state
+            .targets
+            .iter()
+            .map(|t| format!("{} ({})", t.id, t.name))
+            .collect();
+        let t = snap
+            .state
+            .targets
+            .iter()
+            .find(|t| t.id == target || t.name == target)
+            .ok_or_else(|| {
+                format!(
+                    "No target {target:?}. Known targets: {}.",
+                    if known.is_empty() {
+                        "none".to_string()
+                    } else {
+                        known.join(", ")
+                    }
+                )
+            })?;
+        Ok(pitwall_core::rightsize::right_size(
+            std::slice::from_ref(t),
+            &self.history,
+            snap.now,
+            14,
+            5,
+        ))
+    }
+
     /// Apply a fleet file's plan: per target, the removals first (freeing bays), then the
     /// additions, one repo at a time, each through the same checks as `repo add`/`repo
     /// remove`. Without `yes` it only plans, a dry run. Progress lines go to `on_line`; the

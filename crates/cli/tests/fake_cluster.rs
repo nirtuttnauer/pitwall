@@ -166,6 +166,11 @@ impl Fixture {
                 "PITWALL_CONFIG".into(),
                 dir.join("config.json").display().to_string(),
             ),
+            // This machine's registered runners stay out of the test: proposals read them.
+            (
+                "PITWALL_RUNNERS".into(),
+                dir.join("runners").display().to_string(),
+            ),
             ("PITWALL_DEMO".into(), "0".into()),
         ];
         Fixture { dir, env }
@@ -481,7 +486,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "pitwall");
-    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 12);
+    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 15);
     assert_eq!(
         r[2]["result"]["structuredContent"]["targets"][0]["ok"],
         true
@@ -502,7 +507,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 17);
+    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 20);
     assert_eq!(by_id(2)["result"]["isError"], false, "{}", by_id(2));
     assert_eq!(f.posts(), "POST repos/acme/app/actions/jobs/1001/rerun\n");
     assert_eq!(by_id(3)["result"]["isError"], false, "{}", by_id(3));
@@ -522,6 +527,102 @@ fn mcp_server_reads_and_with_permission_writes() {
             .any(|x| x["repo"] == "acme/web"),
         "{repos}"
     );
+}
+
+#[test]
+fn mcp_proposes_without_changing_anything() {
+    if !can_run() {
+        eprintln!("skipped: needs node and python3");
+        return;
+    }
+    let f = Fixture::new("propose");
+    let fleet = f.dir.join("fleet.json");
+    std::fs::write(&fleet, r#"{"targets":[{"id":"pi","repos":["acme/web"]}]}"#).unwrap();
+    // Sampled peaks for the repo the fake scale set serves, so right-sizing has something to measure.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let history: String = (0..8)
+        .map(|i| {
+            json!({ "id": i, "repo": "acme/app", "name": "Unit tests", "result": "success",
+                    "started": now - 600_000, "completed": now - 60_000,
+                    "cpuPeak": 700, "memPeak": 600 << 20, "target": "pi" })
+            .to_string()
+                + "\n"
+        })
+        .collect();
+    std::fs::write(f.dir.join("history.jsonl"), history).unwrap();
+    let config = std::fs::read_to_string(f.dir.join("config.json")).unwrap();
+    let cluster = std::fs::read_to_string(f.dir.join("cluster.json")).unwrap();
+
+    let r = mcp(
+        &f,
+        &["mcp"],
+        &[
+            call(
+                2,
+                "propose_fleet_change",
+                json!({ "file": fleet.display().to_string() }),
+            ),
+            call(3, "propose_rightsize", json!({ "target": "Pi" })),
+            call(4, "propose_runner_setup", json!({ "repos": "acme/app" })),
+            call(5, "rerun_job", json!({ "job_id": 1001 })),
+        ],
+    );
+    let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
+
+    // Every proposal has the same shape, and says it applies nothing.
+    for id in [2, 3, 4] {
+        let m = by_id(id);
+        assert_eq!(m["result"]["isError"], false, "{m}");
+        let d = &m["result"]["structuredContent"];
+        assert_eq!(d["applies"], false, "{d}");
+        assert!(d["at"].as_i64().unwrap() > 0);
+        assert!(d["kind"].is_string() && d["summary"].is_string());
+        assert!(d["detail"].is_object());
+        assert!(!d["approve_with"].as_str().unwrap().is_empty());
+    }
+    // The fleet proposal is the plan, with the command that would apply it.
+    let d = &by_id(2)["result"]["structuredContent"];
+    assert_eq!(d["detail"]["add"], 1);
+    assert_eq!(d["detail"]["remove"], 1);
+    assert_eq!(
+        d["approve_with"],
+        format!("pitwall fleet apply {} --yes", fleet.display())
+    );
+    // Right-sizing measures this repo against the fake scale set's 1600m request.
+    let d = &by_id(3)["result"]["structuredContent"];
+    let repo = &d["detail"]["targets"][0]["repos"][0];
+    assert_eq!(repo["repo"], "acme/app");
+    assert_eq!(repo["runs"], 8);
+    assert_eq!(repo["verdict"], "over");
+    let yaml = repo["yaml"].as_str().unwrap();
+    assert!(yaml.contains("cpu: 900m"), "{yaml}");
+    // The runner setup has the config.sh arguments, with no token fetched.
+    let d = &by_id(4)["result"]["structuredContent"];
+    assert_eq!(d["approve_with"], "pitwall host-runner add acme/app");
+    let args = d["detail"]["runners"][0]["configArgs"].as_array().unwrap();
+    assert!(args.iter().any(|a| a == "--unattended"));
+    assert!(args.iter().any(|a| a == "<registration-token>"));
+    // The write tool is still refused: proposing doesn't open the door.
+    assert_eq!(by_id(5)["error"]["code"], -32602);
+
+    // Nothing changed: no POST to GitHub, the same config and cluster, no runner registered.
+    assert!(
+        !f.posts().lines().any(|l| l.starts_with("POST")),
+        "{}",
+        f.posts()
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.dir.join("config.json")).unwrap(),
+        config
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.dir.join("cluster.json")).unwrap(),
+        cluster
+    );
+    assert!(!f.dir.join("runners").join("runners.json").exists());
 }
 
 #[test]

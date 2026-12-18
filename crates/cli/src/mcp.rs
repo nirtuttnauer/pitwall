@@ -1,14 +1,18 @@
 //! `pitwall mcp`: Pitwall as an MCP server on stdio, for Claude and other agents. The tools
 //! are the CLI's commands. The ones that change something (rerun, cancel, add or remove a
 //! repo's runners) are only offered when the server was started with --allow-write, and are
-//! marked destructive so clients ask before each call.
+//! marked destructive so clients ask before each call. The propose_* tools are agent mode:
+//! they draft a change (a fleet plan, right-sizing values, a runner setup) and are always
+//! offered, because they change nothing - a human approves the command they return.
 //!
 //! JSON-RPC 2.0, one message per line (the MCP stdio transport). Nothing but protocol
 //! messages goes to stdout; anything else goes to stderr.
 
 use crate::ops::{self, Change, Pitwall, JOB_FILTERS};
+use pitwall_core::{hostrunner, now_ms};
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 /// Protocol versions this server speaks, newest first.
@@ -18,7 +22,8 @@ const INSTRUCTIONS: &str = "Pitwall watches self-hosted GitHub Actions runners o
 (Actions Runner Controller): each target's nodes and runner bays, the job queue with start \
 estimates, recent jobs, pull requests' runs and the hosts' health. Start with `status`. \
 `push_eta` predicts how long a push would wait and run; `predict` replays each target's \
-queue with more bays. Job ids \
+queue with more bays. The `propose_*` tools only draft a change (a fleet plan, right-sizing \
+values, a runner setup) for a human to approve: they change nothing. Job ids \
 and run ids come from `jobs`, `queue` and `pull_requests`. Times are UTC; durations are seconds.";
 
 struct Tool {
@@ -66,6 +71,17 @@ fn fleet_args() -> Value {
         "file": { "type": "string", "description": "Path to a fleet file: {\"targets\":[{\"id\":\"pi\",\"repos\":[\"acme/web\"]}]}." },
     }, "required": ["file"], "additionalProperties": false })
 }
+fn rightsize_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "target": { "type": "string", "description": "The target to size: its id or name (from `status`)." },
+    }, "required": ["target"], "additionalProperties": false })
+}
+fn runner_setup_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "repos": { "type": "string", "description": "owner/name, comma-separated (up to 5): one runner per repo." },
+        "org": { "type": "string", "description": "Instead, one runner for an organization." },
+    }, "additionalProperties": false })
+}
 fn log_args() -> Value {
     json!({ "type": "object", "properties": {
         "job_id": { "type": "integer", "description": "From `jobs`, `queue` or `pull_requests`." },
@@ -105,6 +121,12 @@ const TOOLS: &[Tool] = &[
         description: "Each target's waiting jobs now, and replayed with more free bays (add_bays): per target the wait p50/p90, when the last job starts and the queue is done, and each job's start range with a quick-to-slow spread. Answers \"if I add 2 runners, what happens to the wait?\"." },
     Tool { name: "fleet_plan", title: "Plan a fleet file", write: false, schema: fleet_args,
         description: "Compare a desired-state fleet file (each target's repos) with what the targets serve now: per target the repos to add and to remove, and the ones already there. Read-only; nothing is applied." },
+    Tool { name: "propose_fleet_change", title: "Propose a fleet change", write: false, schema: fleet_args,
+        description: "Only proposes: it changes nothing. Runs a fleet file's plan and returns it as a proposal a human approves, with the command to apply it. Never applies it." },
+    Tool { name: "propose_rightsize", title: "Propose a runner size", write: false, schema: rightsize_args,
+        description: "Only proposes: it changes nothing. For one target, compares each repo's runner request with what its jobs really used in stored history, suggests a request with headroom, gives the exact gha-runner-scale-set values, and the helm command a human would run. Never changes a scale set." },
+    Tool { name: "propose_runner_setup", title: "Propose a host runner", write: false, schema: runner_setup_args,
+        description: "Only proposes: it registers nothing. Checks a request to make this machine a self-hosted runner (repos, or an org) and returns the check's errors and exposure reasons plus the config.sh arguments it would use, with the pitwall host-runner command a human runs to do it." },
     Tool { name: "repos", title: "Repos with runners", write: false, schema: no_args,
         description: "The repos the targets serve: recent job counts, pass rate, typical wait and run time, and their latest job." },
     Tool { name: "pull_requests", title: "Pull request runs", write: false, schema: no_args,
@@ -296,7 +318,69 @@ impl Server {
             }
             "fleet_plan" => {
                 let file = args["file"].as_str().ok_or("file is required.")?;
-                return p.fleet_plan(std::path::Path::new(file));
+                return p.fleet_plan(Path::new(file));
+            }
+            "propose_fleet_change" => {
+                let file = args["file"].as_str().ok_or("file is required.")?;
+                // The plan reads the targets; it never applies anything.
+                let plan = p.fleet_plan(Path::new(file))?;
+                let n = |key: &str| plan[key].as_u64().unwrap_or(0);
+                let targets = plan["targets"].as_array().map_or(0, Vec::len);
+                return Ok(proposal(
+                    "fleet_change",
+                    format!(
+                        "Fleet plan for {file}: {} repo(s) to add, {} to remove across {targets} target(s).",
+                        n("add"),
+                        n("remove")
+                    ),
+                    plan,
+                    format!("pitwall fleet apply {file} --yes"),
+                ));
+            }
+            "propose_rightsize" => {
+                let target = args["target"].as_str().ok_or("target is required.")?;
+                let sizing = p.rightsize(target)?;
+                let t = &sizing["targets"][0];
+                let changing = t["repos"]
+                    .as_array()
+                    .map(|rs| {
+                        rs.iter()
+                            .filter(|r| r["verdict"] != "fits" && r["suggest"].is_object())
+                            .count()
+                    })
+                    .unwrap_or(0);
+                let after = if t["baysAfter"].is_null() {
+                    "no bay change".to_string()
+                } else {
+                    format!("{} bays after", t["baysAfter"])
+                };
+                return Ok(proposal(
+                    "rightsize",
+                    format!(
+                        "Right-size {} ({}): {changing} repo(s) would change; {} bays now, {after}.",
+                        t["name"].as_str().unwrap_or(""),
+                        t["id"].as_str().unwrap_or(""),
+                        t["baysNow"]
+                    ),
+                    sizing,
+                    "merge the values into your gha-runner-scale-set, then: helm upgrade <release> oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set -n <namespace> -f values.yaml".to_string(),
+                ));
+            }
+            "propose_runner_setup" => {
+                let repos = args["repos"].as_str().unwrap_or("").trim();
+                let org = args["org"].as_str().unwrap_or("").trim();
+                if repos.is_empty() && org.is_empty() {
+                    return Err("Give repos (owner/name) or org.".into());
+                }
+                let input = json!({
+                    "scope": if org.is_empty() { "repos" } else { "org" },
+                    "repos": repos,
+                    "org": org,
+                    "group": "", "watch": "", "labels": "", "name": "",
+                });
+                // check() reads GitHub and this machine's records; it registers nothing.
+                let checked = hostrunner::check(&input)?;
+                return runner_setup_proposal(checked);
             }
             "repos" => return Ok(ops::repos(&p.snapshot())),
             "pull_requests" => return Ok(ops::prs(&p.snapshot())),
@@ -340,6 +424,74 @@ impl Server {
         result["change"] = change.describe().into();
         Ok(result)
     }
+}
+
+/// A proposal, as agent mode returns it: a drafted change with the command a human runs to
+/// approve it. It carries `applies: false` because nothing was, or will be, applied here.
+fn proposal(kind: &str, summary: String, detail: Value, approve_with: String) -> Value {
+    json!({
+        "at": now_ms(),
+        "kind": kind,
+        "summary": summary,
+        "detail": detail,
+        "applies": false,
+        "approve_with": approve_with,
+    })
+}
+
+/// The runner-setup proposal from a `hostrunner::check` answer: what it would register, the
+/// config.sh arguments (with a placeholder token: no token is fetched unless a human approves),
+/// and the command that does it for real.
+fn runner_setup_proposal(checked: Value) -> Result<Value, String> {
+    let request: hostrunner::Request = serde_json::from_value(checked["request"].clone())
+        .map_err(|e| format!("The check returned no runner request: {e}"))?;
+    let runners: Vec<Value> = hostrunner::instances(&request)
+        .iter()
+        .map(|i| {
+            json!({
+                "name": i.name,
+                "url": i.url,
+                "configArgs": hostrunner::config_args(i, &request, "<registration-token>"),
+            })
+        })
+        .collect();
+    let errors = checked["errors"].clone();
+    let reasons = checked["reasons"].clone();
+    let subject = if request.scope == "org" {
+        request.org.clone()
+    } else {
+        request.repos.join(", ")
+    };
+    let summary = match errors.as_object().filter(|e| !e.is_empty()) {
+        Some(e) => format!(
+            "Register this machine for {subject}: the check found {} problem(s) to fix first.",
+            e.len()
+        ),
+        None if reasons.as_array().is_some_and(|r| !r.is_empty()) => format!(
+            "Register this machine for {subject}: {} runner(s); a human must accept what it exposes.",
+            runners.len()
+        ),
+        None => format!(
+            "Register this machine for {subject}: {} runner(s), checked and ready for a human to approve.",
+            runners.len()
+        ),
+    };
+    let approve_with = if request.scope == "org" {
+        format!("pitwall host-runner add --org {}", request.org)
+    } else {
+        format!("pitwall host-runner add {}", request.repos.join(" "))
+    };
+    Ok(proposal(
+        "runner_setup",
+        summary,
+        json!({
+            "request": checked["request"],
+            "errors": errors,
+            "reasons": reasons,
+            "runners": runners,
+        }),
+        approve_with,
+    ))
 }
 
 fn send(out: &Arc<Mutex<Box<dyn Write + Send>>>, msg: &Value) {
@@ -420,15 +572,19 @@ mod tests {
     #[test]
     fn every_read_tool_answers_on_the_demo() {
         let mut s = server(true);
-        // fleet_plan needs a file on disk; it has its own test below.
-        for t in TOOLS
-            .iter()
-            .filter(|t| !t.write && !matches!(t.name, "job_log" | "fleet_plan"))
-        {
-            let args = if t.name == "push_eta" {
-                json!({ "repo": "webshop" })
-            } else {
-                json!({})
+        // fleet_plan and propose_fleet_change need a file on disk, and propose_runner_setup
+        // asks GitHub: they have their own tests below.
+        for t in TOOLS.iter().filter(|t| {
+            !t.write
+                && !matches!(
+                    t.name,
+                    "job_log" | "fleet_plan" | "propose_fleet_change" | "propose_runner_setup"
+                )
+        }) {
+            let args = match t.name {
+                "push_eta" => json!({ "repo": "webshop" }),
+                "propose_rightsize" => json!({ "target": "garage" }),
+                _ => json!({}),
             };
             let r = call(&mut s, t.name, args);
             assert_eq!(r["result"]["isError"], false, "{}: {r}", t.name);
@@ -519,6 +675,124 @@ mod tests {
         );
         assert_eq!(r["result"]["isError"], true);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_propose_tools_need_no_allow_write_and_say_they_only_propose() {
+        let s = server(false);
+        let tools = s.list()["tools"].as_array().unwrap().clone();
+        for name in [
+            "propose_fleet_change",
+            "propose_rightsize",
+            "propose_runner_setup",
+        ] {
+            let t = tools
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap_or_else(|| panic!("{name} is not offered read-only"));
+            assert_eq!(t["annotations"]["readOnlyHint"], true, "{name}");
+            assert_eq!(t["annotations"]["destructiveHint"], false, "{name}");
+            assert!(
+                t["description"].as_str().unwrap().contains("Only proposes"),
+                "{name}: {}",
+                t["description"]
+            );
+        }
+    }
+
+    #[test]
+    fn the_fleet_proposal_carries_the_plan_and_an_approval_command() {
+        let mut s = server(false);
+        let dir =
+            std::env::temp_dir().join(format!("pitwall-mcp-propose-fleet-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("fleet.json");
+        let body = r#"{"targets":[{"id":"garage","repos":["acme/api","acme/new"]}]}"#;
+        std::fs::write(&file, body).unwrap();
+        let r = call(
+            &mut s,
+            "propose_fleet_change",
+            json!({ "file": file.display().to_string() }),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let d = &r["result"]["structuredContent"];
+        assert_eq!(d["applies"], false);
+        assert_eq!(d["kind"], "fleet_change");
+        assert!(d["at"].as_i64().unwrap() > 0);
+        assert!(d["summary"].as_str().unwrap().contains("Fleet plan"));
+        assert_eq!(
+            d["approve_with"],
+            format!("pitwall fleet apply {} --yes", file.display())
+        );
+        // The plan document itself, and nothing applied on top of it.
+        assert_eq!(d["detail"]["v"], 1);
+        assert_eq!(d["detail"]["add"], 1);
+        assert!(d["detail"]["applied"].is_null());
+        // The fleet file is untouched: a proposal reads it and writes nothing.
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), body);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_rightsize_proposal_sizes_one_target_and_names_what_a_human_does() {
+        let mut s = server(false);
+        let r = call(&mut s, "propose_rightsize", json!({ "target": "garage" }));
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let d = &r["result"]["structuredContent"];
+        assert_eq!(d["applies"], false);
+        assert_eq!(d["kind"], "rightsize");
+        assert!(d["approve_with"].as_str().unwrap().contains("helm upgrade"));
+        let t = &d["detail"]["targets"][0];
+        assert_eq!(t["id"], "demo");
+        assert_eq!(t["repos"].as_array().unwrap().len(), 3);
+        assert!(t["repos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["yaml"].as_str().unwrap_or("").starts_with("template:")));
+        let r = call(&mut s, "propose_rightsize", json!({ "target": "nope" }));
+        assert_eq!(r["result"]["isError"], true);
+        assert!(r["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("No target"));
+    }
+
+    #[test]
+    fn the_runner_setup_proposal_uses_the_checked_request_and_never_registers() {
+        // What hostrunner::check answers; the builder only reads it, so it can't spawn anything.
+        let checked = json!({
+            "request": { "scope": "repos", "repos": ["acme/app", "acme/api"], "org": "",
+                         "group": "", "labels": ["pitwall-local"], "name": "box",
+                         "watch": ["acme/app", "acme/api"], "acceptPublic": false },
+            "errors": {},
+            "reasons": ["acme/app is public: anyone can open a pull request whose workflow runs on this machine."],
+        });
+        let d = runner_setup_proposal(checked).unwrap();
+        assert_eq!(d["applies"], false);
+        assert_eq!(d["kind"], "runner_setup");
+        assert_eq!(
+            d["approve_with"],
+            "pitwall host-runner add acme/app acme/api"
+        );
+        assert!(d["summary"].as_str().unwrap().contains("2 runner(s)"));
+        assert_eq!(d["detail"]["reasons"].as_array().unwrap().len(), 1);
+        let runners = d["detail"]["runners"].as_array().unwrap();
+        assert_eq!(runners.len(), 2);
+        let args = runners[0]["configArgs"].as_array().unwrap();
+        assert!(args.iter().any(|a| a == "--unattended"));
+        assert!(args.iter().any(|a| a == "https://github.com/acme/app"));
+        // No token is fetched for a proposal: a human's approval does that.
+        assert!(args.iter().any(|a| a == "<registration-token>"));
+        // The org form names the org in the command.
+        let org = json!({
+            "request": { "scope": "org", "repos": [], "org": "acme", "group": "",
+                         "labels": ["pitwall-local"], "name": "box", "watch": ["acme/app"],
+                         "acceptPublic": false },
+            "errors": {}, "reasons": [],
+        });
+        let d = runner_setup_proposal(org).unwrap();
+        assert_eq!(d["approve_with"], "pitwall host-runner add --org acme");
     }
 
     #[test]

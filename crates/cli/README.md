@@ -145,6 +145,9 @@ config isn't the desktop app's, add `"env": { "PITWALL_CONFIG": "/path/to/config
 | `runner_graph` | | Every runner as one stable document (`v`, `at`, `targets`), or one target's (`target`) |
 | `predict` | | The queue now and with more bays: waits, last start and finish, each job's start range (`add_bays`, `target`) |
 | `fleet_plan` | | A fleet file's plan: per target, the repos to add and remove, and the unchanged ones (`file`) |
+| `propose_fleet_change` | | That plan as a proposal to approve (`file`); changes nothing |
+| `propose_rightsize` | | A target's per-repo right-sizing suggestion and its `gha-runner-scale-set` values (`target`); changes nothing |
+| `propose_runner_setup` | | The checked request and config.sh arguments to make this machine a runner (`repos` or `org`); registers nothing |
 | `repos` | | Repos with runners and how they're doing |
 | `pull_requests` | | PRs' runs, with failing jobs and steps |
 | `machine_health` | | The hosts' vitals and nodes' use |
@@ -157,7 +160,10 @@ config isn't the desktop app's, add `"env": { "PITWALL_CONFIG": "/path/to/config
 | `remove_repo` | yes | Take a repo's runners away (`repo`, `target`) |
 
 The five that change something are only offered with `--allow-write`, and are marked
-destructive so the client asks you before each call. Each is checked against the live state
+destructive so the client asks you before each call. The `propose_*` tools are the opposite:
+always offered, read-only, and they never apply anything. Each returns a proposal -
+`{ at, kind, summary, detail, applies: false, approve_with }` - where `detail` is the plan,
+the sizing or the checked request, and `approve_with` is the command a human runs to do it. Each is checked against the live state
 first (the job exists and has finished, the repo is or isn't served there, the target is up),
 and a refusal comes back as a message the model can read. Adding or removing a repo takes a
 few minutes; its steps arrive as progress notifications when the client asks for them.

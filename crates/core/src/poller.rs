@@ -175,8 +175,9 @@ pub struct State {
     pub jobs: BTreeMap<String, Vec<Job>>,
 }
 
-/// A finished job as stored in history.jsonl (only what the run-time estimates need).
+/// A finished job as stored in history.jsonl: what the run-time estimates and right-sizing need.
 #[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
 pub struct HistoryRecord {
     pub id: u64,
     pub repo: String,
@@ -189,6 +190,15 @@ pub struct HistoryRecord {
     pub started: Option<i64>,
     #[serde(default)]
     pub completed: Option<i64>,
+    /// The CPU and memory the runner pod peaked at while the job ran, sampled by the page's
+    /// poller. Records from before that (or from a poller without metrics) have none.
+    #[serde(default)]
+    pub cpu_peak: Option<f64>,
+    #[serde(default)]
+    pub mem_peak: Option<f64>,
+    /// The target it ran on; old records don't say.
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 /// Parse history.jsonl, skipping blank or damaged lines.
