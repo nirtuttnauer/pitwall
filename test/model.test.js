@@ -495,6 +495,7 @@ test("the model summary matches the shared fixture", () => {
       activeRepos: m.activeRepos.length,
       quietRepos: m.quietRepos.map((r) => r.name),
       nodes: m.targets.map((T) => T.nodes.map((n) => [n.name, n.slots, n.busy, !!n.ready])),
+      nodeArch: m.targets.map((T) => T.nodes.map((n) => n.arch ?? null)),
       nodeVitals: m.targets.map((T) =>
         T.nodes.map((n) => (n.vitals ? [n.vitals.hostname ?? null, n.vitals.load, n.vitals.cpus] : null)),
       ),

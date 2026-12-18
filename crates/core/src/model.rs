@@ -1231,6 +1231,18 @@ mod tests {
             })
             .collect();
         assert_eq!(nodes, want_nodes);
+        let arch: Vec<Vec<Option<&str>>> = m
+            .targets
+            .iter()
+            .map(|t| t.nodes.iter().map(|n| n.node.arch.as_deref()).collect())
+            .collect();
+        let want_arch: Vec<Vec<Option<&str>>> = e["nodeArch"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t.as_array().unwrap().iter().map(|a| a.as_str()).collect())
+            .collect();
+        assert_eq!(arch, want_arch);
         let vitals: Vec<Vec<Option<(String, f64, f64)>>> = m
             .targets
             .iter()

@@ -196,7 +196,8 @@
     "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]]],
     "queueRun": [420000],
     "nodeVitals": [[["n1", 1.5, 4], null]],
-    "spansMuted": [false, false, false]
+    "spansMuted": [false, false, false],
+    "nodeArch": [["arm64", "arm64"]]
   },
   "jobs": {
     "acme/web": [
