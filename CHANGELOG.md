@@ -149,6 +149,10 @@ Everything since 0.2.0. The first release published on GitHub.
   a different repo, or the controller's own, is refused with a readable reason.
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.17] - 2026-12-18
+
+- Ask contributors to sign a CLA before their pull request is merged (#57)
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
