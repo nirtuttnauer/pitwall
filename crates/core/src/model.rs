@@ -1366,6 +1366,35 @@ mod tests {
             })
             .collect();
         assert_eq!(pod_usage, want_usage);
+        let where_: Vec<Vec<(String, String)>> = m
+            .targets
+            .iter()
+            .map(|t| {
+                t.target
+                    .pods
+                    .iter()
+                    .map(|p| (p.repo.clone(), p.namespace.clone()))
+                    .collect()
+            })
+            .collect();
+        let want_where: Vec<Vec<(String, String)>> = e["podWhere"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                t.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|p| {
+                        (
+                            p[0].as_str().unwrap().to_string(),
+                            p[1].as_str().unwrap().to_string(),
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(where_, want_where);
         assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
             e["targetSlots"]

@@ -273,7 +273,8 @@
     "targetRequests": [[["acme/web", 1200, 2147483648]], []],
     "targetPods": [[["r-1", "Running", "n1"], ["r-2", "Running", "n2"], ["r-3", "Pending", null]], []],
     "podStarted": [[1796986800000, 1796988600000, 1796989800000], []],
-    "podUsage": [[[900, 1073741824], null, null], []]
+    "podUsage": [[[900, 1073741824], null, null], []],
+    "podWhere": [[["web", "arc-web"], ["web", "arc-web"], ["web", "arc-web"]], []]
   },
   "jobs": {
     "acme/web": [
