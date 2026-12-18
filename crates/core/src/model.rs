@@ -1019,6 +1019,10 @@ mod tests {
             .filter(|b| b.job.is_some() || b.pod.is_some())
             .collect();
         let want_bays = e["bays"].as_array().unwrap();
+        let want_expected = e["bayExpected"].as_array().unwrap();
+        for (b, w) in bays.iter().zip(want_expected) {
+            assert_eq!(b.expected, w.as_f64(), "expected time");
+        }
         assert_eq!(bays.len(), want_bays.len());
         for (b, w) in bays.iter().zip(want_bays) {
             assert_eq!(b.job.as_ref().map(|j| j.job.id), w["job"].as_u64());

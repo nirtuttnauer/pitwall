@@ -480,6 +480,11 @@ test("the model summary matches the shared fixture", () => {
       spans: m.targets.flatMap((T) => T.spans.map((s) => [s.start, s.end, s.job.id])),
       holding: m.targets.flatMap((T) => T.holding.map((s) => [s.start, s.end, s.pod.name, s.repo])),
       laneCounts: m.targets.map((T) => T.lanes.map((l) => l.length)),
+      bayExpected: m.targets.flatMap((T) =>
+        T.nodes.flatMap((n) =>
+          n.bays.filter((b) => b.job || b.pod).map((b) => (Number.isFinite(b.expected) ? b.expected : null)),
+        ),
+      ),
       laneItems: m.targets.map((T) => T.lanes.map((l) => l.map((s) => [s.start, s.end]))),
       activeRepos: m.activeRepos.length,
       metrics: {

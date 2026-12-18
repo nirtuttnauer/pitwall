@@ -176,7 +176,8 @@
         [],
         []
       ]
-    ]
+    ],
+    "bayExpected": [420000, null]
   },
   "jobs": {
     "acme/web": [
