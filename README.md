@@ -406,6 +406,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   builds it into `dist/`
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
 - `pi-livelog.sh` — reads a running job's log from its runner pod, for live logs
+- `pi-repo.sh` — gives a repo runners on a target, or takes them away, from the dashboard
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
 - `.github/workflows/` — `ci.yml` (tests on every push and pull request, and a macOS build on request) and `release.yml`

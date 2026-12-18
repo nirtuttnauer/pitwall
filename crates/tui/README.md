@@ -14,8 +14,8 @@ that lives in the core behind its `poll` feature.
 cargo install --path crates/tui          # from a checkout
 ```
 
-Or download `pitwall-tui-linux-arm64.tar.gz` (Raspberry Pi), `-linux-x86_64` or `-macos-arm64`
-from [Releases](https://github.com/nirtuttnauer/pitwall/releases) and put the binary on your
+Or download `pitwall-tui-linux-arm64.tar.gz` (Raspberry Pi), `-linux-x86_64`, `-macos-arm64` or
+`-windows-x86_64.zip` from [Releases](https://github.com/nirtuttnauer/pitwall/releases) and put the binary on your
 `PATH`. Like the app, it needs `ssh` access to your targets and a signed-in
 [GitHub CLI](https://cli.github.com) (`gh auth login`).
 
