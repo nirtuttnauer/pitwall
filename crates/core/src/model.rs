@@ -123,6 +123,31 @@ pub struct Queued {
     pub starts_high: f64,
 }
 
+/// One queued job's start under a what-if, with the quick-to-slow range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Predict {
+    pub id: u64,
+    pub repo: String,
+    pub name: String,
+    /// Absolute times (ms since the epoch).
+    pub starts_at: f64,
+    pub starts_low: f64,
+    pub starts_high: f64,
+}
+
+/// A target's queue replayed with more bays: each waiting job's start, and the summary
+/// numbers a CLI shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WhatIf {
+    pub waits: Vec<Predict>,
+    /// The median and 90th percentile of each queued job's wait (start - created).
+    pub wait_p50: Option<f64>,
+    pub wait_p90: Option<f64>,
+    /// The latest start, and the latest finish (start + typical run): when the queue is done.
+    pub last_start: Option<f64>,
+    pub last_finish: Option<f64>,
+}
+
 /// A runner pod that has held a bay this long without a job: the runners aren't being
 /// given work.
 pub const STUCK_MS: i64 = 5 * 60_000;
@@ -344,6 +369,70 @@ pub fn take_lane(free_at: &mut [f64], run: f64, now: i64) -> f64 {
     at
 }
 
+/// Play queued jobs over the lanes, oldest first: each takes the lane that frees first and
+/// holds it for its run time at quantile q. Returns (start, run) per job.
+pub fn play_queue(
+    queued: &[&JobView],
+    free_at: &mut [f64],
+    times: &RunTimes,
+    q: f64,
+    now: i64,
+) -> Vec<(f64, f64)> {
+    queued
+        .iter()
+        .map(|j| {
+            let run = times.run(j, q);
+            (take_lane(free_at, run, now), run)
+        })
+        .collect()
+}
+
+/// The queue replayed with `extra_bays` more lanes free at `now` (the target's own bays stay
+/// as they are): each waiting job's start at quick, typical and slow run times, plus the waits
+/// and the time the queue is done. More bays can only make a start earlier.
+pub fn what_if(t: &TargetView, extra_bays: usize, times: &RunTimes, now: i64) -> WhatIf {
+    let queued: Vec<&JobView> = t.queue.iter().map(|q| &q.job).collect();
+    let play = |q: f64| -> Vec<(f64, f64)> {
+        let mut free_at = lanes(t, now, times, q);
+        free_at.resize(free_at.len() + extra_bays, now as f64);
+        play_queue(&queued, &mut free_at, times, q, now)
+    };
+    let (typical, quick, slow) = (play(0.5), play(0.25), play(0.75));
+    let waits: Vec<Predict> = t
+        .queue
+        .iter()
+        .enumerate()
+        .map(|(k, q)| Predict {
+            id: q.job.job.id,
+            repo: q.job.repo_full.clone(),
+            name: q.job.job.name.clone(),
+            starts_at: typical[k].0,
+            starts_low: quick[k].0.min(typical[k].0),
+            starts_high: slow[k].0.max(typical[k].0),
+        })
+        .collect();
+    let mut waited: Vec<f64> = t
+        .queue
+        .iter()
+        .enumerate()
+        .filter_map(|(k, q)| {
+            q.job
+                .job
+                .created_at
+                .map(|c| typical[k].0 - c as f64)
+                .filter(|w| *w >= 0.0)
+        })
+        .collect();
+    waited.sort_by(f64::total_cmp);
+    WhatIf {
+        waits,
+        wait_p50: quantile_sorted(&waited, 0.5),
+        wait_p90: quantile_sorted(&waited, 0.9),
+        last_start: typical.iter().map(|x| x.0).reduce(f64::max),
+        last_finish: typical.iter().map(|x| x.0 + x.1).reduce(f64::max),
+    }
+}
+
 pub fn views(full: &str, jobs: &[Job]) -> Vec<JobView> {
     let repo = full.split('/').nth(1).unwrap_or(full).to_string();
     jobs.iter()
@@ -461,13 +550,7 @@ fn target_view(
         } else {
             bays.iter().map(|b| bay_free_at(b, now, times, q)).collect()
         };
-        queued
-            .iter()
-            .map(|j| {
-                let run = times.run(j, q);
-                (take_lane(&mut free_at, run, now), run)
-            })
-            .collect()
+        play_queue(&queued, &mut free_at, times, q, now)
     };
     let (typical, quick, slow) = (play(0.5), play(0.25), play(0.75));
     let queue: Vec<Queued> = queued
@@ -818,6 +901,139 @@ mod tests {
         assert_eq!(m.active_repos.len(), 3);
         assert!(m.metrics.pass_rate.is_some());
         assert_eq!(m.recent[0].kind, Kind::Running);
+    }
+
+    /// One busy bay and three queued jobs, so the queue has to wait for it.
+    fn busy_state(now: i64) -> State {
+        let cfg = crate::config::Target {
+            id: "t".into(),
+            name: "Pi".into(),
+            source: "ssh".into(),
+            hosts: vec![],
+            repos: vec![],
+            label: "pi-k3s".into(),
+            slots_per_node: Some(1),
+            enabled: true,
+        };
+        let mut t = crate::poller::blank_target(&cfg, None);
+        t.ok = true;
+        t.nodes = vec![Node {
+            name: "n".into(),
+            cpu_m: 4000.0,
+            mem: 0.0,
+            ready: true,
+            control: false,
+            arch: None,
+            schedulable: true,
+            usage: None,
+        }];
+        let job = |id: u64, status: &str, created: i64, started: Option<i64>| Job {
+            id,
+            name: format!("job {id}"),
+            target_id: "t".into(),
+            status: status.into(),
+            created_at: Some(created),
+            started_at: started,
+            ..Job::default()
+        };
+        let mut jobs = std::collections::BTreeMap::new();
+        jobs.insert(
+            "acme/api".to_string(),
+            vec![
+                job(1, "in_progress", now - 10 * 60_000, Some(now - 9 * 60_000)),
+                job(2, "queued", now - 4 * 60_000, None),
+                job(3, "queued", now - 3 * 60_000, None),
+                job(4, "queued", now - 2 * 60_000, None),
+            ],
+        );
+        State {
+            targets: vec![t],
+            jobs,
+            ..State::default()
+        }
+    }
+
+    #[test]
+    fn what_if_replays_the_queue() {
+        let now = 1_796_603_354_000;
+        let state = busy_state(now);
+        let m = build(&state, now, 6 * 3_600_000, &[]);
+        let t = &m.targets[0];
+        assert_eq!(t.queue.len(), 3);
+        let w = what_if(t, 1, &m.times, now);
+        assert_eq!(w.waits.len(), t.queue.len());
+        for (p, q) in w.waits.iter().zip(&t.queue) {
+            assert_eq!(p.id, q.job.job.id);
+            assert_eq!(p.repo, q.job.repo_full);
+            assert_eq!(p.name, q.job.job.name);
+            assert!(p.starts_low <= p.starts_at && p.starts_at <= p.starts_high);
+        }
+        // The busy bay frees in a minute; the extra bay starts the first job now. With two
+        // lanes the three 10-minute jobs start at now, now+1m and now+10m.
+        assert_eq!(w.waits[0].starts_at, now as f64);
+        assert_eq!(w.waits[2].starts_at, (now + 10 * 60_000) as f64);
+        // Waits (start - created): 4m, 4m and 12m.
+        assert_eq!(w.wait_p50, Some(4.0 * 60_000.0));
+        assert_eq!(w.wait_p90, Some(12.0 * 60_000.0));
+        assert_eq!(w.last_start, Some((now + 10 * 60_000) as f64));
+        assert_eq!(w.last_finish, Some((now + 20 * 60_000) as f64));
+    }
+
+    #[test]
+    fn more_bays_never_make_a_start_later() {
+        let now = 1_796_603_354_000;
+        let state = busy_state(now);
+        let m = build(&state, now, 6 * 3_600_000, &[]);
+        let t = &m.targets[0];
+        let mut last = what_if(t, 0, &m.times, now);
+        for extra in 1..=4 {
+            let w = what_if(t, extra, &m.times, now);
+            for (a, b) in last.waits.iter().zip(&w.waits) {
+                assert!(b.starts_at <= a.starts_at, "{extra} bays, job {}", b.id);
+                assert!(b.starts_low <= a.starts_low, "{extra} bays, job {}", b.id);
+                assert!(b.starts_high <= a.starts_high, "{extra} bays, job {}", b.id);
+            }
+            assert!(w.wait_p50 <= last.wait_p50);
+            assert!(w.wait_p90 <= last.wait_p90);
+            assert!(w.last_finish <= last.last_finish);
+            last = w;
+        }
+    }
+
+    #[test]
+    fn no_extra_bays_is_the_queue() {
+        let now = 1_796_603_354_000;
+        let state = crate::demo::state(now);
+        let m = build(&state, now, 6 * 3_600_000, &crate::demo::history(now));
+        for t in &m.targets {
+            let w = what_if(t, 0, &m.times, now);
+            assert_eq!(w.waits.len(), t.queue.len());
+            for (p, q) in w.waits.iter().zip(&t.queue) {
+                assert_eq!(p.id, q.job.job.id);
+                assert!((p.starts_at - q.starts_at).abs() < 1e-9);
+                assert!((p.starts_low - q.starts_low).abs() < 1e-9);
+                assert!((p.starts_high - q.starts_high).abs() < 1e-9);
+            }
+            let mut waited: Vec<f64> = t
+                .queue
+                .iter()
+                .filter_map(|q| q.job.job.created_at.map(|c| q.starts_at - c as f64))
+                .collect();
+            waited.sort_by(f64::total_cmp);
+            assert_eq!(w.wait_p50, quantile_sorted(&waited, 0.5));
+            assert_eq!(w.wait_p90, quantile_sorted(&waited, 0.9));
+            assert_eq!(
+                w.last_start,
+                t.queue.iter().map(|q| q.starts_at).reduce(f64::max)
+            );
+            assert_eq!(
+                w.last_finish,
+                t.queue
+                    .iter()
+                    .map(|q| q.starts_at + q.run_ms)
+                    .reduce(f64::max)
+            );
+        }
     }
 
     #[test]

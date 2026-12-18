@@ -28,6 +28,7 @@ binary on your `PATH`. Like the app, it needs `ssh` access to your targets and a
 | `pitwall jobs [--status S] [--repo R] [--author A] [--limit N]` | Recent jobs, running and queued first. `S` is `all`, `active`, `running`, `queued`, `failed`, `passed` or `cancelled`; `A` is `all`, `human`, `bot` or `agent` (AI coding agents). Each job says who is behind it |
 | `pitwall runners` | Each node's CPU and memory, and its bays: which repo and job, for how long, and how long that job usually takes |
 | `pitwall graph [--target <id>]` | Every runner as one tree: each target (up or down), its nodes, and each bay's job (repo, name, for how long), starting runner pod or free. `--json` is the stable document (`v`, `at`, `targets`) agents query |
+| `pitwall predict [--add-bays N] [--target <id>]` | Each target's queue now, and replayed with `N` more free bays (0..64, default 0): wait p50/p90, when the last job starts and the queue is done, and each waiting job's start range. `--json` is the document (`v`, `at`, `addBays`, `targets`) |
 | `pitwall fleet plan <file>` | Compare a desired-state file (`{"targets":[{"id":"pi","repos":["acme/web"]}]}`) with what each target serves now: the repos to add (`+`) and remove (`-`), and the unchanged ones. Nothing is changed; `--json` is the plan document |
 | `pitwall fleet apply <file>` | Apply that plan: per target the removals first, then the additions, one repo at a time, each checked like `repo add`/`repo remove`. Without `--yes` it only prints the plan; `--json` adds each change's result (`applied`) |
 | `pitwall repos` | The repos with runners: pass rate, typical wait and run time, latest job |
@@ -142,6 +143,7 @@ config isn't the desktop app's, add `"env": { "PITWALL_CONFIG": "/path/to/config
 | `jobs` | | Recent jobs; filter by `status`, `repo`, `limit` |
 | `runners` | | Nodes and their bays |
 | `runner_graph` | | Every runner as one stable document (`v`, `at`, `targets`), or one target's (`target`) |
+| `predict` | | The queue now and with more bays: waits, last start and finish, each job's start range (`add_bays`, `target`) |
 | `fleet_plan` | | A fleet file's plan: per target, the repos to add and remove, and the unchanged ones (`file`) |
 | `repos` | | Repos with runners and how they're doing |
 | `pull_requests` | | PRs' runs, with failing jobs and steps |

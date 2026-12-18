@@ -51,6 +51,10 @@ PLAN
       --brief               one line, for scripts and git hooks
       --install-hook        add a git pre-push hook here that prints that line on each push
                             (it never blocks a push)
+  predict                   Each target's queue now, and with more bays: when every
+                            waiting job starts, and when the queue is done
+      --add-bays <n>        how many more bays to imagine (0..64, default 0)
+      --target <id>         only this target (id or name)
   fleet plan <file>         Compare a desired-state file with your targets: the repos to
                             add and remove on each (nothing is changed)
   fleet apply <file>        Apply that plan: removals first, then additions, one repo at a
@@ -124,6 +128,7 @@ struct Args {
     repo: Option<String>,
     author: Option<String>,
     target: Option<String>,
+    add_bays: Option<usize>,
     limit: Option<usize>,
     lines: Option<usize>,
     org: Option<String>,
@@ -161,6 +166,7 @@ fn parse_args(raw: impl Iterator<Item = String>) -> Result<Args, String> {
             "--repo" => a.repo = Some(value("--repo")?),
             "--author" => a.author = Some(value("--author")?),
             "--target" => a.target = Some(value("--target")?),
+            "--add-bays" => a.add_bays = Some(number("--add-bays", value("--add-bays")?)?),
             "--limit" => a.limit = Some(number("--limit", value("--limit")?)?),
             "--lines" => a.lines = Some(number("--lines", value("--lines")?)?),
             "--org" => a.org = Some(value("--org")?),
@@ -312,6 +318,14 @@ fn run(args: Args) -> Result<(), String> {
         "graph" => (
             ops::graph(&p.snapshot(), args.target.as_deref())?,
             text::graph,
+        ),
+        "predict" => (
+            ops::predict(
+                &p.snapshot(),
+                args.add_bays.unwrap_or(0),
+                args.target.as_deref(),
+            )?,
+            text::predict,
         ),
         "repos" => (ops::repos(&p.snapshot()), text::repos),
         "prs" => (ops::prs(&p.snapshot()), text::prs),

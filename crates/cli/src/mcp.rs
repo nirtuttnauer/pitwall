@@ -17,7 +17,8 @@ const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-
 const INSTRUCTIONS: &str = "Pitwall watches self-hosted GitHub Actions runners on Kubernetes \
 (Actions Runner Controller): each target's nodes and runner bays, the job queue with start \
 estimates, recent jobs, pull requests' runs and the hosts' health. Start with `status`. \
-`push_eta` predicts how long a push would wait and run. Job ids \
+`push_eta` predicts how long a push would wait and run; `predict` replays each target's \
+queue with more bays. Job ids \
 and run ids come from `jobs`, `queue` and `pull_requests`. Times are UTC; durations are seconds.";
 
 struct Tool {
@@ -50,6 +51,13 @@ fn eta_args() -> Value {
 }
 fn graph_args() -> Value {
     json!({ "type": "object", "properties": {
+        "target": { "type": "string", "description": "Only this target: its id or name (from `status`)." },
+    }, "additionalProperties": false })
+}
+fn predict_args() -> Value {
+    json!({ "type": "object", "properties": {
+        "add_bays": { "type": "integer", "minimum": 0, "maximum": ops::MAX_ADD_BAYS, "default": 0,
+                      "description": "Imagine this many more free bays on each target." },
         "target": { "type": "string", "description": "Only this target: its id or name (from `status`)." },
     }, "additionalProperties": false })
 }
@@ -93,6 +101,8 @@ const TOOLS: &[Tool] = &[
         description: "Each target's nodes with CPU and memory use, and their runner bays: which are busy, with which repo and job, for how long, and how long that job usually takes." },
     Tool { name: "runner_graph", title: "Runner graph", write: false, schema: graph_args,
         description: "One graph of every runner Pitwall knows about: each target (up or down, with its error), its nodes and bays, and on each bay the job it runs (id, repo, name, branch, status, start) or the runner pod starting, or nothing (free). A stable document (v, at, targets) for agents; `target` limits it to one target." },
+    Tool { name: "predict", title: "Predict the queue", write: false, schema: predict_args,
+        description: "Each target's waiting jobs now, and replayed with more free bays (add_bays): per target the wait p50/p90, when the last job starts and the queue is done, and each job's start range with a quick-to-slow spread. Answers \"if I add 2 runners, what happens to the wait?\"." },
     Tool { name: "fleet_plan", title: "Plan a fleet file", write: false, schema: fleet_args,
         description: "Compare a desired-state fleet file (each target's repos) with what the targets serve now: per target the repos to add and to remove, and the ones already there. Read-only; nothing is applied." },
     Tool { name: "repos", title: "Repos with runners", write: false, schema: no_args,
@@ -277,6 +287,13 @@ impl Server {
             }
             "runners" => return Ok(ops::runners(&p.snapshot())),
             "runner_graph" => return ops::graph(&p.snapshot(), args["target"].as_str()),
+            "predict" => {
+                return ops::predict(
+                    &p.snapshot(),
+                    args["add_bays"].as_u64().unwrap_or(0) as usize,
+                    args["target"].as_str(),
+                )
+            }
             "fleet_plan" => {
                 let file = args["file"].as_str().ok_or("file is required.")?;
                 return p.fleet_plan(std::path::Path::new(file));
@@ -449,6 +466,27 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("nope"));
+    }
+
+    #[test]
+    fn the_predict_tool_plans_more_bays() {
+        let mut s = server(false);
+        let r = call(
+            &mut s,
+            "predict",
+            json!({ "add_bays": 2, "target": "garage" }),
+        );
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let d = &r["result"]["structuredContent"];
+        assert_eq!(d["v"], 1);
+        assert_eq!(d["addBays"], 2);
+        assert_eq!(d["targets"].as_array().unwrap().len(), 1);
+        assert_eq!(d["targets"][0]["id"], "demo");
+        assert!(d["targets"][0]["current"]["waitP50Seconds"].is_number());
+        let r = call(&mut s, "predict", json!({ "target": "nope" }));
+        assert_eq!(r["result"]["isError"], true);
+        let r = call(&mut s, "predict", json!({ "add_bays": 65 }));
+        assert_eq!(r["result"]["isError"], true);
     }
 
     #[test]

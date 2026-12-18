@@ -271,6 +271,30 @@ fn reads_the_cluster_and_github() {
     assert!(!unknown.status.success());
     assert!(String::from_utf8_lossy(&unknown.stderr).contains("No target"));
 
+    let predict = f.json(&["predict", "--add-bays", "2"]);
+    assert_eq!(predict["v"], 1);
+    assert_eq!(predict["addBays"], 2);
+    assert_eq!(predict["targets"][0]["id"], "pi");
+    assert_eq!(predict["targets"][0]["queued"], 1);
+    assert!(predict["targets"][0]["current"]["waitP50Seconds"].is_number());
+    assert!(predict["targets"][0]["whatIf"]["lastFinishSeconds"].is_number());
+    assert!(predict["targets"][0]["jobs"][0]["startsInSeconds"]["typical"].is_number());
+    assert_eq!(
+        f.json(&["predict", "--target", "Pi"])["targets"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let unknown = f.run(&["predict", "--target", "nope"]);
+    assert!(!unknown.status.success());
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("No target"));
+    let too_many = f.run(&["predict", "--add-bays", "65"]);
+    assert!(!too_many.status.success());
+    assert!(String::from_utf8_lossy(&too_many.stderr).contains("0 to 64"));
+    let predict_text = String::from_utf8(f.run(&["predict"]).stdout).unwrap();
+    assert!(predict_text.contains("Pi ·"), "{predict_text}");
+
     // A fleet file: what the target should serve, against what it does.
     let fleet = f.dir.join("fleet.json");
     std::fs::write(
@@ -453,16 +477,18 @@ fn mcp_server_reads_and_with_permission_writes() {
             call(2, "status", json!({})),
             call(3, "jobs", json!({ "status": "failed" })),
             call(4, "rerun_job", json!({ "job_id": 1001 })),
+            call(5, "predict", json!({ "add_bays": 1 })),
         ],
     );
     assert_eq!(r[0]["result"]["serverInfo"]["name"], "pitwall");
-    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 11);
+    assert_eq!(r[1]["result"]["tools"].as_array().unwrap().len(), 12);
     assert_eq!(
         r[2]["result"]["structuredContent"]["targets"][0]["ok"],
         true
     );
     assert_eq!(r[3]["result"]["structuredContent"]["jobs"][0]["id"], 1001);
     assert_eq!(r[4]["error"]["code"], -32602, "read-only by default");
+    assert_eq!(r[5]["result"]["structuredContent"]["addBays"], 1);
     assert_eq!(f.posts(), "");
 
     let r = mcp(
@@ -476,7 +502,7 @@ fn mcp_server_reads_and_with_permission_writes() {
         ],
     );
     let by_id = |id: u64| r.iter().find(|m| m["id"] == id).unwrap().clone();
-    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 16);
+    assert_eq!(by_id(1)["result"]["tools"].as_array().unwrap().len(), 17);
     assert_eq!(by_id(2)["result"]["isError"], false, "{}", by_id(2));
     assert_eq!(f.posts(), "POST repos/acme/app/actions/jobs/1001/rerun\n");
     assert_eq!(by_id(3)["result"]["isError"], false, "{}", by_id(3));

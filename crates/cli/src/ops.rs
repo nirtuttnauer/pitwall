@@ -506,11 +506,12 @@ pub fn runners(s: &Snapshot) -> Value {
     json!({ "targets": targets })
 }
 
-/// One graph of every runner Pitwall knows about, across all its sources (ARC over SSH, plain
-/// GitHub runners, this machine): each target, its nodes and their bays, and the job or runner
-/// pod on each bay. `target` limits it to one (by id or name); an unknown one is an error
-/// listing what there is.
-pub fn graph(s: &Snapshot, target: Option<&str>) -> Result<Value, String> {
+/// The target views a command answers about: all, or the one named by id or name. An unknown
+/// one is an error listing what there is.
+fn pick_targets<'a>(
+    s: &'a Snapshot,
+    target: Option<&str>,
+) -> Result<Vec<&'a model::TargetView>, String> {
     let views: Vec<&model::TargetView> = match target {
         None => s.model.targets.iter().collect(),
         Some(t) => s
@@ -537,8 +538,87 @@ pub fn graph(s: &Snapshot, target: Option<&str>) -> Result<Value, String> {
             }
         ));
     }
-    let targets: Vec<Value> = views.into_iter().map(graph_target).collect();
+    Ok(views)
+}
+
+/// One graph of every runner Pitwall knows about, across all its sources (ARC over SSH, plain
+/// GitHub runners, this machine): each target, its nodes and their bays, and the job or runner
+/// pod on each bay. `target` limits it to one (by id or name); an unknown one is an error
+/// listing what there is.
+pub fn graph(s: &Snapshot, target: Option<&str>) -> Result<Value, String> {
+    let targets: Vec<Value> = pick_targets(s, target)?
+        .into_iter()
+        .map(graph_target)
+        .collect();
     Ok(json!({ "v": 1, "at": s.now, "targets": targets }))
+}
+
+/// The most extra bays a what-if takes.
+pub const MAX_ADD_BAYS: usize = 64;
+
+/// Each target's queue now, and replayed with `add_bays` more free bays: per target the wait
+/// p50/p90, when the last job starts and the queue is done, and each waiting job's start
+/// range in both cases. `target` limits it to one (by id or name); an unknown one is an error
+/// listing what there is.
+pub fn predict(s: &Snapshot, add_bays: usize, target: Option<&str>) -> Result<Value, String> {
+    if add_bays > MAX_ADD_BAYS {
+        return Err(format!(
+            "--add-bays takes 0 to {MAX_ADD_BAYS} bays, not {add_bays}."
+        ));
+    }
+    let times = &s.model.times;
+    let now = |x: Option<f64>| x.map(|t| (t - s.now as f64).max(0.0));
+    let summary = |w: &model::WhatIf| {
+        json!({
+            "waitP50Seconds": secs(w.wait_p50),
+            "waitP90Seconds": secs(w.wait_p90),
+            "lastStartSeconds": secs(now(w.last_start)),
+            "lastFinishSeconds": secs(now(w.last_finish)),
+        })
+    };
+    let targets: Vec<Value> = pick_targets(s, target)?
+        .into_iter()
+        .map(|t| {
+            let current = model::what_if(t, 0, times, s.now);
+            let more = model::what_if(t, add_bays, times, s.now);
+            let jobs: Vec<Value> = current
+                .waits
+                .iter()
+                .zip(&more.waits)
+                .map(|(a, b)| {
+                    let range = |p: &model::Predict| {
+                        from_now(
+                            Range {
+                                mid: p.starts_at,
+                                low: p.starts_low,
+                                high: p.starts_high,
+                            },
+                            s.now,
+                        )
+                    };
+                    json!({
+                        "id": a.id,
+                        "repo": a.repo,
+                        "name": a.name,
+                        "startsInSeconds": range(a),
+                        "whatIfStartsInSeconds": range(b),
+                    })
+                })
+                .collect();
+            json!({
+                "id": t.target.id,
+                "name": t.target.name,
+                "ok": t.target.ok,
+                "error": t.target.error,
+                "slots": t.slots,
+                "queued": t.queue.len(),
+                "current": summary(&current),
+                "whatIf": summary(&more),
+                "jobs": jobs,
+            })
+        })
+        .collect();
+    Ok(json!({ "v": 1, "at": iso(s.now), "addBays": add_bays, "targets": targets }))
 }
 
 /// One target of the runner graph.
@@ -1534,6 +1614,94 @@ mod tests {
         );
         let e = graph(&s, Some("nope")).unwrap_err();
         assert!(e.contains("nope") && e.contains("demo (garage)"), "{e}");
+    }
+
+    #[test]
+    fn the_demo_predicts_the_queue_with_more_bays() {
+        let mut p = Pitwall::demo();
+        let s = p.snapshot();
+        let doc = predict(&s, 2, None).unwrap();
+        let mut want = keys(&doc);
+        want.sort_unstable();
+        assert_eq!(want, ["addBays", "at", "targets", "v"]);
+        assert_eq!(doc["v"], 1);
+        assert!(doc["at"].is_string());
+        assert_eq!(doc["addBays"], 2);
+        let ts = doc["targets"].as_array().unwrap();
+        assert_eq!(ts.len(), s.model.targets.len());
+        let t = &ts[0];
+        let tv = &s.model.targets[0];
+        assert_eq!(t["id"], "demo");
+        assert_eq!(t["name"], "garage");
+        assert_eq!(t["ok"], true);
+        assert!(t["error"].is_null());
+        assert_eq!(t["slots"], tv.slots as u64);
+        assert_eq!(t["queued"], tv.queue.len() as u64);
+        let mut want = keys(t);
+        want.sort_unstable();
+        assert_eq!(
+            want,
+            ["current", "error", "id", "jobs", "name", "ok", "queued", "slots", "whatIf"]
+        );
+        for summary in ["current", "whatIf"] {
+            let mut want = keys(&t[summary]);
+            want.sort_unstable();
+            assert_eq!(
+                want,
+                [
+                    "lastFinishSeconds",
+                    "lastStartSeconds",
+                    "waitP50Seconds",
+                    "waitP90Seconds"
+                ]
+            );
+        }
+        let jobs = t["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), tv.queue.len());
+        for (j, q) in jobs.iter().zip(&tv.queue) {
+            assert_eq!(j["id"], q.job.job.id);
+            assert_eq!(j["repo"], q.job.repo_full);
+            assert_eq!(j["name"], q.job.job.name);
+            for key in ["startsInSeconds", "whatIfStartsInSeconds"] {
+                let r = &j[key];
+                let (low, mid, high) = (
+                    r["low"].as_f64().unwrap(),
+                    r["typical"].as_f64().unwrap(),
+                    r["high"].as_f64().unwrap(),
+                );
+                assert!(low <= mid && mid <= high, "{key}: {r}");
+            }
+            assert!(
+                j["whatIfStartsInSeconds"]["typical"].as_f64().unwrap()
+                    <= j["startsInSeconds"]["typical"].as_f64().unwrap()
+            );
+        }
+        // One target by id or name; an unknown one says what there is.
+        for name in ["demo", "garage"] {
+            let one = predict(&s, 0, Some(name)).unwrap();
+            assert_eq!(one["targets"].as_array().unwrap().len(), 1);
+        }
+        let e = predict(&s, 0, Some("nope")).unwrap_err();
+        assert!(e.contains("nope") && e.contains("demo (garage)"), "{e}");
+        let e = predict(&s, 65, None).unwrap_err();
+        assert!(e.contains("0 to 64"), "{e}");
+        // More bays never make a wait longer.
+        let none = predict(&s, 0, None).unwrap();
+        for extra in [1, 4, 64] {
+            let more = predict(&s, extra, None).unwrap();
+            let a = &none["targets"][0]["current"];
+            let b = &more["targets"][0]["whatIf"];
+            for k in [
+                "waitP50Seconds",
+                "waitP90Seconds",
+                "lastStartSeconds",
+                "lastFinishSeconds",
+            ] {
+                if let (Some(x), Some(y)) = (a[k].as_f64(), b[k].as_f64()) {
+                    assert!(y <= x + 1.0, "{extra} bays: {k} {y} vs {x}");
+                }
+            }
+        }
     }
 
     #[test]

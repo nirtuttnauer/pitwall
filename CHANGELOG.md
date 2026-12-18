@@ -14,6 +14,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **Predict the queue with more bays.** `pitwall predict [--add-bays N] [--target <id>]`
+  replays each target's queue with `N` extra free bays (0..64) and shows the waits before and
+  after: wait p50/p90, when the last job starts and the queue is done, and a line per waiting
+  job with its quick-to-slow start range. `--json` is `{ v: 1, at, addBays, targets }`, also
+  as the MCP `predict` tool.
 - **The runner graph.** `pitwall graph` shows every runner Pitwall knows about as one tree -
   each target (up or down), its nodes, and each bay's job (repo, name, how long), starting
   runner pod or free - across ARC over SSH, plain GitHub runners and this machine.

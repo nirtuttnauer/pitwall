@@ -243,6 +243,89 @@ pub fn eta_brief(v: &Value) -> String {
     format!("pitwall: {}\n", s(&v["summary"]))
 }
 
+/// The queue now and with more bays: per target the waits, when the last job starts and the
+/// queue is done, and each waiting job's start range.
+pub fn predict(v: &Value) -> String {
+    let add = n(&v["addBays"]);
+    let mut out = String::new();
+    for t in v["targets"].as_array().into_iter().flatten() {
+        let state = if t["ok"] == true {
+            format!("{} bays · {} queued", n(&t["slots"]), n(&t["queued"]))
+        } else {
+            format!("DOWN · {} · {} queued", s(&t["error"]), n(&t["queued"]))
+        };
+        let _ = writeln!(out, "{} · {state}", s(&t["name"]));
+        let _ = writeln!(out, "  {:<9} {}", "now", predict_summary(&t["current"]));
+        let _ = writeln!(
+            out,
+            "  {:<9} {}",
+            bay_label(add),
+            predict_summary(&t["whatIf"])
+        );
+        let jobs = t["jobs"].as_array().cloned().unwrap_or_default();
+        if jobs.is_empty() {
+            let _ = writeln!(out, "  Nothing waiting for a runner.");
+            continue;
+        }
+        let mut rows = vec![vec![
+            "  JOB".into(),
+            "REPO".into(),
+            "NAME".into(),
+            "STARTS".into(),
+            bay_label(add).to_uppercase(),
+        ]];
+        for j in &jobs {
+            rows.push(vec![
+                n(&j["id"]).to_string(),
+                s(&j["repo"]).into(),
+                s(&j["name"]).into(),
+                range_text(&j["startsInSeconds"]),
+                range_text(&j["whatIfStartsInSeconds"]),
+            ]);
+        }
+        out.push_str(&table(&rows));
+    }
+    out
+}
+
+/// "+2 bays" or "+1 bay".
+fn bay_label(bays: u64) -> String {
+    format!("+{bays} bay{}", if bays == 1 { "" } else { "s" })
+}
+
+/// One line of queue numbers: the waits and when the queue ends.
+fn predict_summary(w: &Value) -> String {
+    if w["waitP50Seconds"].is_null() && w["lastStartSeconds"].is_null() {
+        return "nothing queued".into();
+    }
+    format!(
+        "wait p50 {} · p90 {} · last start {} · last finish {}",
+        d(&w["waitP50Seconds"]),
+        d(&w["waitP90Seconds"]),
+        at_text(&w["lastStartSeconds"]),
+        at_text(&w["lastFinishSeconds"]),
+    )
+}
+
+/// "now", "in 4m 05s", or — when there is nothing.
+fn at_text(v: &Value) -> String {
+    match v.as_f64() {
+        Some(x) if x < 1.0 => "now".into(),
+        Some(_) => format!("in {}", d(v)),
+        None => "—".into(),
+    }
+}
+
+/// "now", "in ~4m", or "in ~4m (2m–9m)" for a { typical, low, high } range.
+fn range_text(r: &Value) -> String {
+    let x = approx_range(r);
+    if x == "now" {
+        x
+    } else {
+        format!("in {x}")
+    }
+}
+
 pub fn jobs(v: &Value) -> String {
     let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
     if jobs.is_empty() {
@@ -679,6 +762,11 @@ mod tests {
         assert!(g.contains("garage-pi · ready"), "{g}");
         assert!(g.contains("· free"), "{g}");
         assert!(g.contains('▪'), "{g}");
+        let pr = predict(&ops::predict(&snap, 2, None).unwrap());
+        assert!(pr.contains("garage · 9 bays · 3 queued"), "{pr}");
+        assert!(pr.contains("wait p50"), "{pr}");
+        assert!(pr.contains("+2 bays"), "{pr}");
+        assert!(pr.contains("+2 BAYS"), "{pr}");
         assert!(repos(&ops::repos(&snap)).contains("acme/webshop"));
         assert!(health(&ops::health(&snap)).contains("CPUs"));
         let _ = prs(&ops::prs(&snap));
