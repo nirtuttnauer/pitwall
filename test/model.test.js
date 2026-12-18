@@ -466,6 +466,8 @@ test("the model summary matches the shared fixture", () => {
       busy: m.metrics.busy,
       targetSlots: m.targets.map((T) => T.slots),
       targetRunning: m.targets.map((T) => T.runningCount),
+      targetQueue: m.targets.map((T) => T.queue.length),
+      staleJobs: m.stale.jobs,
       activeRepos: m.activeRepos.length,
       metrics: {
         jobs: m.metrics.jobs,

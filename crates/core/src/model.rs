@@ -827,6 +827,16 @@ mod tests {
             vec![e["targetRunning"][0].as_u64().unwrap() as usize]
         );
         assert_eq!(m.active_repos.len(), want("activeRepos"));
+        assert_eq!(m.stale_jobs, want("staleJobs"));
+        assert_eq!(
+            m.targets.iter().map(|t| t.queue.len()).collect::<Vec<_>>(),
+            e["targetQueue"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap() as usize)
+                .collect::<Vec<_>>()
+        );
         assert_eq!(
             m.metrics.jobs,
             e["metrics"]["jobs"].as_u64().unwrap() as usize

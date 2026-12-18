@@ -141,7 +141,9 @@
         "runP50": 420000,
         "waitP50": 60000
       }
-    ]
+    ],
+    "targetQueue": [1],
+    "staleJobs": 1
   },
   "jobs": {
     "acme/web": [
