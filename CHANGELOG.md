@@ -76,6 +76,16 @@ Everything since 0.2.0. The first release published on GitHub.
   fills the actor and author login with its `bot` flag: a GitLab job now shows the person,
   bot or agent behind it (a `claude/...` branch still names Claude). Without them nothing
   changes: the title is the ref and the author comes from the ref alone.
+- **GitLab runner queues.** After listing a target's projects', group's and instance's runners
+  (each once by id), Pitwall asks at most 20 online ones what they are executing, from
+  `GET /api/v4/runners/{id}/jobs?status=running&per_page=100` with the same `GITLAB_TOKEN` and
+  host. Their jobs map like project jobs, with the runner's description (or `runner-<id>`) as
+  the machine, `in_progress` as the status (it is running), no conclusion, and the target's
+  label and id; pipeline, stage, ref, merge-request PR, commit/user details, times and URL are
+  kept. They join the projects' jobs and are listed once (a project's copy first). A failing
+  runner is named `runner <id>` in the warning and keeps the others, and a 401/403 says to
+  check `GITLAB_TOKEN`. An instance-only target now shows its runners' jobs too, and GitLab
+  repos still never reach GitHub's API.
 - **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
   same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts
   bay-hours: each job that both started and finished holds a bay for

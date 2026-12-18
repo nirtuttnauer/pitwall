@@ -21,6 +21,10 @@ import { buildModel } from "./model.js";
 // A group's project list comes one API page at a time; read at most this many projects' jobs.
 const MAX_GROUP_PROJECTS = 50;
 
+// What each online runner is executing is one API call per runner: ask at most this many,
+// so a big fleet stays bounded.
+const MAX_ONLINE_RUNNERS = 20;
+
 // ---------- Types ----------
 
 /**
@@ -629,6 +633,8 @@ export function createPoller({
   const cache = { ...repoCache }; // targetId -> repos, so GitHub can start before the first SSH returns
   /** @type {Map<string, Job[]>} */
   const glJobs = new Map(); // GitLab project "group/name" -> its jobs, merged into state.jobs
+  /** @type {Map<string, Set<number>>} */
+  const glRunnerIds = new Map(); // targetId -> the ids of the running jobs its runners reported, rebuilt each pass
   /** @type {Map<string, Set<string>>} */
   const glGroupProjects = new Map(); // targetId -> its group's projects from the last good list, kept when a call fails
   /** @type {Map<string, RunnerUsage>} */
@@ -845,6 +851,13 @@ export function createPoller({
   // ---------- GitLab runners and jobs ----------
 
   /**
+   * A GitLab runner's name: its description, or runner-<id> when it has none.
+   * @param {any} r
+   * @returns {string}
+   */
+  const runnerName = (r) => String(r.description ?? "").trim() || `runner-${r.id}`;
+
+  /**
    * A GitLab job as the poller's Job. When the answer carries them, the commit fills the
    * title, sha and the author's message, and the user fills the actor and the author's
    * login; without them the title is the ref and the author comes from the ref alone.
@@ -878,7 +891,7 @@ export function createPoller({
     // A merge request pipeline runs on refs/merge-requests/<n>/head (or /merge).
     const mr = /^refs\/merge-requests\/(\d+)\/(?:head|merge)$/.exec(ref);
     const runner = j.runner;
-    const runnerName = runner
+    const runnerLabel = runner
       ? String(runner.description ?? "").trim() || (runner.id != null ? `runner-${runner.id}` : null)
       : null;
     return {
@@ -907,11 +920,14 @@ export function createPoller({
       createdAt: j.created_at ?? null,
       startedAt: j.started_at ?? null,
       completedAt: j.finished_at ?? null,
-      runner: runnerName,
+      runner: runnerLabel,
       url: String(j.web_url ?? ""),
       steps: [],
     };
   };
+
+  /** @param {Job} j @returns {number} */
+  const jobAt = (j) => (j.createdAt ? Date.parse(j.createdAt) : -Infinity);
 
   /**
    * GitLab's jobs, once each, newest first.
@@ -929,9 +945,7 @@ export function createPoller({
       seen.add(j.id);
       out.push(gitlabJob(j, t));
     }
-    /** @param {Job} j @returns {number} */
-    const at = (j) => (j.createdAt ? Date.parse(j.createdAt) : -Infinity);
-    return out.sort((a, b) => at(b) - at(a));
+    return out.sort((a, b) => jobAt(b) - jobAt(a));
   };
 
   /**
@@ -1015,9 +1029,22 @@ export function createPoller({
         });
         return;
       }
+      // Last pass's runner jobs are rebuilt below: take them out first, so one that finished
+      // doesn't linger (a project's own copy of the same job comes back with its list).
+      const old = glRunnerIds.get(t.id);
+      if (old?.size) {
+        for (const [key, list] of glJobs) {
+          const kept = list.filter((j) => !old.has(j.id));
+          if (kept.length) glJobs.set(key, kept);
+          else glJobs.delete(key);
+        }
+      }
+      /** @type {Set<number>} */
+      const runnerIds = new Set();
+      glRunnerIds.set(t.id, runnerIds);
       const nodes = [...byId.values()]
         .map((r) => ({
-          name: String(r.description ?? "").trim() || `runner-${r.id}`,
+          name: runnerName(r),
           cpuM: NaN,
           mem: NaN,
           ready: r.online === true || r.status === "online",
@@ -1085,10 +1112,53 @@ export function createPoller({
           if (prev) jobs.set(full, prev);
         }
       });
+      // What each online runner is executing, at most MAX_ONLINE_RUNNERS of them, one call
+      // each. Their jobs join the projects', each id once (a project's copy comes first),
+      // under the job's project when GitLab names one and the runner otherwise.
+      /** @type {Set<unknown>} */
+      const seen = new Set([...jobs.values()].flat().map((j) => j.id));
+      const online = [...byId.entries()]
+        .filter(([, r]) => r.online === true || r.status === "online")
+        .sort((a, b) => runnerName(a[1]).localeCompare(runnerName(b[1]), undefined, { numeric: true }))
+        .slice(0, MAX_ONLINE_RUNNERS);
+      await limit(online, 3, async ([id, r]) => {
+        try {
+          const res = await ask(`${host}/api/v4/runners/${id}/jobs?status=running&per_page=100`);
+          if (res.status === 401 || res.status === 403)
+            throw new Error(`GitLab ${res.status} on runner ${id}: check GITLAB_TOKEN.`);
+          if (!res.ok) throw new Error(`GitLab ${res.status} on runner ${id}`);
+          const list = await res.json();
+          const name = runnerName(r);
+          for (const raw of Array.isArray(list) ? list : []) {
+            if (raw?.id == null || seen.has(raw.id)) continue;
+            seen.add(raw.id);
+            const j = gitlabJob(raw, t);
+            j.runner = name; // the job may not name its runner
+            j.status = "in_progress"; // it is running now
+            j.conclusion = null;
+            j.label = t.label;
+            j.targetId = t.id;
+            const key = String(raw.project?.path_with_namespace ?? "").trim() || `runner/${name}`;
+            const prev = jobs.get(key) ?? [];
+            prev.push(j);
+            jobs.set(
+              key,
+              prev.sort((a, b) => jobAt(b) - jobAt(a)),
+            );
+            runnerIds.add(j.id);
+          }
+        } catch (e) {
+          failed.push({
+            name: `runner ${id}`,
+            error: String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e),
+          });
+        }
+      });
       // Forget projects no GitLab target serves any more; take the fresh lists.
       const gitlabTargets = state.targets.filter((x) => x.source === "gitlab");
       for (const id of [...glGroupProjects.keys()])
         if (!gitlabTargets.some((x) => x.id === id)) glGroupProjects.delete(id);
+      for (const id of [...glRunnerIds.keys()]) if (!gitlabTargets.some((x) => x.id === id)) glRunnerIds.delete(id);
       const served = new Set(gitlabTargets.flatMap((x) => x.repos.map((r) => `${r.owner}/${r.name}`)));
       for (const list of glGroupProjects.values()) for (const full of list) served.add(full);
       for (const key of [...glJobs.keys()]) if (!served.has(key)) glJobs.delete(key);

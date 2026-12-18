@@ -1,9 +1,10 @@
 # GitLab instance, group and project runners and jobs
 
 Pitwall can watch GitLab projects, groups and whole instances as well as GitHub runners. A
-GitLab target is **read-only**: Pitwall reads its **runners** and its projects' **jobs** (from
-the repos, and from a group's projects). Each runner is shown as a node with one bay, because a
-runner runs one job at a time, and the projects' jobs fill the queue and those bays.
+GitLab target is **read-only**: Pitwall reads its **runners**, its projects' **jobs** (from the
+repos, and from a group's projects) and what each online runner is executing. Each runner is
+shown as a node with one bay, because a runner runs one job at a time, and the jobs fill the
+queue and those bays.
 
 ## Set it up
 
@@ -20,15 +21,16 @@ In **Settings**, add a target and pick **GitLab**:
 | Bays | Leave empty: one per runner GitLab lists |
 
 At least one of **Repos**, **Group** and **Instance runners** is needed. A group also reads
-its projects' jobs (up to 50 projects, newest activity first); an instance alone gives runners
-but no jobs, so list a repo or a group too if you want a queue.
+its projects' jobs (up to 50 projects, newest activity first); an instance alone has no project
+queue, but its online runners still show the jobs they are running, so list a repo or a group
+too if you want the waiting queue.
 
 Pitwall needs a GitLab token in `GITLAB_TOKEN` with access to each project's and group's
-runners, the instance's runners and the projects' jobs (a personal, group or project access
-token that can read them). Listing runners instance-wide may need an admin token; whatever the
-token can see is what is shown. In the browser version the token is read from the server's
-environment; the terminal UI and CLI read it from theirs. Without one, the target says so
-instead of guessing.
+runners, the instance's runners, the projects' jobs and the listed runners' jobs (a personal,
+group or project access token that can read them). Listing runners instance-wide may need an
+admin token; whatever the token can see is what is shown. In the browser version the token is
+read from the server's environment; the terminal UI and CLI read it from theirs. Without one,
+the target says so instead of guessing.
 
 In `config.json` the same target reads:
 
@@ -70,17 +72,25 @@ path; it is checked before it reaches a URL or a shell.
   is the person or bot who started the job, or the agent a `claude/...`-style branch or a
   commit trailer names. Without them the title is the ref and the author comes from the ref
   alone (no login).
+- **What the runners are running**, from
+  `GET /api/v4/runners/{id}/jobs?status=running&per_page=100`: for at most **20 online
+  runners** (offline ones are not asked), each runner's running jobs. They map like project
+  jobs, except that the runner's description (or `runner-<id>`) is the machine, the status is
+  `in_progress` (it is running) with no conclusion, and the job carries the target's label and
+  id. A job is listed once: a project's copy comes first if both list it.
 - **A group's projects**, from
   `GET /api/v4/groups/{group}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true`:
   subgroups included, archived ones left out, newest activity first. Their jobs are read
   like a repo's, from at most **50 projects** (the first API page of 100 is looked at), so a
   huge group stays bounded. A project listed both in `repos` and by the group is read once.
-- **An instance has no jobs here.** Its runners are listed, but jobs come from projects: an
-  instance-only target has runners and an empty queue. It asks GitHub for nothing.
-- **One failing instance, project or group keeps the others.** Its runners or jobs are missing
-  and the target names it (`instance`, `group ...` or `group/project`) in a warning; the rest
-  still update, and a failed project or group keeps its last good jobs. A 401 or 403 says to
-  check `GITLAB_TOKEN`, and when every runner source fails the target is an error.
+- **An instance has no project queue**, but its online runners' running jobs show as above:
+  an instance-only target has its runners and whatever they are running. It asks GitHub for
+  nothing.
+- **One failing instance, project, group or runner keeps the others.** Its runners or jobs are
+  missing and the target names it (`instance`, `group ...`, `group/project` or `runner <id>`)
+  in a warning; the rest still update, and a failed project or group keeps its last good jobs.
+  A 401 or 403 says to check `GITLAB_TOKEN`, and when every runner source fails the target is
+  an error.
 - **The page and the terminal UI** show the target like any other: its runner nodes, their
   bays, the queue GitLab's jobs make, and the targets' union of repos.
 

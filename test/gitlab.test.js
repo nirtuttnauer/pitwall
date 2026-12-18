@@ -10,6 +10,7 @@ const runnersPath = (host, full) => `${host}/api/v4/projects/${encodeURIComponen
 const groupRunnersPath = (host, group) => `${host}/api/v4/groups/${encodeURIComponent(group)}/runners?per_page=100`;
 const instanceRunnersPath = (host) => `${host}/api/v4/runners?per_page=100`;
 const jobsPath = (host, full) => `${host}/api/v4/projects/${encodeURIComponent(full)}/jobs?per_page=100`;
+const runnerJobsPath = (host, id) => `${host}/api/v4/runners/${id}/jobs?status=running&per_page=100`;
 const groupProjectsPath = (host, group) =>
   `${host}/api/v4/groups/${encodeURIComponent(group)}/projects?per_page=100&include_subgroups=true&archived=false&order_by=last_activity_at&sort=desc&simple=true`;
 
@@ -86,6 +87,8 @@ test("GitLab project runners become nodes: one bay each, online or not", async (
         runner(1, { description: "linux-1 again" }), // listed twice: once
       ],
       [jobsPath("https://gitlab.com", "group/proj")]: [],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
+      [runnerJobsPath("https://gitlab.com", 3)]: [],
     },
   });
   await poller.pollOnce();
@@ -106,7 +109,7 @@ test("GitLab project runners become nodes: one bay each, online or not", async (
     ["group/proj"],
     "kept in the union for display",
   );
-  assert.equal(gl.calls.length, 2, "runners and jobs");
+  assert.equal(gl.calls.length, 4, "runners and jobs, then what the two online runners run");
   assert.equal(gl.calls[0].headers["PRIVATE-TOKEN"], "gl-token", "the token is trimmed and sent");
   assert.ok(!gl.calls.some((c) => c.url.includes("api.github.com")), "never GitHub's API");
 });
@@ -125,6 +128,8 @@ test("GitLab group runners become nodes too: subgroup path encoded, one per id w
         runner(2, { description: "proj-2", online: true }),
       ],
       [jobsPath("https://gitlab.com", "group/proj")]: [],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
+      [runnerJobsPath("https://gitlab.com", 2)]: [],
     },
   });
   await poller.pollOnce();
@@ -167,6 +172,9 @@ test("GitLab instance runners become nodes too: one per id with the group's and 
         runner(3, { description: "proj-3", online: true }),
       ],
       [jobsPath("https://gitlab.com", "group/proj")]: [],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
+      [runnerJobsPath("https://gitlab.com", 2)]: [],
+      [runnerJobsPath("https://gitlab.com", 3)]: [],
     },
   });
   await poller.pollOnce();
@@ -187,11 +195,12 @@ test("GitLab instance runners become nodes too: one per id with the group's and 
   assert.equal(gl.calls[0].headers["PRIVATE-TOKEN"], "gl-token");
 });
 
-test("an instance-only GitLab target has runners but no jobs", async () => {
+test("an instance-only GitLab target gets its online runners' jobs, and never GitHub's", async () => {
   const { poller, gl } = setup({
     config: { targets: [target({ repos: [], instance: true })] },
     routes: {
       [instanceRunnersPath("https://gitlab.com")]: [runner(1, { description: "instance-1" })],
+      [runnerJobsPath("https://gitlab.com", 1)]: [job(5, { project: { path_with_namespace: "group/proj" } })],
     },
   });
   await poller.pollOnce();
@@ -201,11 +210,17 @@ test("an instance-only GitLab target has runners but no jobs", async () => {
     t.nodes.map((n) => n.name),
     ["instance-1"],
   );
-  assert.deepEqual(poller.state.jobs, {});
+  assert.deepEqual(
+    Object.values(poller.state.jobs)
+      .flat()
+      .map((j) => j.id),
+    [5],
+    "what the instance's runner is running",
+  );
   assert.deepEqual(
     gl.calls.map((c) => c.url),
-    [instanceRunnersPath("https://gitlab.com")],
-    "no jobs to ask for, and never GitHub's API",
+    [instanceRunnersPath("https://gitlab.com"), runnerJobsPath("https://gitlab.com", 1)],
+    "the instance's runners, then what they run; never GitHub's API",
   );
 });
 
@@ -216,6 +231,7 @@ test("a failing GitLab instance keeps the projects' runners", async () => {
       [instanceRunnersPath("https://gitlab.com")]: (res) => res(401, {}),
       [runnersPath("https://gitlab.com", "group/proj")]: [runner(1, { description: "proj-1" })],
       [jobsPath("https://gitlab.com", "group/proj")]: [],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
     },
   });
   await poller.pollOnce();
@@ -236,6 +252,7 @@ test("a failing GitLab project keeps the instance's runners", async () => {
       [instanceRunnersPath("https://gitlab.com")]: [runner(9, { description: "instance-9" })],
       [runnersPath("https://gitlab.com", "group/proj")]: (res) => res(500, {}),
       [jobsPath("https://gitlab.com", "group/proj")]: (res) => res(500, {}),
+      [runnerJobsPath("https://gitlab.com", 9)]: [],
     },
   });
   await poller.pollOnce();
@@ -273,6 +290,7 @@ test("a group-only GitLab target gets its group's projects' jobs, a subgroup enc
       ],
       [jobsPath("https://gitlab.com", "platform/team/app")]: [job(1)],
       [jobsPath("https://gitlab.com", "platform/team/web")]: [job(2, { created_at: "2026-01-10T12:00:00Z" })],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
     },
   });
   await poller.pollOnce();
@@ -362,6 +380,8 @@ test("a failing GitLab group projects call keeps the projects' runners and jobs"
       [runnersPath("https://gitlab.com", "group/proj")]: [runner(1, { description: "proj-1" })],
       [groupProjectsPath("https://gitlab.com", "platform")]: (res) => res(500, {}),
       [jobsPath("https://gitlab.com", "group/proj")]: [job(1)],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
+      [runnerJobsPath("https://gitlab.com", 9)]: [],
     },
   });
   await poller.pollOnce();
@@ -435,6 +455,7 @@ test("a failing GitLab group keeps the projects' runners", async () => {
       [groupRunnersPath("https://gitlab.com", "platform")]: (res) => res(500, {}),
       [runnersPath("https://gitlab.com", "group/proj")]: [runner(1, { description: "proj-1" })],
       [jobsPath("https://gitlab.com", "group/proj")]: [],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
     },
   });
   await poller.pollOnce();
@@ -454,6 +475,7 @@ test("a failing GitLab project keeps the group's runners", async () => {
       [groupRunnersPath("https://gitlab.com", "platform")]: [runner(9, { description: "group-9" })],
       [runnersPath("https://gitlab.com", "group/proj")]: (res) => res(500, {}),
       [jobsPath("https://gitlab.com", "group/proj")]: (res) => res(500, {}),
+      [runnerJobsPath("https://gitlab.com", 9)]: [],
     },
   });
   await poller.pollOnce();
@@ -484,6 +506,7 @@ test("GitLab jobs become the poller's jobs: running and pending, target-id'd and
   const { poller } = setup({
     routes: {
       [runnersPath("https://gitlab.com", "group/proj")]: [runner(1)],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
       [jobsPath("https://gitlab.com", "group/proj")]: [
         job(1, { status: "running", name: "rspec", stage: "test", ref: "feature/x" }),
         job(2, {
@@ -536,6 +559,7 @@ test("GitLab job details fill sha, title, actor and author: human, bot and agent
   const { poller } = setup({
     routes: {
       [runnersPath("https://gitlab.com", "group/proj")]: [runner(1)],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
       [jobsPath("https://gitlab.com", "group/proj")]: [
         job(1, {
           ref: "main",
@@ -607,6 +631,7 @@ test("a finished GitLab job is completed with its conclusion; canceled and skipp
   const { poller } = setup({
     routes: {
       [runnersPath("https://gitlab.com", "group/proj")]: [runner(1)],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
       [jobsPath("https://gitlab.com", "group/proj")]: [
         job(1, { status: "success", finished_at: "2026-01-10T11:10:00Z" }),
         job(2, { status: "failed", finished_at: "2026-01-10T11:11:00Z" }),
@@ -667,6 +692,7 @@ test("one failing GitLab project keeps another's jobs", async () => {
     config: { targets: [target({ repos: ["group/app", "group/web"] })] },
     routes: {
       [runnersPath("https://gitlab.com", "group/app")]: [runner(1)],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
       [runnersPath("https://gitlab.com", "group/web")]: (res) => res(500, { message: "boom" }),
       [jobsPath("https://gitlab.com", "group/app")]: [job(1)],
       [jobsPath("https://gitlab.com", "group/web")]: (res) => res(500, { message: "boom" }),
@@ -688,6 +714,7 @@ test("one failing GitLab project keeps the others, named in a warning", async ()
     config: { targets: [target({ repos: ["group/app", "group/web"] })] },
     routes: {
       [runnersPath("https://gitlab.com", "group/app")]: [runner(1, { description: "app-1" })],
+      [runnerJobsPath("https://gitlab.com", 1)]: [],
       [runnersPath("https://gitlab.com", "group/web")]: (res) => res(500, { message: "boom" }),
       [jobsPath("https://gitlab.com", "group/app")]: [],
       [jobsPath("https://gitlab.com", "group/web")]: [],
@@ -743,6 +770,7 @@ test("a custom GitLab host is used as given, without a trailing slash", async ()
     routes: {
       [runnersPath("https://gitlab.example.com", "group/proj")]: [runner(1)],
       [jobsPath("https://gitlab.example.com", "group/proj")]: [],
+      [runnerJobsPath("https://gitlab.example.com", 1)]: [],
     },
   });
   await poller.pollOnce();
@@ -790,4 +818,118 @@ test("a GitLab repo is left out of GitHub polling; a GitHub target's repo is not
     [7],
     "GitLab's own jobs are still kept",
   );
+});
+
+test("an online runner's running job shows up: its description, in_progress, target id and label", async () => {
+  const { poller, gl } = setup({
+    config: { targets: [target({ repos: [], instance: true })] },
+    routes: {
+      [instanceRunnersPath("https://gitlab.com")]: [runner(3, { description: "linux-3" })],
+      [runnerJobsPath("https://gitlab.com", 3)]: [
+        job(5, {
+          project: { path_with_namespace: "group/proj" },
+          ref: "refs/merge-requests/12/head",
+          commit: { id: "abc123", title: "Fix it", message: "Fix it" },
+          user: { username: "dev", bot: false },
+        }),
+      ],
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.equal(t.error, null);
+  const all = Object.values(poller.state.jobs).flat();
+  assert.deepEqual(
+    all.map((j) => j.id),
+    [5],
+  );
+  const run = all[0];
+  assert.equal(run.runner, "linux-3", "the runner's description");
+  assert.equal(run.status, "in_progress");
+  assert.equal(run.conclusion, null);
+  assert.equal(run.targetId, "gl1");
+  assert.equal(run.label, "gl-runner");
+  assert.equal(run.runId, 99, "the pipeline id");
+  assert.equal(run.workflow, "test", "the stage");
+  assert.equal(run.pr, 12, "a merge-request ref names its PR");
+  assert.equal(run.sha, "abc123", "the commit");
+  assert.equal(run.actor, "dev");
+  assert.equal(run.title, "Fix it");
+  assert.equal(run.startedAt, "2026-01-10T11:01:00Z");
+  assert.equal(run.completedAt, null);
+  assert.equal(run.url, "https://gitlab.com/group/proj/-/jobs/5");
+  const call = gl.calls.find((c) => c.url === runnerJobsPath("https://gitlab.com", 3));
+  assert.equal(call.headers["PRIVATE-TOKEN"], "gl-token", "the same token");
+  assert.ok(!gl.calls.some((c) => c.url.includes("api.github.com")), "never GitHub's API");
+});
+
+test("offline runners are not asked, and at most 20 online ones are", async () => {
+  const list = Array.from({ length: 25 }, (_, i) => runner(i + 1, { description: `r-${i + 1}` }));
+  list.push(runner(99, { description: "sleeping", online: false, status: "offline" }));
+  /** @type {Record<string, any>} */
+  const routes = { [instanceRunnersPath("https://gitlab.com")]: list };
+  for (let i = 1; i <= 25; i++) routes[runnerJobsPath("https://gitlab.com", i)] = [];
+  const { poller, gl } = setup({ config: { targets: [target({ repos: [], instance: true })] }, routes });
+  await poller.pollOnce();
+  const asked = gl.calls.filter((c) => c.url.includes("?status=running"));
+  assert.equal(asked.length, 20, "at most 20 online runners are asked");
+  assert.ok(!asked.some((c) => c.url.includes("/runners/99/")), "an offline runner is not asked");
+});
+
+test("a job listed by a project and by its runner appears once, the project's copy first", async () => {
+  const { poller } = setup({
+    routes: {
+      [runnersPath("https://gitlab.com", "group/proj")]: [runner(4, { description: "linux-4" })],
+      [jobsPath("https://gitlab.com", "group/proj")]: [
+        job(7, { name: "from-project", project: { path_with_namespace: "group/proj" } }),
+      ],
+      [runnerJobsPath("https://gitlab.com", 4)]: [
+        job(7, { name: "from-runner", project: { path_with_namespace: "group/proj" } }),
+      ],
+    },
+  });
+  await poller.pollOnce();
+  const copies = Object.values(poller.state.jobs)
+    .flat()
+    .filter((j) => j.id === 7);
+  assert.equal(copies.length, 1, "once");
+  assert.equal(copies[0].name, "from-project", "the project's answer wins");
+});
+
+test("a failing runner call keeps the others, named in the warning", async () => {
+  const { poller } = setup({
+    config: { targets: [target({ repos: [], instance: true })] },
+    routes: {
+      [instanceRunnersPath("https://gitlab.com")]: [runner(1, { description: "a" }), runner(2, { description: "b" })],
+      [runnerJobsPath("https://gitlab.com", 1)]: (res) => res(500, {}),
+      [runnerJobsPath("https://gitlab.com", 2)]: [job(9, { project: { path_with_namespace: "group/proj" } })],
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true);
+  assert.match(t.error, /runner 1/);
+  assert.deepEqual(
+    Object.values(poller.state.jobs)
+      .flat()
+      .map((j) => j.id),
+    [9],
+    "the other runner's job is kept",
+  );
+});
+
+test("a runner 401 says to check GITLAB_TOKEN", async () => {
+  const { poller } = setup({
+    config: { targets: [target({ repos: [], instance: true })] },
+    routes: {
+      [instanceRunnersPath("https://gitlab.com")]: [runner(2, { description: "b" })],
+      [runnerJobsPath("https://gitlab.com", 2)]: (res) => res(401, {}),
+    },
+  });
+  await poller.pollOnce();
+  const [t] = poller.state.targets;
+  assert.equal(t.ok, true, "a runner's failure is a warning, not the target's");
+  assert.match(t.error, /runner 2/);
+  assert.match(t.error, /check GITLAB_TOKEN/);
 });

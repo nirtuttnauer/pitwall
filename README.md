@@ -172,9 +172,10 @@ the details.
 **GitLab runners?** Add a target, pick **GitLab**, list `group/project` repos (or a group path,
 subgroups included, or tick **Instance runners** for every runner your token can see), give the
 runners' `runs-on` label, and set `GITLAB_TOKEN` in the environment. Pitwall reads the projects',
-group's and instance's runners from GitLab (or your own `host`) as nodes with one bay each, and
-the projects' jobs into the queue and bays: the repos', and a group's projects' (up to 50
-projects, newest activity first). It is read-only.
+group's and instance's runners from GitLab (or your own `host`) as nodes with one bay each, the
+projects' jobs into the queue and bays (the repos', and a group's projects', up to 50 projects,
+newest activity first), and asks at most 20 online runners what they are running. It is
+read-only.
 [docs/gitlab.md](docs/gitlab.md) has the details.
 
 **This computer as a runner?** **Settings › This machine as a runner** registers the machine
