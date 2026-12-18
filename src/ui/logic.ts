@@ -5,7 +5,6 @@
 import * as ghost from "../ghost.js";
 import * as health from "../health.js";
 import * as insights from "../insights.js";
-import * as log from "../log.js";
 import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
@@ -18,7 +17,6 @@ import type {
   HealthSample,
   HistoryRecord,
   Insights,
-  LogSection,
   Model,
   RawState,
   RightSize,
@@ -37,7 +35,7 @@ export const buildModel = model.buildModel as unknown as (
   opts?: { authors?: AuthorFilter },
 ) => Model;
 export const buildInsights = insights.buildInsights as unknown as (history: HistoryRecord[], now: number) => Insights;
-export const logSections = log.sections as unknown as (raw: string, steps?: Step[]) => LogSection[];
+export { sections as logSections } from "../log.js";
 export const failureReasons = reasons.failureReasons as unknown as (
   history: HistoryRecord[],
   samples?: HealthSample[],

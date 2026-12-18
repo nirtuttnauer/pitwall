@@ -6,8 +6,8 @@
  * @typedef {Object} LogStep
  * @property {string} name
  * @property {string | null} [conclusion]
- * @property {string} [at] ISO start
- * @property {number} [ms]
+ * @property {string | null} [at] ISO start
+ * @property {number | null} [ms]
  */
 
 /**
@@ -84,7 +84,7 @@ export function sections(raw, steps = []) {
     : [{ name: "Log", conclusion: null, ms: null, lines: [], errors: 0, skipped: 0 }];
   const last = timed.at(-1);
   // Step times are whole seconds.
-  const end = last && last.ms !== undefined && Number.isFinite(last.ms) ? last.start + last.ms + 999 : Infinity;
+  const end = last && typeof last.ms === "number" && Number.isFinite(last.ms) ? last.start + last.ms + 999 : Infinity;
   /** @type {LogSection | null} */
   let cleanup = null;
 
