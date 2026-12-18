@@ -4,7 +4,6 @@
 
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
-import * as whatif from "../whatif.js";
 import type { Config, HealthSample, HistoryRecord, RawState } from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
@@ -40,12 +39,7 @@ export interface Replay {
   waitP90: number;
   memOver: number;
 }
-export const replay = whatif.replay as unknown as (
-  history: HistoryRecord[],
-  bays: number,
-  now: number,
-  opts?: { days?: number; nodeMem?: number },
-) => Replay;
+export { replay } from "../whatif.js";
 
 /** A stretch of history laid out for playback (replay.js). */
 export interface ReplayJob {

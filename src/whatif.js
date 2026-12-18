@@ -19,7 +19,7 @@ const quantile = (xs, q) => {
  * adding up to more than nodeMem (only jobs with a recorded peak count; NaN without any).
  * It assumes every job would take as long as it did, which flatters crowded bays: jobs
  * sharing an overloaded host run slower.
- * @param {{ created?: number, started?: number, completed?: number, memPeak?: number }[]} history
+ * @param {{ created?: number | null, started?: number | null, completed?: number | null, memPeak?: number | null }[]} history
  * @param {number} bays
  * @param {number} now
  * @param {{ days?: number, nodeMem?: number }} [opts]
@@ -29,9 +29,9 @@ export function replay(history, bays, now, { days = 30, nodeMem = NaN } = {}) {
   const jobs = history
     .filter(
       (r) =>
-        r.created !== undefined &&
-        r.started !== undefined &&
-        r.completed !== undefined &&
+        typeof r.created === "number" &&
+        typeof r.started === "number" &&
+        typeof r.completed === "number" &&
         r.completed > r.started &&
         r.created >= now - days * 864e5,
     )
@@ -50,7 +50,7 @@ export function replay(history, bays, now, { days = 30, nodeMem = NaN } = {}) {
     free[bay] = end;
     waits.push(start - (r.created ?? 0));
     for (let i = running.length - 1; i >= 0; i--) if (running[i].end <= start) running.splice(i, 1);
-    running.push({ end, mem: r.memPeak });
+    running.push({ end, mem: r.memPeak ?? undefined });
     if (Number.isFinite(r.memPeak)) {
       withMem++;
       const mem = running.reduce(
