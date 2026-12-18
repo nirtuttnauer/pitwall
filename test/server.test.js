@@ -436,6 +436,9 @@ test("rejects bad targets with field errors and saves good config", async () => 
     entries.some((e) => e.action === "config" && e.ok === false),
     "a refused config",
   );
+
+  // Leave the server as the other tests found it, so they don't depend on file order.
+  assert.equal((await put({ targets: [] }, { "X-Pitwall": "1" })).status, 200);
 });
 
 test("actions and logs are refused for other sites and unknown repos", async () => {
