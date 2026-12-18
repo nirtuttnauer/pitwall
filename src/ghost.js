@@ -27,8 +27,8 @@
  * @typedef {Object} LiveStep
  * @property {string} name
  * @property {string} status
- * @property {string} [at]
- * @property {number} [ms]
+ * @property {string | null} [at]
+ * @property {number | null} [ms]
  */
 
 /**
@@ -124,7 +124,7 @@ export function bestRun(history, job) {
  * gets the nth step called X in the ghost). Null where the ghost has no such step. When fewer
  * than half the live steps match, the workflow has changed too much to compare, and it returns null.
  * @param {LiveStep[]} steps
- * @param {Ghost | null} ghost
+ * @param {Ghost | null | undefined} ghost
  * @returns {(number | null)[] | null}
  */
 export function ghostSteps(steps, ghost) {
@@ -154,7 +154,7 @@ export function ghostSteps(steps, ghost) {
  * @param {LiveStep[]} steps
  * @param {number} now
  * @param {number | null} left
- * @param {Ghost | null} ghost
+ * @param {Ghost | null | undefined} ghost
  * @returns {StepLayout}
  */
 export function stepLayout(steps, now, left, ghost) {
@@ -204,7 +204,7 @@ export function stepLayout(steps, now, left, ghost) {
  * the most time, when any has. Null without a ghost to compare with.
  * @param {LiveStep[]} steps
  * @param {number} now
- * @param {Ghost | null} ghost
+ * @param {Ghost | null | undefined} ghost
  * @returns {{ ms: number, worst: { name: string, index: number, ms: number } | null } | null}
  */
 export function ghostGap(steps, now, ghost) {

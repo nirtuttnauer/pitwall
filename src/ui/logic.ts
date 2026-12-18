@@ -41,12 +41,7 @@ export interface StepLayout {
   segments: { start: number; len: number; took: number | null; ghost: number | null }[];
   ticks: { at: number; index: number }[];
 }
-export const stepLayout = ghost.stepLayout as unknown as (
-  steps: Step[],
-  now: number,
-  left: number | null,
-  ghost: Ghost | null | undefined,
-) => StepLayout;
+export { stepLayout } from "../ghost.js";
 export const ghostGap = ghost.ghostGap as unknown as (
   steps: Step[],
   now: number,
