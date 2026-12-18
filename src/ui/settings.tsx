@@ -38,10 +38,11 @@ import {
 } from "./store";
 import type { AuditEntry, Config, Model, Notify, TargetConfig, Theme } from "./types";
 
-type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source" | "host"> & {
+type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source" | "host" | "group"> & {
   source: "ssh" | "github" | "gitlab";
   hosts: string;
   repos: string;
+  group: string;
   host: string;
   slotsPerNode: string;
 };
@@ -50,6 +51,7 @@ const toDraft = (t: TargetConfig): Draft => ({
   source: t.source === "github" ? "github" : t.source === "gitlab" ? "gitlab" : "ssh",
   hosts: t.hosts.join(", "),
   repos: (t.repos ?? []).join(", "),
+  group: t.group ?? "",
   host: t.host ?? "",
   slotsPerNode: t.slotsPerNode == null ? "" : String(t.slotsPerNode),
 });
@@ -62,6 +64,7 @@ const fromDraft = (d: Draft): TargetConfig => ({
   ...d,
   hosts: d.source === "ssh" ? split(d.hosts) : [],
   repos: d.source === "ssh" ? [] : split(d.repos),
+  group: d.source === "gitlab" ? d.group.trim() : "",
   host: d.source === "gitlab" ? d.host.trim() : "",
   label: d.label.trim(),
   slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
@@ -132,7 +135,7 @@ function TargetDialog() {
             <DialogTitle>{isNew ? "Add a runner target" : `Edit ${draft.name || "target"}`}</DialogTitle>
             <DialogDescription>
               {gitlab
-                ? "GitLab project runners and jobs, read from GitLab. Pitwall lists each runner as a node and the projects' jobs in the queue."
+                ? "GitLab project and group runners, read from GitLab. Pitwall lists each runner as a node and the projects' jobs in the queue."
                 : remote
                   ? "Self-hosted runners on any machine, without Kubernetes. Pitwall reads them and their jobs from GitHub, so there is nothing to set up on the machines."
                   : "A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos."}
@@ -182,10 +185,22 @@ function TargetDialog() {
                   error={errors.repos}
                   hint={
                     gitlab
-                      ? "group/project of each GitLab project whose runners and jobs these are, separated by commas. Subgroups aren't supported yet."
+                      ? "group/project of each GitLab project whose runners and jobs these are, separated by commas. Subgroups aren't supported as projects yet."
                       : "owner/name of each repo whose jobs run on these runners, separated by commas."
                   }
                 />
+                {gitlab && (
+                  <Field
+                    id="t-group"
+                    name="Group"
+                    className="font-mono text-[13px]"
+                    value={draft.group}
+                    onChange={(e) => edit({ group: e.target.value })}
+                    placeholder="platform, platform/team"
+                    error={errors.group}
+                    hint="A GitLab group path (subgroups too): its runners are listed as well. Give at least one repo or a group; a group alone has runners but no jobs."
+                  />
+                )}
                 {gitlab && (
                   <Field
                     id="t-host"
@@ -323,7 +338,10 @@ function TargetRow({
             {size && <span className="text-xs text-muted-foreground tabular-nums">{size}</span>}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {(t.source === "github" || t.source === "gitlab" ? (t.repos ?? []) : t.hosts).map((h) => (
+            {(t.source === "github" || t.source === "gitlab"
+              ? [...(t.repos ?? []), ...(t.source === "gitlab" && t.group ? [`group: ${t.group}`] : [])]
+              : t.hosts
+            ).map((h) => (
               <Badge key={h} variant="outline" className="font-mono font-normal text-muted-foreground">
                 {h}
               </Badge>

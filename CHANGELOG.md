@@ -20,10 +20,18 @@ Everything since 0.2.0. The first release published on GitHub.
   `GITLAB_TOKEN` and shows every runner as a node with one bay, and reads the projects' jobs
   into the queue and bays: pipeline and stage, ref as the title and branch, merge-request refs
   as the PR number, GitLab's status and conclusion, runner, URL and times. It is read-only,
-  GitLab jobs have no steps or logs, and GitLab subgroups aren't supported in this slice.
+  GitLab jobs have no steps or logs, and GitLab project paths are `group/project` (no subgroup
+  projects yet).
   GitLab repos never reach GitHub's API. Works in the browser version and the Rust core
   (terminal UI and CLI), with validation in `src/config.js` and `crates/core/src/config.rs`.
   See [docs/gitlab.md](docs/gitlab.md).
+- **GitLab group runners.** A GitLab target can also name a `group` (a GitLab group path,
+  subgroups included) instead of or beside `repos`. Pitwall reads
+  `GET /api/v4/groups/{group}/runners` with the same token and shows them as one-bay nodes,
+  de-duplicated by runner id with the projects' runners. A group-only target has runners but
+  no jobs (jobs come from projects). A failing group keeps the projects' runners and a failing
+  project keeps the group's; 401/403 still says to check `GITLAB_TOKEN`. The group is validated
+  (1–5 path segments) in both languages, and Settings has a Group field.
 - **The cost ledger.** `pitwall cost [--days N] [--hourly RATE]` reads stored history (the
   same `history.jsonl` as every command) over the last `N` days (default 30, 1..365) and counts
   bay-hours: each job that both started and finished holds a bay for

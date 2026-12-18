@@ -922,8 +922,8 @@ export function createPoller({
   };
 
   /**
-   * A GitLab target: its project runners, each a node with one bay (a runner runs one job at a
-   * time), and its projects' jobs, which the model's queue and bays then use.
+   * A GitLab target: its group's and projects' runners, each a node with one bay (a runner runs
+   * one job at a time), and its projects' jobs, which the model's queue and bays then use.
    * @param {Target} t
    * @param {import("./config.js").Target | undefined} conf
    * @returns {Promise<void>}
@@ -937,6 +937,7 @@ export function createPoller({
         return;
       }
       const host = (conf?.host || GITLAB_HOST).replace(/\/+$/, "");
+      const group = String(conf?.group ?? "").trim();
       /**
        * @param {string} url
        * @returns {Promise<Response>}
@@ -959,26 +960,41 @@ export function createPoller({
       /** @type {{ name: string, error: string }[]} */
       const failed = [];
       /** @type {Map<number, any>} */
-      const byId = new Map(); // runner id -> runner, once, even if two projects list it
-      await limit(t.repos, 3, async (r) => {
-        const full = `${r.owner}/${r.name}`;
+      const byId = new Map(); // runner id -> runner, once, even if a group and a project both list it
+      /**
+       * @param {string} name
+       * @param {string} url
+       * @returns {Promise<void>}
+       */
+      const addRunners = async (name, url) => {
         try {
-          const res = await ask(`${host}/api/v4/projects/${encodeURIComponent(full)}/runners?per_page=100`);
+          const res = await ask(url);
           if (res.status === 401 || res.status === 403)
-            throw new Error(`GitLab ${res.status} on ${full}: check GITLAB_TOKEN.`);
-          if (!res.ok) throw new Error(`GitLab ${res.status} on ${full}`);
+            throw new Error(`GitLab ${res.status} on ${name}: check GITLAB_TOKEN.`);
+          if (!res.ok) throw new Error(`GitLab ${res.status} on ${name}`);
           const list = await res.json();
           for (const run of Array.isArray(list) ? list : [])
             if (run?.id != null && !byId.has(run.id)) byId.set(run.id, run);
         } catch (e) {
           failed.push({
-            name: full,
+            name,
             error: String(/** @type {{ message?: unknown } | null | undefined} */ (e)?.message ?? e),
           });
         }
+      };
+      const sources = t.repos.length + (group ? 1 : 0);
+      if (group)
+        await addRunners(`group ${group}`, `${host}/api/v4/groups/${encodeURIComponent(group)}/runners?per_page=100`);
+      await limit(t.repos, 3, (r) => {
+        const full = `${r.owner}/${r.name}`;
+        return addRunners(full, `${host}/api/v4/projects/${encodeURIComponent(full)}/runners?per_page=100`);
       });
-      if (failed.length === t.repos.length) {
-        Object.assign(t, { ok: false, error: failed[0]?.error ?? "No GitLab project answered.", checkedAt: now() });
+      if (failed.length === sources) {
+        Object.assign(t, {
+          ok: false,
+          error: failed[0]?.error ?? "No GitLab project or group answered.",
+          checkedAt: now(),
+        });
         return;
       }
       const nodes = [...byId.values()]
@@ -1029,9 +1045,7 @@ export function createPoller({
       const names = [...new Set(failed.map((f) => f.name))];
       Object.assign(t, {
         ok: true,
-        error: failed.length
-          ? `Couldn't refresh ${names.join(", ")} (${failed[0].error}). Showing the other projects.`
-          : null,
+        error: failed.length ? `Couldn't refresh ${names.join(", ")} (${failed[0].error}). Showing the rest.` : null,
         checkedAt: now(),
         lastOkAt: now(),
         host: null,

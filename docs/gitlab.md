@@ -1,9 +1,9 @@
-# GitLab project runners and jobs
+# GitLab project and group runners and jobs
 
-Pitwall can watch GitLab projects as well as GitHub runners. A GitLab target is
-**read-only**: Pitwall reads its **runners** and its **jobs**. Each runner is shown as a node
-with one bay, because a runner runs one job at a time, and the projects' jobs fill the queue
-and those bays.
+Pitwall can watch GitLab projects and groups as well as GitHub runners. A GitLab target is
+**read-only**: Pitwall reads its **runners** and its projects' **jobs**. Each runner is shown as
+a node with one bay, because a runner runs one job at a time, and the projects' jobs fill the
+queue and those bays.
 
 ## Set it up
 
@@ -12,33 +12,41 @@ In **Settings**, add a target and pick **GitLab**:
 | Field | Meaning |
 | --- | --- |
 | Name | What the dashboard calls it |
-| Repos | `group/project` of each project to watch, separated by commas (up to 50) |
+| Repos | `group/project` of each project to watch, separated by commas (up to 50). Optional when a group is given |
+| Group | A GitLab group path whose runners to watch too, like `platform` or `platform/team`. Optional when repos are given |
 | GitLab host | Leave empty for `https://gitlab.com`, or give your instance's https URL with no path |
 | Runner label | The label these runners have, like `gitlab-runner` |
 | Bays | Leave empty: one per runner GitLab lists |
 
-Pitwall needs a GitLab token in `GITLAB_TOKEN` with access to each project's runners and
-jobs (a personal, group or project access token that can read them). In the browser version
-it is read from the server's environment; the terminal UI and CLI read it from theirs.
-Without one, the target says so instead of guessing.
+At least one of **Repos** and **Group** is needed. A group alone gives runners but no jobs
+(jobs come from projects), so list a repo too if you want its queue.
+
+Pitwall needs a GitLab token in `GITLAB_TOKEN` with access to each project's and group's
+runners and the projects' jobs (a personal, group or project access token that can read them).
+In the browser version it is read from the server's environment; the terminal UI and CLI read
+it from theirs. Without one, the target says so instead of guessing.
 
 In `config.json` the same target reads:
 
 ```json
 { "id": "gl", "name": "GitLab fleet", "source": "gitlab", "host": "https://gitlab.com",
-  "repos": ["group/app", "group/web"], "label": "gitlab-runner", "slotsPerNode": null, "enabled": true }
+  "repos": ["group/app", "group/web"], "group": "platform/team", "label": "gitlab-runner",
+  "slotsPerNode": null, "enabled": true }
 ```
 
-`host` may be left out, and `hosts` (the SSH hosts of a cluster target) must be empty.
-Only `group/project` paths are accepted: **GitLab subgroups are not supported in this
-slice**, so `group/subgroup/project` is refused.
+`host` may be left out, and `hosts` (the SSH hosts of a cluster target) must be empty. At least
+one of `repos` and `group` is needed. A repo is a `group/project` path: GitLab subgroups are
+not supported as projects yet, so `group/subgroup/project` is refused. A group is 1 to 5 path
+segments (each letters, digits, `.`, `_` and `-`, starting with a letter, digit or `_`), joined
+by `/`, so a subgroup is just a longer path; it is checked before it reaches a URL or a shell.
 
 ## What you see
 
-- **One node per runner, one bay each.** Every runner of the projects, from
-  `GET /api/v4/projects/{group%2Fproject}/runners`, is a node named from its
-  description (or `runner-<id>` when it has none). An offline runner shows as offline
-  and offers no bay.
+- **One node per runner, one bay each.** Every runner of the projects and of the group, from
+  `GET /api/v4/projects/{group%2Fproject}/runners` and `GET /api/v4/groups/{group}/runners`, is
+  a node named from its description (or `runner-<id>` when it has none). A runner listed by
+  both a project and the group counts once, by its id. An offline runner shows as offline and
+  offers no bay.
 - **The projects' jobs**, from `GET /api/v4/projects/{group%2Fproject}/jobs?per_page=100`,
   under each project's full name. GitLab's fields become the dashboard's:
   - the pipeline's id is the run, the stage is the workflow, and the ref is the title and
@@ -52,19 +60,20 @@ slice**, so `group/subgroup/project` is refused.
 
   Jobs are listed once each, newest first, and the author comes from the ref alone (GitLab
   gives no login here): a person, or the agent a `claude/...`-style branch names.
-- **One failing project keeps the others.** Its runners or jobs are missing and the target
-  names it in a warning; the other projects still update, and a failed project keeps its
-  last good jobs. A 401 or 403 says to check `GITLAB_TOKEN`.
+- **A group has no jobs here.** Its runners are listed, but jobs are read only from the
+  projects in `repos`: a group-only target has runners and an empty queue.
+- **One failing project or group keeps the others.** Its runners or jobs are missing and the
+  target names it in a warning; the rest still update, and a failed project keeps its last good
+  jobs. A 401 or 403 says to check `GITLAB_TOKEN`.
 - **The page and the terminal UI** show the target like any other: its runner nodes, their
   bays, the queue GitLab's jobs make, and the targets' union of repos.
 
 ## What it can't show yet
 
-GitLab's jobs have no steps in this answer, so a job shows as one row rather than a step
-bar, and its log isn't fetched (no GitLab log viewer). There is no CPU, memory or
-temperature either: GitLab does not report the machine, and Pitwall does not SSH into it.
-The GitHub repo admin flow (**Add repo**) is for cluster targets only and is not offered for
-GitLab ones.
+GitLab's jobs have no steps in this answer, so a job shows as one row rather than a step bar,
+and its log isn't fetched (no GitLab log viewer). There is no CPU, memory or temperature
+either: GitLab does not report the machine, and Pitwall does not SSH into it. The GitHub repo
+admin flow (**Add repo**) is for cluster targets only and is not offered for GitLab ones.
 
-GitLab repos are never sent to GitHub's API: the poller keeps them out of its GitHub
-requests, even though they stay in the dashboard's combined repo list.
+GitLab repos are never sent to GitHub's API: the poller keeps them out of its GitHub requests,
+even though they stay in the dashboard's combined repo list.

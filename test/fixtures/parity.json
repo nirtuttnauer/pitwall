@@ -324,6 +324,105 @@
         "enabled": true
       },
       "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "platform/team",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": ["group/app"],
+        "group": "platform/team",
+        "host": "https://gitlab.example.com",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "a/b/c/d/e/f",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "a;rm -rf /",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "a\nb",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "platform",
+        "host": "http://gitlab.com",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
     }
   ]
 }

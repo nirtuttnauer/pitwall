@@ -812,14 +812,27 @@ impl GitLab {
             .map_err(|e| format!("GitLab: {e}"))
     }
 
-    /// A project's runners, as nodes.
-    fn runners(&self, host: &str, project: &str, token: &str) -> Result<Vec<Node>, String> {
+    /// A project's runners, as (id, node) pairs.
+    fn runners(&self, host: &str, project: &str, token: &str) -> Result<Vec<(u64, Node)>, String> {
         let url = format!(
             "{}/api/v4/projects/{}/runners?per_page=100",
             host.trim_end_matches('/'),
             encode_project(project)
         );
-        Ok(nodes_from_runners(&self.get(&url, project, token)?))
+        Ok(runners_from_gitlab(&self.get(&url, project, token)?))
+    }
+
+    /// A group's runners, as (id, node) pairs. Subgroups are part of the path, encoded like a
+    /// project's.
+    fn group_runners(&self, host: &str, group: &str, token: &str) -> Result<Vec<(u64, Node)>, String> {
+        let url = format!(
+            "{}/api/v4/groups/{}/runners?per_page=100",
+            host.trim_end_matches('/'),
+            encode_project(group)
+        );
+        Ok(runners_from_gitlab(
+            &self.get(&url, &format!("group {group}"), token)?,
+        ))
     }
 
     /// A project's jobs, newest first.
@@ -847,11 +860,12 @@ fn encode_project(s: &str) -> String {
     out
 }
 
-/// GitLab's runners as nodes: one bay each (a runner runs one job at a time), ready when
-/// online. No usage: GitLab doesn't report the machine's CPU or memory.
-fn nodes_from_runners(body: &Value) -> Vec<Node> {
+/// GitLab's runners as (id, node) pairs: one bay each (a runner runs one job at a time), ready
+/// when online. No usage: GitLab doesn't report the machine's CPU or memory. The id lets a
+/// runner listed by both a group and a project count once.
+fn runners_from_gitlab(body: &Value) -> Vec<(u64, Node)> {
     let mut seen = HashSet::new();
-    let mut nodes: Vec<Node> = body
+    let mut runners: Vec<(u64, Node)> = body
         .as_array()
         .into_iter()
         .flatten()
@@ -861,7 +875,7 @@ fn nodes_from_runners(body: &Value) -> Vec<Node> {
                 return None;
             }
             let desc = r["description"].as_str().unwrap_or_default().trim();
-            Some(Node {
+            let node = Node {
                 name: if desc.is_empty() {
                     format!("runner-{id}")
                 } else {
@@ -877,11 +891,12 @@ fn nodes_from_runners(body: &Value) -> Vec<Node> {
                 usage: None,
                 slots_fixed: Some(1),
                 runner: true,
-            })
+            };
+            Some((id, node))
         })
         .collect();
-    nodes.sort_by(|a, b| a.name.cmp(&b.name));
-    nodes
+    runners.sort_by(|a, b| a.1.name.cmp(&b.1.name));
+    runners
 }
 
 /// A merge request pipeline's ref (`refs/merge-requests/<n>/head` or `/merge`) -> n.
@@ -1204,23 +1219,41 @@ impl Poller {
                 continue;
             }
             let mut failed: Vec<(String, String)> = vec![];
-            let mut nodes: Vec<Node> = vec![];
+            // Runner id -> node: a runner listed by both the group and a project counts once.
+            let mut nodes: BTreeMap<u64, Node> = BTreeMap::new();
+            let mut sources = t.repos.len();
+            let group = conf.group.trim();
+            if !group.is_empty() {
+                sources += 1;
+                match self.gitlab.group_runners(conf.gitlab_host(), group, &token) {
+                    Ok(ns) => {
+                        for (id, n) in ns {
+                            nodes.entry(id).or_insert(n);
+                        }
+                    }
+                    Err(e) => failed.push((format!("group {group}"), e)),
+                }
+            }
             for r in &t.repos {
                 match self.gitlab.runners(conf.gitlab_host(), &r.full(), &token) {
-                    Ok(mut ns) => nodes.append(&mut ns),
+                    Ok(ns) => {
+                        for (id, n) in ns {
+                            nodes.entry(id).or_insert(n);
+                        }
+                    }
                     Err(e) => failed.push((r.full(), e)),
                 }
             }
+            let mut nodes: Vec<Node> = nodes.into_values().collect();
             nodes.sort_by(|a, b| a.name.cmp(&b.name));
-            nodes.dedup_by(|a, b| a.name == b.name);
             t.checked_at = Some(now);
-            if failed.len() == t.repos.len() {
+            if failed.len() == sources {
                 t.ok = false;
                 t.error = Some(
                     failed
                         .first()
                         .map(|f| f.1.clone())
-                        .unwrap_or_else(|| "No GitLab project answered.".into()),
+                        .unwrap_or_else(|| "No GitLab project or group answered.".into()),
                 );
                 continue;
             }
@@ -1263,7 +1296,7 @@ impl Poller {
                     .filter(|n| seen.insert(*n))
                     .collect();
                 Some(format!(
-                    "Couldn't refresh {} ({}). Showing the other projects.",
+                    "Couldn't refresh {} ({}). Showing the rest.",
                     names.join(", "),
                     failed[0].1
                 ))
@@ -1732,6 +1765,7 @@ mod tests {
             source: "ssh".into(),
             hosts: vec![],
             repos: vec![],
+            group: String::new(),
             host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: None,
@@ -1933,6 +1967,7 @@ mod tests {
             source: "ssh".into(),
             hosts: vec!["pi".into()],
             repos: vec![],
+            group: String::new(),
             host: String::new(),
             label: "pi-k3s".into(),
             slots_per_node: None,
@@ -1993,11 +2028,19 @@ mod tests {
             source: "gitlab".into(),
             hosts: vec![],
             repos: repos.iter().map(|r| r.to_string()).collect(),
+            group: String::new(),
             host: base.into(),
             label: "gl-runner".into(),
             slots_per_node: None,
             enabled: true,
         }
+    }
+
+    /// A GitLab target reading a group's runners (and no projects, or the ones given).
+    fn gitlab_group(base: &str, group: &str, repos: &[&str]) -> crate::config::Target {
+        let mut t = gitlab_target(base, repos);
+        t.group = group.into();
+        t
     }
 
     fn gitlab_poller(t: crate::config::Target, token: &str, gh_base: &str) -> Poller {
@@ -2096,6 +2139,153 @@ mod tests {
             "{}",
             seen[1]
         );
+    }
+
+    #[test]
+    fn gitlab_group_runners_become_nodes_too() {
+        let group_body = json!([
+            {"id": 1, "description": "shared", "online": true},
+            {"id": 3, "description": "group-3", "online": false, "status": "offline"}
+        ])
+        .to_string();
+        let project_body = json!([
+            {"id": 1, "description": "shared again", "online": false},
+            {"id": 2, "description": "proj-2", "online": true}
+        ])
+        .to_string();
+        let (base, server) = serve(vec![
+            (200, vec![], group_body),
+            (200, vec![], project_body),
+            (200, vec![], "[]".into()),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_group(&base, "platform/team", &["group/app"]),
+            "gl-token",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok);
+            assert_eq!(t.error, None);
+            let got: Vec<_> = t.nodes.iter().map(|n| (n.name.as_str(), n.ready)).collect();
+            assert_eq!(
+                got,
+                vec![("group-3", false), ("proj-2", true), ("shared", true)],
+                "the group's and the project's runners, each id once, the group's answer first"
+            );
+        }
+        let seen = server.join().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert!(
+            seen[0].starts_with("GET /api/v4/groups/platform%2Fteam/runners?per_page=100 "),
+            "a subgroup is one encoded path: {}",
+            seen[0]
+        );
+        assert!(seen[0].to_lowercase().contains("private-token: gl-token"));
+        assert!(
+            seen[1].starts_with("GET /api/v4/projects/group%2Fapp/runners?per_page=100 "),
+            "{}",
+            seen[1]
+        );
+        assert!(
+            seen[2].starts_with("GET /api/v4/projects/group%2Fapp/jobs?per_page=100 "),
+            "{}",
+            seen[2]
+        );
+    }
+
+    #[test]
+    fn a_gitlab_group_only_target_has_runners_but_no_jobs() {
+        let group_body = json!([{"id": 1, "description": "group-1", "online": true}]).to_string();
+        let (gl, gl_server) = serve(vec![(200, vec![], group_body)]);
+        let (gh, gh_server) = serve_for(
+            vec![(200, vec![], "{}".into())],
+            std::time::Duration::from_millis(300),
+        );
+        let mut p = gitlab_poller(gitlab_group(&gl, "platform", &[]), "t", &gh);
+        p.poll_targets();
+        p.poll_github();
+        let gl_seen = gl_server.join().unwrap();
+        assert_eq!(gl_seen.len(), 1, "the group's runners, and no jobs");
+        assert!(
+            gl_seen[0].starts_with("GET /api/v4/groups/platform/runners?per_page=100 "),
+            "{}",
+            gl_seen[0]
+        );
+        let gh_seen = gh_server.join().unwrap();
+        assert!(
+            gh_seen.is_empty(),
+            "no GitHub request for a group-only GitLab target: {gh_seen:?}"
+        );
+        let state = p.state.lock().unwrap();
+        assert_eq!(state.targets[0].nodes.len(), 1);
+        assert!(state.jobs.is_empty(), "a group gives runners, not jobs");
+    }
+
+    #[test]
+    fn a_failing_gitlab_group_keeps_project_runners() {
+        let (base, server) = serve(vec![
+            (500, vec![], "{}".into()),
+            (
+                200,
+                vec![],
+                json!([{"id": 1, "description": "app-1", "online": true}]).to_string(),
+            ),
+            (200, vec![], "[]".into()),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_group(&base, "platform", &["group/app"]),
+            "t",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok);
+            assert!(
+                t.error.as_deref().unwrap_or_default().contains("platform"),
+                "{:?}",
+                t.error
+            );
+            assert_eq!(t.nodes.len(), 1);
+            assert_eq!(t.nodes[0].name, "app-1");
+        }
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_failing_gitlab_project_keeps_group_runners() {
+        let (base, server) = serve(vec![
+            (
+                200,
+                vec![],
+                json!([{"id": 9, "description": "group-9", "online": true}]).to_string(),
+            ),
+            (500, vec![], "{}".into()),
+            (500, vec![], "{}".into()),
+        ]);
+        let mut p = gitlab_poller(
+            gitlab_group(&base, "platform", &["group/app"]),
+            "t",
+            "http://127.0.0.1:1",
+        );
+        p.poll_targets();
+        {
+            let state = p.state.lock().unwrap();
+            let t = &state.targets[0];
+            assert!(t.ok);
+            assert!(
+                t.error.as_deref().unwrap_or_default().contains("group/app"),
+                "{:?}",
+                t.error
+            );
+            assert_eq!(t.nodes.len(), 1);
+            assert_eq!(t.nodes[0].name, "group-9");
+        }
+        server.join().unwrap();
     }
 
     #[test]

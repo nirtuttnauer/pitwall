@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isSlug, isValidGitLabHost, isValidHost, isValidRepo, newTarget, validateConfig } from "../src/config.js";
+import {
+  isSlug,
+  isValidGitLabGroup,
+  isValidGitLabHost,
+  isValidHost,
+  isValidRepo,
+  newTarget,
+  validateConfig,
+} from "../src/config.js";
 
 test("accepts a normal target and tidies it", () => {
   const { config, errors } = validateConfig({
@@ -147,7 +155,7 @@ test("GitLab runners: group/project repos, an optional https host, no SSH hosts"
     validateConfig({ targets: [{ name: "x", label: "l", source: "gitlab", repos }] }).errors["0.repos"];
   assert.ok(errs([]));
   assert.ok(errs(["group"]));
-  // GitLab subgroups are not supported in this slice: one slash, group/project.
+  // GitLab subgroups are not supported as projects yet: one slash, group/project.
   assert.ok(errs(["group/sub/project"]));
   assert.ok(errs(["group/app; rm -rf /"]));
   assert.ok(errs(Array.from({ length: 51 }, (_, i) => `g/p${i}`)));
@@ -156,4 +164,66 @@ test("GitLab runners: group/project repos, an optional https host, no SSH hosts"
     targets: [{ name: "x", label: "a b", source: "gitlab", repos: ["g/p"], slotsPerNode: 33 }],
   });
   assert.ok(bad.errors["0.label"] && bad.errors["0.slotsPerNode"]);
+});
+
+test("GitLab groups: 1-5 path segments, subgroups included, and a repo or a group is needed", () => {
+  for (const ok of [
+    "platform",
+    "platform/team",
+    "a/b/c/d/e",
+    "_x",
+    "Group.Name-1",
+    "a".repeat(100),
+    `a/${"b".repeat(100)}`,
+  ])
+    assert.ok(isValidGitLabGroup(ok), ok);
+  for (const bad of [
+    "",
+    "a/b/c/d/e/f",
+    "a//b",
+    "/a",
+    "a/",
+    "-a",
+    ".a",
+    "a b",
+    "a;b",
+    "$(id)",
+    "a/../b",
+    "a\nb",
+    "a\n",
+    "a\r",
+    "a".repeat(101),
+    "a/é",
+    null,
+    7,
+  ])
+    assert.ok(!isValidGitLabGroup(bad), String(bad));
+
+  const target = (over = {}) => ({
+    name: "GitLab fleet",
+    source: "gitlab",
+    label: "gl-runner",
+    ...over,
+  });
+  const check = (over) => validateConfig({ targets: [target(over)] });
+  // A group alone, or beside repos, is enough; it is kept (trimmed) in the config.
+  for (const over of [{ group: "platform/team" }, { repos: ["group/app"], group: "platform/team" }]) {
+    const { config, errors } = check(over);
+    assert.deepEqual(errors, {});
+    assert.equal(config.targets[0].group, "platform/team");
+    assert.equal(config.targets[0].host, "https://gitlab.com");
+  }
+  assert.equal(check({ group: "  platform  " }).config.targets[0].group, "platform");
+  assert.deepEqual(check({ repos: ["group/app"] }).config.targets[0].group, undefined, "no group, no field");
+  // Neither repos nor group: the message names both.
+  const none = check({ repos: [], group: "" }).errors["0.repos"];
+  assert.match(none, /repo or a group/);
+  // A group path is checked before it can reach a URL or a shell.
+  for (const bad of ["-a", "a/b/c/d/e/f", "a//b", "a;rm -rf /", "a b", "a\nb", "$(id)"])
+    assert.ok(check({ group: bad }).errors["0.group"], bad);
+  // The host rules are unchanged with a group.
+  assert.ok(check({ group: "platform", host: "http://gitlab.com" }).errors["0.host"]);
+  assert.ok(check({ group: "platform", host: "https://gitlab.example.com:8443" }).errors["0.host"] === undefined);
+  // Repos are still checked when given beside a group.
+  assert.ok(check({ group: "platform", repos: ["group"] }).errors["0.repos"]);
 });

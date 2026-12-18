@@ -391,6 +391,8 @@ export interface TargetConfig {
   hosts: string[];
   /** owner/name, for a "github" or "gitlab" target. */
   repos?: string[];
+  /** A "gitlab" target's group path (subgroups too); its runners are read as well. */
+  group?: string;
   /** A "gitlab" target's instance; empty means https://gitlab.com. */
   host?: string;
   label: string;

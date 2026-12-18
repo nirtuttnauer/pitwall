@@ -20,6 +20,10 @@ pub struct Target {
     /// owner/name of each repo a "github" or "gitlab" target watches.
     #[serde(default)]
     pub repos: Vec<String>,
+    /// A "gitlab" target's group path (subgroups too), whose runners are read as well. Empty
+    /// means no group; at least one of repos and group is needed.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub group: String,
     /// A "gitlab" target's instance, like https://gitlab.com. Empty means gitlab.com.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host: String,
@@ -57,6 +61,23 @@ impl Target {
 pub fn valid_repo(r: &str) -> bool {
     r.split_once('/')
         .is_some_and(|(o, n)| valid_slug(o) && valid_slug(n))
+}
+
+/// A GitLab group path: 1–5 segments, each a slug, joined by "/" (a subgroup is just a longer
+/// path). The same rule as src/config.js, checked before the path reaches a URL or a shell.
+/// Unlike a repo name, a segment may end in ".git": GitLab's path rule allows it.
+pub fn valid_gitlab_group(g: &str) -> bool {
+    let parts: Vec<&str> = g.split('/').collect();
+    (1..=5).contains(&parts.len())
+        && parts.iter().all(|p| {
+            !p.is_empty()
+                && p.len() <= 100
+                && p.chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+        })
 }
 
 /// A GitLab host: https, a host name (and maybe a port), and no path beyond "/".
@@ -111,14 +132,29 @@ pub fn validate(config: &Config) -> Result<(), String> {
             if !t.hosts.is_empty() {
                 return Err(format!("{}: a {kind} target has no SSH hosts.", t.name));
             }
-            if t.repos.is_empty() || t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r)) {
+            if t.is_github() && (t.repos.is_empty() || t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r))) {
                 return Err(format!("{}: repos must be 1–50 owner/name pairs.", t.name));
             }
-            if t.is_gitlab() && !t.host.is_empty() && !valid_gitlab_host(&t.host) {
-                return Err(format!(
-                    "{}: the GitLab host must be an https URL with no path.",
-                    t.name
-                ));
+            if t.is_gitlab() {
+                let group = t.group.trim();
+                if t.repos.len() > 50 || !t.repos.iter().all(|r| valid_repo(r)) {
+                    return Err(format!("{}: repos must be up to 50 owner/name pairs.", t.name));
+                }
+                if t.repos.is_empty() && group.is_empty() {
+                    return Err(format!("{}: add at least one repo or a group.", t.name));
+                }
+                if !group.is_empty() && !valid_gitlab_group(group) {
+                    return Err(format!(
+                        "{}: the GitLab group must be a path like platform or platform/team, up to 5 parts.",
+                        t.name
+                    ));
+                }
+                if !t.host.is_empty() && !valid_gitlab_host(&t.host) {
+                    return Err(format!(
+                        "{}: the GitLab host must be an https URL with no path.",
+                        t.name
+                    ));
+                }
             }
         } else if t.source != "ssh" {
             return Err(format!("{}: unknown source {:?}.", t.name, t.source));
@@ -260,6 +296,37 @@ mod tests {
         ] {
             assert!(!valid_gitlab_host(bad), "{bad:?}");
         }
+        // A group path: 1–5 slug segments; a subgroup is just a longer path.
+        for ok in [
+            "platform",
+            "platform/team",
+            "a/b/c/d/e",
+            "_x",
+            "Group.Name-1",
+            &"a".repeat(100),
+        ] {
+            assert!(valid_gitlab_group(ok), "{ok:?}");
+        }
+        for bad in [
+            "",
+            "a/b/c/d/e/f",
+            "a//b",
+            "/a",
+            "a/",
+            "-a",
+            ".a",
+            "a b",
+            "a;b",
+            "$(id)",
+            "a/../b",
+            "a\nb",
+            "a\n",
+            "a\r",
+            &"a".repeat(101),
+            "a/é",
+        ] {
+            assert!(!valid_gitlab_group(bad), "{bad:?}");
+        }
         let base = r#"{"id":"gl","name":"GitLab","source":"gitlab","repos":["group/app"],"label":"gl","slotsPerNode":null,"enabled":true"#;
         let no_repos = r#"{"id":"gl","name":"GitLab","source":"gitlab","label":"gl","slotsPerNode":null,"enabled":true"#;
         let parse_from = |base: &str, extra: &str| {
@@ -276,7 +343,32 @@ mod tests {
         assert!(validate(&parse(r#","host":"https://gitlab.com/group""#)).is_err());
         assert!(validate(&parse(r#","hosts":["pi"]"#)).is_err());
         assert!(validate(&parse_from(no_repos, r#","repos":[]"#)).is_err());
-        // Subgroups are not supported in this slice: one slash, group/project.
+        // A group alone is enough; its path is checked like a repo name.
+        assert!(validate(&parse_from(no_repos, r#","group":"platform/team""#)).is_ok());
+        assert!(validate(&parse_from(no_repos, ",\"group\":\" platform \"")).is_ok());
+        assert!(validate(&parse(r#","group":"platform/team""#)).is_ok());
+        for bad in [
+            r#","group":"-a""#,
+            r#","group":"a/b/c/d/e/f""#,
+            r#","group":"a//b""#,
+            r#","group":"a;rm -rf""#,
+            r#","group":"a b""#,
+            r#","group":"a\nb""#,
+        ] {
+            assert!(
+                validate(&parse_from(no_repos, bad)).is_err(),
+                "group {bad:?}"
+            );
+        }
+        // The host rules are the same with a group.
+        assert!(
+            validate(&parse_from(
+                no_repos,
+                r#","group":"platform","host":"http://gitlab.com""#
+            ))
+            .is_err()
+        );
+        // Subgroups are not supported as projects yet: one slash, group/project.
         assert!(validate(&parse_from(no_repos, r#","repos":["group/sub/project"]"#)).is_err());
         let many = format!(
             r#","repos":{:?}"#,
