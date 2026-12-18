@@ -9,6 +9,7 @@
     "strict": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
+    "types": ["node"],
     "noEmit": true,
     "skipLibCheck": true,
     "paths": { "@/*": ["./src/*"] }
