@@ -87,10 +87,10 @@ export function failureReasons(history, samples = []) {
  * What to fix first: failures grouped by job and failed step over the last `days`, ranked by
  * the bay time they burned. → [{ repo, name, step, count, lostMs, lastAt, reason }]
  * @param {HistoryLine[]} history
- * @param {Map<number, string>} reasons
+ * @param {Map<number, "starved" | "flaky" | "broken">} reasons
  * @param {number} now
  * @param {number} [days]
- * @returns {(Omit<FixGroup, "why"> & { reason: string | null })[]}
+ * @returns {(Omit<FixGroup, "why"> & { reason: "starved" | "flaky" | "broken" | null })[]}
  */
 export function fixFirst(history, reasons, now, days = 30) {
   /** @type {Map<string, FixGroup>} */
@@ -117,6 +117,11 @@ export function fixFirst(history, reasons, now, days = 30) {
     if (why) g.why[why] = (g.why[why] ?? 0) + 1;
   }
   return [...groups.values()]
-    .map(({ why, ...g }) => ({ ...g, reason: Object.entries(why).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null }))
+    .map(({ why, ...g }) => ({
+      ...g,
+      reason: /** @type {"starved" | "flaky" | "broken" | null} */ (
+        Object.entries(why).sort((a, b) => b[1] - a[1])[0]?.[0] ?? null
+      ),
+    }))
     .sort((a, b) => b.lostMs - a.lostMs);
 }

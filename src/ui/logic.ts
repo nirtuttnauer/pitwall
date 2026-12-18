@@ -41,12 +41,7 @@ export interface Fix {
   lastAt: number;
   reason: Reason | null;
 }
-export const fixFirst = reasons.fixFirst as unknown as (
-  history: HistoryRecord[],
-  why: Map<number, Reason>,
-  now: number,
-  days?: number,
-) => Fix[];
+export { fixFirst } from "../reasons.js";
 
 export interface Replay {
   jobs: number;
