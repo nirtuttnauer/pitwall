@@ -123,6 +123,17 @@ pub struct Queued {
     pub starts_high: f64,
 }
 
+/// A runner pod that has held a bay this long without a job: the runners aren't being
+/// given work.
+pub const STUCK_MS: i64 = 5 * 60_000;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stuck {
+    pub runners: usize,
+    pub since: i64,
+    pub queued: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct TargetView {
     pub target: TargetState,
@@ -132,6 +143,8 @@ pub struct TargetView {
     pub queue: Vec<Queued>,
     pub slots: usize,
     pub running_count: usize,
+    /// Runners up for a while with no job, while jobs wait, or None.
+    pub stuck: Option<Stuck>,
 }
 
 #[derive(Clone, Debug)]
@@ -324,7 +337,13 @@ pub fn views(full: &str, jobs: &[Job]) -> Vec<JobView> {
 }
 
 /// One target's nodes with their bays, and its queue.
-fn target_view(t: &TargetState, all: &[JobView], times: &RunTimes, now: i64) -> TargetView {
+fn target_view(
+    t: &TargetState,
+    all: &[JobView],
+    times: &RunTimes,
+    now: i64,
+    loading: bool,
+) -> TargetView {
     let jobs: Vec<&JobView> = all.iter().filter(|j| j.job.target_id == t.id).collect();
     let mut running: Vec<&JobView> = jobs
         .iter()
@@ -430,7 +449,7 @@ fn target_view(t: &TargetState, all: &[JobView], times: &RunTimes, now: i64) -> 
             .collect()
     };
     let (typical, quick, slow) = (play(0.5), play(0.25), play(0.75));
-    let queue = queued
+    let queue: Vec<Queued> = queued
         .iter()
         .enumerate()
         .map(|(k, j)| Queued {
@@ -443,6 +462,27 @@ fn target_view(t: &TargetState, all: &[JobView], times: &RunTimes, now: i64) -> 
         })
         .collect();
     let busy: usize = nodes.iter().map(|n| n.busy).sum();
+    // A runner pod holding its bay too long, while the data is fresh and the target answers.
+    let stuck_bays: Vec<&Bay> = bays
+        .iter()
+        .copied()
+        .filter(|b| {
+            b.job.is_none()
+                && b.pod.is_some()
+                && !loading
+                && t.ok
+                && b.since.is_some_and(|s| now - s > STUCK_MS)
+        })
+        .collect();
+    let stuck = stuck_bays.first().map(|_| Stuck {
+        runners: stuck_bays.len(),
+        since: stuck_bays
+            .iter()
+            .filter_map(|b| b.since)
+            .min()
+            .unwrap_or(now),
+        queued: queue.len(),
+    });
     TargetView {
         running_count: if nodes.is_empty() {
             running.len()
@@ -454,6 +494,7 @@ fn target_view(t: &TargetState, all: &[JobView], times: &RunTimes, now: i64) -> 
         waiting,
         queue,
         slots,
+        stuck,
     }
 }
 
@@ -635,7 +676,7 @@ pub fn build(data: &State, now: i64, window_ms: i64, history: &[HistoryRecord]) 
     let targets: Vec<TargetView> = data
         .targets
         .iter()
-        .map(|t| target_view(t, &all, &times, now))
+        .map(|t| target_view(t, &all, &times, now, data.github.checked_at.is_none()))
         .collect();
 
     // ---- Metrics for the window, across all targets
@@ -806,7 +847,11 @@ mod tests {
             targets: vec![t.clone()],
             repos: t.repos.clone(),
             jobs,
-            ..State::default()
+            // The page's fixture was built with fresh data, so a stuck runner counts.
+            github: crate::poller::GithubState {
+                checked_at: Some(now),
+                ..Default::default()
+            },
         };
         let m = build(&state, now, c["windowMs"].as_i64().unwrap(), &[]);
         let e = &c["expect"];
@@ -828,6 +873,17 @@ mod tests {
         );
         assert_eq!(m.active_repos.len(), want("activeRepos"));
         assert_eq!(m.stale_jobs, want("staleJobs"));
+        let stuck = m.targets[0].stuck.as_ref().expect("a stuck runner");
+        let want_stuck = &e["stuck"][0];
+        assert_eq!(
+            stuck.runners,
+            want_stuck["runners"].as_u64().unwrap() as usize
+        );
+        assert_eq!(stuck.since, want_stuck["since"].as_i64().unwrap());
+        assert_eq!(
+            stuck.queued,
+            want_stuck["queued"].as_u64().unwrap() as usize
+        );
         let bays: Vec<&Bay> = m
             .targets
             .iter()

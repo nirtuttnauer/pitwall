@@ -475,6 +475,7 @@ test("the model summary matches the shared fixture", () => {
         ),
       ),
       staleJobs: m.stale.jobs,
+      stuck: m.targets.map((T) => T.stuck),
       activeRepos: m.activeRepos.length,
       metrics: {
         jobs: m.metrics.jobs,
