@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// @ts-check
 
 // Pitwall — browser version. Polls each configured target and GitHub in the background
 // (src/poller.js) and serves the dashboard on localhost. The Tauri app in src-tauri/ runs
@@ -30,6 +31,30 @@ import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
 import { addableRepos, checkRepoChange, lineSplitter, REPO_CHANGE_TIMEOUT_MS, repoCommand } from "./src/registry.js";
 import { checksDisabled, newerRelease } from "./src/updates.js";
+
+/**
+ * A request and the response being written, as Node's http server gives them.
+ * @typedef {import("node:http").IncomingMessage} Req
+ * @typedef {import("node:http").ServerResponse} Res
+ */
+
+/**
+ * What execFile rejects with: node's error, plus what the command printed.
+ * @typedef {Error & { killed?: boolean, signal?: string | null, stderr?: string | Buffer, code?: number | string, cmd?: string }} ExecError
+ */
+
+/**
+ * A spawned child whose stdout and stderr are piped.
+ * @typedef {import("node:child_process").ChildProcessByStdio<null, import("node:stream").Readable, import("node:stream").Readable>} PipedChild
+ */
+
+/**
+ * What a plugin route gets besides the request and response.
+ * @typedef {Object} RouteCtx
+ * @property {(status: number, body: unknown) => void} json
+ * @property {() => Promise<unknown>} body
+ * @property {URLSearchParams} query
+ */
 
 const run = promisify(execFile);
 const gzipAsync = promisify(gzipCallback);
@@ -87,7 +112,12 @@ const sshOpts = [
 const IN_CLUSTER = "in-cluster";
 const IN_POD = Boolean(process.env.KUBERNETES_SERVICE_HOST);
 
-/** The program and arguments that run a script on a target's host: over ssh, or here in a pod. */
+/**
+ * The program and arguments that run a script on a target's host: over ssh, or here in a pod.
+ * @param {string} host
+ * @param {string} command
+ * @returns {[string, string[]]}
+ */
 function onHost(host, command) {
   if (host !== IN_CLUSTER) return ["ssh", [...sshOpts, host, command]];
   if (!IN_POD) throw new Error("this host only works when Pitwall runs inside Kubernetes (see the Helm chart).");
@@ -101,13 +131,16 @@ const repoScript = await readFile(join(HERE, "pi-repo.sh"), "utf8");
 /**
  * Give a repo runners or take them away (pi-repo.sh), on the first of the target's hosts that
  * answers. Each progress line goes to onLine as it comes; resolves with the last one.
+ * @param {ReturnType<typeof checkRepoChange>} change
+ * @param {(line: string) => void} onLine
+ * @returns {Promise<string>}
  */
 function changeRepo({ hosts, ...change }, onLine) {
   const command = repoCommand(repoScript, change);
   const host = hosts.find(isValidHost);
   if (!host) return Promise.reject(new Error("No valid SSH host for that target."));
   return new Promise((resolve, reject) => {
-    const child = spawn(...onHost(host, command), { stdio: ["ignore", "pipe", "pipe"] });
+    const child = /** @type {PipedChild} */ (spawn(...onHost(host, command), { stdio: ["ignore", "pipe", "pipe"] }));
     const timer = setTimeout(() => child.kill(), REPO_CHANGE_TIMEOUT_MS);
     let last = "";
     let err = "";
@@ -138,23 +171,33 @@ function changeRepo({ hosts, ...change }, onLine) {
     });
   });
 }
+/** @type {string | null} */
 let changing = null; // the repo change running now: one at a time
 
 /**
  * The line worth showing from a failed ssh call. Never the message node builds on its own,
  * which repeats the whole command: the remote script, whose last line means nothing.
+ * @param {unknown} e
+ * @returns {string}
  */
 function sshError(e) {
-  if (e.killed || e.signal) return "no answer within 20s";
-  const said = String(e.stderr ?? "")
+  const err = /** @type {ExecError} */ (e);
+  if (err.killed || err.signal) return "no answer within 20s";
+  const said = String(err.stderr ?? "")
     .trim()
     .split("\n")
     .pop();
   if (said) return said;
-  return typeof e.code === "number" ? `exited with code ${e.code}` : String(e.code ?? e.message ?? e);
+  return typeof err.code === "number" ? `exited with code ${err.code}` : String(err.code ?? err.message ?? err);
 }
 
+/**
+ * @param {string[]} hosts
+ * @param {{ full?: boolean }} [opts]
+ * @returns {Promise<{ host: string, stdout: string }>}
+ */
 async function piSnapshot(hosts, { full = true } = {}) {
+  /** @type {string[]} */
   const errs = [];
   for (const host of hosts) {
     if (!isValidHost(host)) {
@@ -178,18 +221,29 @@ let config = emptyConfig();
 try {
   config = validateConfig(JSON.parse(await readFile(CONFIG, "utf8"))).config;
 } catch (e) {
+  const err = /** @type {NodeJS.ErrnoException} */ (e);
   // A damaged file is set aside, so the next save can't overwrite the only copy of your targets.
-  if (e.code !== "ENOENT") {
+  if (err.code !== "ENOENT") {
     const aside = `${CONFIG}.damaged-${Date.now()}`;
     await copyFile(CONFIG, aside).catch(() => {});
-    console.error(`Couldn't read ${CONFIG} (${e.message}). A copy is at ${aside}; starting with no targets.`);
+    console.error(`Couldn't read ${CONFIG} (${err.message}). A copy is at ${aside}; starting with no targets.`);
   }
 }
+/** @type {Record<string, import("./src/poller.js").Repo[]>} */
 let repoCache = {};
 try {
   repoCache = JSON.parse(await readFile(REPO_CACHE, "utf8"));
 } catch {}
 
+/**
+ * Read a JSONL file, drop what is too old and write it back when something was dropped.
+ * @template T
+ * @param {string} file
+ * @param {(text: string) => T[]} parse
+ * @param {(items: T[], now: number) => T[]} pruneFn
+ * @param {(items: T[]) => string[]} serialize
+ * @returns {Promise<T[]>}
+ */
 async function loadPrunedLog(file, parse, pruneFn, serialize) {
   try {
     const loaded = parse(await readFile(file, "utf8"));
@@ -217,7 +271,7 @@ const hostRunners = createHostRunners({
     cpus: os.cpus,
     totalmem: os.totalmem,
     freemem: os.freemem,
-    uid: typeof process.getuid === "function" ? process.getuid() : null,
+    uid: /** @type {number | undefined} */ (typeof process.getuid === "function" ? process.getuid() : null),
   },
   env: process.env,
   demo: DEMO,
@@ -228,11 +282,11 @@ const hostRunners = createHostRunners({
     const child = spawn(file, args, { ...opts, detached: true, stdio: "ignore", windowsHide: true });
     child.on("error", () => {});
     child.unref();
-    return child.pid;
+    return /** @type {number} */ (child.pid);
   },
   alive: (pid) => {
     try {
-      return Number.isInteger(pid) && process.kill(pid, 0);
+      return Number.isInteger(pid) && process.kill(/** @type {number} */ (pid), 0);
     } catch {
       return false;
     }
@@ -253,14 +307,15 @@ const poller = createPoller({
   ghToken,
   hostRunners: () => hostRunners.live(),
   getConfig: () => config,
-  getHistory: () => history,
+  getHistory: () => /** @type {import("./src/model.js").HistoryRun[]} */ (history),
   headers: { "User-Agent": "pitwall" },
   repoCache,
   onRepos: (cache) => writeFile(REPO_CACHE, JSON.stringify(cache)).catch(() => {}),
   recorded: history.map((r) => r.id),
   onHistory: (records) => {
-    history.push(...records);
-    appendFile(HISTORY, `${toLines(records).join("\n")}\n`).catch(() => {});
+    const lines = /** @type {import("./src/history.js").HistoryLine[]} */ (/** @type {unknown} */ (records));
+    history.push(...lines);
+    appendFile(HISTORY, `${toLines(lines).join("\n")}\n`).catch(() => {});
   },
 });
 if (!DEMO) {
@@ -291,21 +346,27 @@ if (!DEMO) {
 
 const LOG_TAIL = 400_000; // characters of a job log sent to the page
 
-/** A job log through `gh`. Logs carry color codes, which newer gh versions only print when allowed. */
+/**
+ * A job log through `gh`. Logs carry color codes, which newer gh versions only print when allowed.
+ * @param {string} apiPath
+ * @returns {Promise<string>}
+ */
 async function ghLog(apiPath) {
   const opts = { maxBuffer: 64 << 20, timeout: 30_000 };
   try {
     return (await run("gh", ["api", "--allow-escape-sequences", apiPath], opts)).stdout;
   } catch (e) {
-    if (!/unknown flag/.test(String(e.stderr))) throw e;
+    if (!/unknown flag/.test(String(/** @type {ExecError} */ (e).stderr))) throw e;
     return (await run("gh", ["api", apiPath], opts)).stdout; // older gh: no such flag, no such check
   }
 }
+/** @param {unknown} text @returns {string | undefined} */
 const logError = (text) =>
   /404|Not Found/.test(String(text))
     ? "GitHub has no log for this job yet (logs appear once a job finishes, and expire after a while)."
     : String(text).trim().split("\n").pop();
 
+/** @type {Record<string, string>} */
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -318,6 +379,7 @@ const TYPES = {
 };
 // Text compresses well; images are compressed already.
 const COMPRESS = new Set([".html", ".js", ".css", ".svg", ".webmanifest"]);
+/** @type {{ version: string }} */
 const { version: VERSION } = JSON.parse(await readFile(join(HERE, "package.json"), "utf8"));
 
 // Plugins named in PITWALL_PLUGINS (src/plugins.js): extra routes and screens, off by default.
@@ -333,7 +395,14 @@ const plugins = await loadPlugins(pluginSpecs(), {
 
 // A newer release, for the page to mention: asked at start and every 6 hours (not in the demo).
 // `checked` stays false until GitHub has answered once, so the page can tell "up to date" apart.
+/**
+ * @typedef {Object} Updates
+ * @property {{ version: string, url: string } | null} latest
+ * @property {boolean} checked
+ */
+/** @type {Updates} */
 const updates = { latest: null, checked: false };
+/** @returns {Promise<Updates>} */
 async function checkUpdates() {
   try {
     updates.latest = await newerRelease(VERSION);
@@ -343,6 +412,10 @@ async function checkUpdates() {
   }
   return updates;
 }
+/**
+ * @param {boolean} demo
+ * @returns {{ demo: boolean, version: string, update?: { version: string, url: string } | null, updateChecked?: boolean }}
+ */
 const info = (demo) => ({
   demo,
   version: VERSION,
@@ -364,7 +437,20 @@ const PAGE_CSP =
 // Files from dist/, read and kept with their gzip and an ETag. Files in assets/ have a
 // content hash in their name, so they are cached forever; pages are revalidated by mtime
 // so `npm run build:web` still takes effect under a running server.
+/**
+ * @typedef {Object} StaticFile
+ * @property {Buffer} body
+ * @property {Buffer | null} gzip
+ * @property {string} etag
+ * @property {string} cache
+ * @property {number} mtimeMs
+ */
+/** @type {Map<string, StaticFile>} */
 const files = new Map();
+/**
+ * @param {string} name
+ * @returns {Promise<StaticFile>}
+ */
 async function staticFile(name) {
   const immutable = name.startsWith("assets/");
   const hit = files.get(name);
@@ -385,16 +471,31 @@ async function staticFile(name) {
   return file;
 }
 
+/**
+ * @param {Res} res
+ * @param {number} status
+ * @param {unknown} body
+ */
 const json = (res, status, body) => {
   res.writeHead(status, { ...SECURITY, "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(JSON.stringify(body));
 };
+/**
+ * @param {Res} res
+ * @param {string} body
+ * @param {boolean} [head]
+ */
 const text = (res, body, head = false) => {
   res.writeHead(200, { ...SECURITY, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
   return res.end(head ? undefined : body);
 };
+/**
+ * @param {Res} res
+ * @param {(send: (o: unknown) => void) => Promise<unknown>} fn
+ */
 async function streamNdjson(res, fn) {
   res.writeHead(200, { ...SECURITY, "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+  /** @param {unknown} o */
   const send = (o) => res.write(`${JSON.stringify(o)}\n`);
   try {
     await fn(send);
@@ -403,8 +504,14 @@ async function streamNdjson(res, fn) {
   }
 }
 
+/**
+ * @param {Req} req
+ * @param {number} [limit]
+ * @returns {Promise<string>}
+ */
 async function readBody(req, limit = 64 * 1024) {
   let size = 0;
+  /** @type {Buffer[]} */
   const chunks = [];
   for await (const c of req) {
     size += c.length;
@@ -414,10 +521,16 @@ async function readBody(req, limit = 64 * 1024) {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** @param {string} s */
 const sha = (s) => createHash("sha256").update(s).digest();
 const DISPLAY_TOKEN_SHA = DISPLAY_TOKEN ? sha(DISPLAY_TOKEN) : null;
 const METRICS_TOKEN_SHA = METRICS_TOKEN ? sha(METRICS_TOKEN) : null;
-/** A request that carries the display token, when one is set. */
+/**
+ * A request that carries the display token, when one is set.
+ * @param {Req} req
+ * @param {URL} url
+ * @returns {boolean}
+ */
 function displayTokenOk(req, url) {
   if (!DISPLAY_TOKEN_SHA) return false;
   const auth = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
@@ -425,13 +538,22 @@ function displayTokenOk(req, url) {
   return timingSafeEqual(sha(given), DISPLAY_TOKEN_SHA);
 }
 
-/** A request that carries the metrics token, when one is set. Header only: Prometheus sends it. */
+/**
+ * A request that carries the metrics token, when one is set. Header only: Prometheus sends it.
+ * @param {Req} req
+ * @returns {boolean}
+ */
 function metricsTokenOk(req) {
   if (!METRICS_TOKEN_SHA) return false;
   const given = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1] ?? "";
   return timingSafeEqual(sha(given), METRICS_TOKEN_SHA);
 }
 
+/**
+ * @param {Req} req
+ * @param {number} port
+ * @returns {boolean}
+ */
 function isAllowedClient(req, port) {
   const site = req.headers["sec-fetch-site"];
   return (
@@ -442,7 +564,11 @@ function isAllowedClient(req, port) {
   );
 }
 
-/** /metrics: what the dashboard shows, for Prometheus, VictoriaMetrics or the OpenTelemetry Collector. */
+/**
+ * /metrics: what the dashboard shows, for Prometheus, VictoriaMetrics or the OpenTelemetry Collector.
+ * @param {Req} req
+ * @param {Res} res
+ */
 function sendMetrics(req, res) {
   const now = Date.now();
   const body = DEMO
@@ -452,9 +578,21 @@ function sendMetrics(req, res) {
   return res.end(req.method === "HEAD" ? undefined : body);
 }
 
-/** /api/display: JSON by default, ?format=text for plain lines (?width=, ?max= to fit the panel). */
+/**
+ * /api/display: JSON by default, ?format=text for plain lines (?width=, ?max= to fit the panel).
+ * @param {Req} req
+ * @param {Res} res
+ * @param {URL} url
+ */
 function sendDisplay(req, res, url) {
   const q = url.searchParams;
+  /**
+   * @param {string | null} v
+   * @param {number} lo
+   * @param {number} hi
+   * @param {number} d
+   * @returns {number}
+   */
   const clamp = (v, lo, hi, d) =>
     Number.isFinite(Number(v)) && v !== null ? Math.min(hi, Math.max(lo, Math.floor(Number(v)))) : d;
   const now = Date.now();
@@ -466,7 +604,11 @@ function sendDisplay(req, res, url) {
   return json(res, 200, summary);
 }
 
-/** Job log: text, last part only. The repo must be one a target serves. */
+/**
+ * Job log: text, last part only. The repo must be one a target serves.
+ * @param {Res} res
+ * @param {URL} url
+ */
 async function logTail(res, url) {
   const repo = url.searchParams.get("repo"),
     job = url.searchParams.get("job");
@@ -476,14 +618,22 @@ async function logTail(res, url) {
     const stdout = await ghLog(`repos/${repo}/actions/jobs/${job}/logs`);
     return text(res, stdout.slice(-LOG_TAIL));
   } catch (e) {
-    return json(res, 502, { error: logError(e.stderr || e.message) });
+    const err = /** @type {ExecError} */ (e);
+    return json(res, 502, { error: logError(err.stderr || err.message) });
   }
 }
 
-/** Live log of a running job: read from its runner pod over SSH. */
+/**
+ * Live log of a running job: read from its runner pod over SSH.
+ * @param {Res} res
+ * @param {URL} url
+ */
 async function liveLog(res, url) {
   try {
-    const { hosts, namespace, pod } = runnerPodFor(poller.state, Number(url.searchParams.get("job")));
+    const { hosts, namespace, pod } = runnerPodFor(
+      /** @type {import("./src/livelog.js").LiveState} */ (/** @type {unknown} */ (poller.state)),
+      Number(url.searchParams.get("job")),
+    );
     const host = hosts.find(isValidHost);
     if (!host) throw new Error("No valid SSH host for that target.");
     const { stdout } = await run(...onHost(host, liveLogCommand(liveLogScript, namespace, pod)), {
@@ -492,21 +642,32 @@ async function liveLog(res, url) {
     });
     return text(res, stdout);
   } catch (e) {
-    return json(res, 502, { error: e.cmd ? sshError(e) : String(e.message ?? e) });
+    const err = /** @type {ExecError} */ (e);
+    return json(res, 502, { error: err.cmd ? sshError(e) : String(err.message ?? e) });
   }
 }
 
-/** The check of a host-runner request: what it would expose. */
+/**
+ * The check of a host-runner request: what it would expose.
+ * @param {Req} req
+ * @param {Res} res
+ */
 async function hostRunnerCheck(req, res) {
   try {
     return json(res, 200, await hostRunners.check(JSON.parse(await readBody(req))));
   } catch (e) {
-    return json(res, 400, { error: String(e?.message ?? e) });
+    return json(res, 400, { error: String(/** @type {any} */ (e)?.message ?? e) });
   }
 }
 
-/** Register or remove this machine's runner, streamed one JSON object per line. */
+/**
+ * Register or remove this machine's runner, streamed one JSON object per line.
+ * @param {Req} req
+ * @param {Res} res
+ * @param {"add" | "remove"} op
+ */
 async function hostRunnerChange(req, res, op) {
+  /** @type {any} */
   let body;
   try {
     body = JSON.parse(await readBody(req));
@@ -522,15 +683,19 @@ async function hostRunnerChange(req, res, op) {
       send({ done: true, ok: true, message });
       plugins.emit("host-runner", { op, ok: true, message });
     } catch (e) {
-      send({ done: true, ok: false, error: String(e?.message ?? e) });
-      plugins.emit("host-runner", { op, ok: false, error: String(e?.message ?? e) });
+      send({ done: true, ok: false, error: String(/** @type {any} */ (e)?.message ?? e) });
+      plugins.emit("host-runner", { op, ok: false, error: String(/** @type {any} */ (e)?.message ?? e) });
     } finally {
       poller.rescan();
     }
   });
 }
 
-/** Run an action (cancel, rerun) and tell the plugins. */
+/**
+ * Run an action (cancel, rerun) and tell the plugins.
+ * @param {Req} req
+ * @param {Res} res
+ */
 async function actionRoute(req, res) {
   try {
     const body = JSON.parse(await readBody(req));
@@ -538,17 +703,22 @@ async function actionRoute(req, res) {
     plugins.emit("action", { action: body.action, repo: body.repo, id: body.id });
     return json(res, 200, { ok: true });
   } catch (e) {
-    return json(res, 400, { error: String(e?.message ?? e) });
+    return json(res, 400, { error: String(/** @type {any} */ (e)?.message ?? e) });
   }
 }
 
-/** Give a repo runners or take them away, streamed one JSON object per line. */
+/**
+ * Give a repo runners or take them away, streamed one JSON object per line.
+ * @param {Req} req
+ * @param {Res} res
+ */
 async function repoChangeRoute(req, res) {
+  /** @type {ReturnType<typeof checkRepoChange>} */
   let change;
   try {
     change = checkRepoChange(poller.state, config, JSON.parse(await readBody(req)));
   } catch (e) {
-    return json(res, 400, { error: String(e?.message ?? e) });
+    return json(res, 400, { error: String(/** @type {any} */ (e)?.message ?? e) });
   }
   if (changing) return json(res, 409, { error: `Still working on ${changing}.` });
   changing = `${change.owner}/${change.repo}`;
@@ -559,8 +729,8 @@ async function repoChangeRoute(req, res) {
       send({ done: true, ok: true, message });
       plugins.emit("repos", { ...what, ok: true, message });
     } catch (e) {
-      send({ done: true, ok: false, error: String(e?.message ?? e) });
-      plugins.emit("repos", { ...what, ok: false, error: String(e?.message ?? e) });
+      send({ done: true, ok: false, error: String(/** @type {any} */ (e)?.message ?? e) });
+      plugins.emit("repos", { ...what, ok: false, error: String(/** @type {any} */ (e)?.message ?? e) });
     } finally {
       changing = null;
       poller.rescan();
@@ -568,7 +738,11 @@ async function repoChangeRoute(req, res) {
   });
 }
 
-/** Save the targets the page sends, and start watching them. */
+/**
+ * Save the targets the page sends, and start watching them.
+ * @param {Req} req
+ * @param {Res} res
+ */
 async function configRoute(req, res) {
   try {
     const { config: next, errors } = validateConfig(JSON.parse(await readBody(req)));
@@ -585,7 +759,7 @@ async function configRoute(req, res) {
 }
 
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url, "http://localhost");
+  const url = new URL(/** @type {string} */ (req.url), "http://localhost");
   const path = url.pathname;
   // ?since=<ms>: only the health samples after then, so the machine page can top up its graphs.
   const since = Number(url.searchParams.get("since"));
@@ -595,7 +769,7 @@ const server = createServer(async (req, res) => {
   // Origin stops cross-site reads (src/origin.js). Sec-Fetch-Site stops another site's <img> or
   // <script> tags from making this server call GitHub, gh or ssh for it: those send no Origin,
   // but browsers mark them cross-site.
-  const port = server.address().port;
+  const port = /** @type {import("node:net").AddressInfo} */ (server.address()).port;
   // The desk display summary: read-only, and the one route a device on the network may reach
   // with the display token. Without one it is held to the same rule as the rest of the API.
   if (
@@ -617,7 +791,7 @@ const server = createServer(async (req, res) => {
   // Plugins answer the same way in the demo and for real; they decide what the demo means to them.
   if (path === "/api/plugins" && req.method === "GET") return json(res, 200, plugins.list());
   if (path.startsWith("/api/x/")) {
-    const route = plugins.route(req.method, path);
+    const route = plugins.route(/** @type {string} */ (req.method), path);
     if (!route) return json(res, 404, { error: "No such plugin route." });
     // The same rule as Pitwall's own API: only this page may call what changes something.
     if (
@@ -626,13 +800,17 @@ const server = createServer(async (req, res) => {
     )
       return json(res, 403, { error: "Forbidden" });
     try {
-      return await route.handler(req, res, {
-        json: (status, body) => json(res, status, body),
-        body: async () => JSON.parse((await readBody(req)) || "null"),
-        query: url.searchParams,
-      });
+      return await route.handler(
+        req,
+        res,
+        /** @type {RouteCtx} */ ({
+          json: (status, body) => json(res, status, body),
+          body: async () => JSON.parse((await readBody(req)) || "null"),
+          query: url.searchParams,
+        }),
+      );
     } catch (e) {
-      if (!res.headersSent) return json(res, 500, { error: String(e?.message ?? e) });
+      if (!res.headersSent) return json(res, 500, { error: String(/** @type {any} */ (e)?.message ?? e) });
       return res.end();
     }
   }
@@ -645,6 +823,8 @@ const server = createServer(async (req, res) => {
 
   if (DEMO) {
     // The demo's answers, as rows: [path, method (null: any), status, kind, handler].
+    /** @typedef {[string, string | null, number, "json" | "text", () => any]} DemoRow */
+    /** @type {DemoRow[]} */
     const demos = [
       ["/api/state", null, 200, "json", () => demoState(Date.now())],
       ["/api/history", null, 200, "json", () => demoHistory(Date.now())],
@@ -671,6 +851,8 @@ const server = createServer(async (req, res) => {
   }
 
   // The plain reads: one table, so a new one is a row and its method is decided once.
+  /** @typedef {[string, string | null, () => unknown]} ReadRow */
+  /** @type {ReadRow[]} */
   const reads = [
     ["/api/state", null, () => ({ ...poller.state, now: Date.now() })], // any method, as before
     ["/api/info", null, () => info(false)],
@@ -689,6 +871,8 @@ const server = createServer(async (req, res) => {
   }
 
   // The streaming reads, as rows: [path, handler].
+  /** @typedef {[string, (res: Res, url: URL) => unknown]} StreamRow */
+  /** @type {StreamRow[]} */
   const streams = [
     ["/api/log", logTail],
     ["/api/live-log", liveLog],
@@ -699,9 +883,9 @@ const server = createServer(async (req, res) => {
   if (path === "/api/repos/addable" && req.method === "GET") {
     try {
       const target = url.searchParams.get("target");
-      return json(res, 200, await addableRepos(poller.get, poller.state, target));
+      return json(res, 200, await addableRepos(poller.get, poller.state, /** @type {string} */ (target)));
     } catch (e) {
-      return json(res, 502, { error: String(e?.message ?? e) });
+      return json(res, 502, { error: String(/** @type {any} */ (e)?.message ?? e) });
     }
   }
 
@@ -713,6 +897,8 @@ const server = createServer(async (req, res) => {
   // This machine as a runner: what's registered here, a check of a request (what it would
   // expose), and registering or removing, streamed like a repo change.
   if (path === "/api/host-runner" && req.method === "GET") return json(res, 200, await hostRunners.status());
+  /** @typedef {[string, (req: Req, res: Res) => unknown]} HostRoute */
+  /** @type {HostRoute[]} */
   const hostRoutes = [
     ["/api/host-runner/check", hostRunnerCheck],
     ["/api/host-runner/add", (req, res) => hostRunnerChange(req, res, "add")],
@@ -724,6 +910,8 @@ const server = createServer(async (req, res) => {
       return handler(req, res);
     }
 
+  /** @typedef {[string, string, (req: Req, res: Res) => unknown]} WriteRoute */
+  /** @type {WriteRoute[]} */
   const writes = [
     ["POST", "/api/action", actionRoute],
     ["POST", "/api/repos/change", repoChangeRoute],
@@ -747,18 +935,21 @@ const server = createServer(async (req, res) => {
   } catch {
     return res.writeHead(404, SECURITY).end();
   }
+  /** @type {Record<string, string | number>} */
   const headers = { ...SECURITY, "Content-Type": type, "Cache-Control": file.cache, ETag: file.etag };
   if (type.startsWith("text/html")) headers["Content-Security-Policy"] = PAGE_CSP;
   if (file.gzip) headers.Vary = "Accept-Encoding";
   if (req.headers["if-none-match"] === file.etag) return res.writeHead(304, headers).end();
   const gzip = file.gzip && /\bgzip\b/.test(req.headers["accept-encoding"] ?? "");
-  const body = gzip ? file.gzip : file.body;
+  const body = gzip ? /** @type {Buffer} */ (file.gzip) : file.body;
   if (gzip) headers["Content-Encoding"] = "gzip";
   headers["Content-Length"] = body.length;
   res.writeHead(200, headers);
   res.end(req.method === "HEAD" ? undefined : body);
 }).listen(PORT, HOST, () => {
-  console.log(`Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${server.address().port}`);
+  console.log(
+    `Pitwall${DEMO ? " (demo data)" : ""} → http://localhost:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`,
+  );
   // Pitwall has no login. The Host and Origin checks above stop other websites, not other
   // machines: anything that can reach this port can set its own Host header.
   if (!LOOPBACK.has(HOST) && process.env.PITWALL_CONTAINER !== "1")
@@ -767,7 +958,23 @@ const server = createServer(async (req, res) => {
     );
 });
 
-/** Starts a single-route, token-gated listener on its own port (desk display or Prometheus scraper). */
+/**
+ * A single-route listener: which port and host, the token that gates it, and what it serves.
+ * @typedef {Object} Sidecar
+ * @property {string | undefined} port
+ * @property {string} host
+ * @property {{ port: string, token: string }} tokenEnv
+ * @property {boolean} tokenPresent
+ * @property {string} route
+ * @property {string} label
+ * @property {(req: Req, url: URL) => boolean} checkToken
+ * @property {(req: Req, res: Res, url: URL) => unknown} handle
+ */
+
+/**
+ * Starts a single-route, token-gated listener on its own port (desk display or Prometheus scraper).
+ * @param {Sidecar} options
+ */
 function startSidecarServer({ port, host, tokenEnv, tokenPresent, route, label, checkToken, handle }) {
   if (!port) return;
   if (!tokenPresent) {
@@ -775,12 +982,14 @@ function startSidecarServer({ port, host, tokenEnv, tokenPresent, route, label, 
     process.exit(1);
   }
   const s = createServer((req, res) => {
-    const url = new URL(req.url, "http://localhost");
+    const url = new URL(/** @type {string} */ (req.url), "http://localhost");
     if (url.pathname !== route) return res.writeHead(404, SECURITY).end();
     if (req.method !== "GET" && req.method !== "HEAD") return res.writeHead(405, SECURITY).end();
     if (!checkToken(req, url)) return json(res, 403, { error: "Forbidden" });
     return handle(req, res, url);
-  }).listen(Number(port), host, () => console.log(`${label} → port ${s.address().port}, ${route} only`));
+  }).listen(Number(port), host, () =>
+    console.log(`${label} → port ${/** @type {import("node:net").AddressInfo} */ (s.address()).port}, ${route} only`),
+  );
 }
 
 // Desk devices: /api/display with the token, on its own port, and nothing else.
