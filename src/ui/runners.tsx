@@ -4,7 +4,7 @@ import { Check, ChevronRight, Copy } from "lucide-react";
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { ago, approx, clock, dur, pct } from "../format.js";
@@ -13,7 +13,7 @@ import { AuthorChip } from "./authors";
 import { ActionButton, bayNames, ChangeChip, ExtLink, KIND_INK, label, Notice, useCopy } from "./bits";
 import { startsIn } from "./changes";
 import { ghostGap, stepLayout } from "./logic";
-import { openMachine, openSettings } from "./store";
+import { openMachine, openSettings, startPreview, tauri } from "./store";
 import type { Bay, Ghost, Model, NodeInfo, Step, Target } from "./types";
 
 const level = (x: number, warm: number, hot: number) => (x > hot ? "hot" : x > warm ? "warm" : "");
@@ -292,7 +292,7 @@ function Delta({ st, now, ghost }: { st: NonNullable<ReturnType<typeof stepInfo>
 }
 
 /** A quiet button that copies a shell command; the command itself is in its tooltip. */
-function CopyCommand({ text, label }: { text: string; label: string }) {
+export function CopyCommand({ text, label }: { text: string; label: string }) {
   const { copied, copy } = useCopy();
   return (
     <Tooltip>
@@ -656,23 +656,98 @@ export function BayLights({ m, now }: { m: Model; now: number }) {
   );
 }
 
+/** One way in on the first run: what it is, what it needs, and the button that starts it. */
+function FirstRunChoice({
+  title,
+  note,
+  children,
+  action,
+}: {
+  title: string;
+  note: ReactNode;
+  children?: ReactNode;
+  action: ReactNode;
+}) {
+  return (
+    <section className="flex flex-col gap-3 rounded-lg border bg-card p-4">
+      <div className="grid gap-1">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <p className="text-xs leading-snug text-muted-foreground">{note}</p>
+      </div>
+      {children && <ul className="grid gap-1.5 text-xs text-muted-foreground">{children}</ul>}
+      <div className="mt-auto pt-1">{action}</div>
+    </section>
+  );
+}
+
+/** A check to run before adding a target, with its command to copy. */
+function ReadyCheck({ text, command }: { text: ReactNode; command?: string }) {
+  return (
+    <li className="flex items-center justify-between gap-2">
+      <span className="min-w-0">{text}</span>
+      {command && <CopyCommand text={command} label="Copy" />}
+    </li>
+  );
+}
+
+/**
+ * Nothing to watch yet: the three ways in, in the order most people want them. Plain runners
+ * need only a gh sign-in; a cluster needs ARC and SSH (or the Helm chart inside it); and the
+ * browser version can look around with sample data first.
+ */
+function FirstRun() {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Where do your runners live?</CardTitle>
+        <CardDescription className="max-w-prose">
+          Pick one to start. You can add more targets, of either kind, in Settings later.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-3 md:grid-cols-3">
+        <FirstRunChoice
+          title="Runners on a Mac, PC or Pi"
+          note="Plain self-hosted runners, no Kubernetes. Pitwall reads them and their jobs from GitHub, so there's nothing to install on the machines."
+          action={<Button onClick={() => openSettings(true, "github")}>Add these runners</Button>}
+        >
+          <ReadyCheck text="gh is signed in to GitHub" command="gh auth status" />
+          <ReadyCheck text="You're an admin of the repos, to see their runners" />
+        </FirstRunChoice>
+        <FirstRunChoice
+          title="A Kubernetes cluster with ARC"
+          note="Actions Runner Controller with a runner scale set. Pitwall reaches the cluster over SSH and finds its nodes, runner pods and repos."
+          action={
+            <Button variant="outline" onClick={() => openSettings(true, "ssh")}>
+              Add a cluster
+            </Button>
+          }
+        >
+          <ReadyCheck text="kubectl works over SSH" command="ssh -o BatchMode=yes <host> kubectl get nodes" />
+          <ReadyCheck text="gh is signed in to GitHub" command="gh auth status" />
+          <ReadyCheck
+            text="Or run Pitwall inside the cluster, no SSH"
+            command={`helm install pitwall oci://ghcr.io/nirtuttnauer/charts/pitwall --namespace pitwall --create-namespace --set target.label=<runs-on label> --set github.token="$(gh auth token)"`}
+          />
+        </FirstRunChoice>
+        {/* The desktop app has its own demo (PITWALL_DEMO=1); this preview is the browser version's. */}
+        {!tauri && (
+          <FirstRunChoice
+            title="Look around with sample data"
+            note="A made-up fleet with jobs running and waiting, so you can see what Pitwall shows before connecting anything. Nothing is saved."
+            action={
+              <Button variant="outline" onClick={startPreview}>
+                Explore with sample data
+              </Button>
+            }
+          />
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export function Fleet({ m, now }: { m: Model; now: number }) {
-  if (!m.targets.length) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle>Add a runner target to get started</CardTitle>
-          <CardDescription className="max-w-prose">
-            A target is a Kubernetes cluster running Actions Runner Controller, reached over SSH, or plain self-hosted
-            runners on any machine, read from GitHub. Pitwall finds their runners and jobs from there.
-          </CardDescription>
-        </CardHeader>
-        <CardFooter>
-          <Button onClick={() => openSettings(true)}>Add a target</Button>
-        </CardFooter>
-      </Card>
-    );
-  }
+  if (!m.targets.length) return <FirstRun />;
   return (
     <div className="grid gap-6">
       {m.targets.map((T) => (

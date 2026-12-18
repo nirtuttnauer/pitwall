@@ -10,6 +10,7 @@
 //                        ("This machine as a runner", hostrunner.js) and its CPU and memory now
 
 import { authorOf } from "./authors.js";
+import { repoAccess } from "./fixes.js";
 import { EVERY_MS as HEALTH_EVERY_MS, healthSample } from "./health.js";
 import { withLocal } from "./hostrunner.js";
 import { buildModel } from "./model.js";
@@ -188,6 +189,7 @@ export function createPoller({
       runnerCpuM: NaN,
       runnerRequests: [],
       repos: github ? configRepos(t) : (cache[t.id] ?? []),
+      access: [], // GitHub targets: what listing each repo's runners found (see fixes.js)
     };
   }
 
@@ -382,16 +384,20 @@ export function createPoller({
     if (state.github.pausedUntil && now() < state.github.pausedUntil) return; // rate limited: keep the last list
     t.askedAt = now();
     try {
-      const lists = await limit(t.repos, 3, async (r) => {
+      // Each repo's runners and what listing them found, so the settings can say what to fix.
+      const found = await limit(t.repos, 3, async (r) => {
+        const repo = `${r.owner}/${r.name}`;
         try {
-          return (await gh(`/repos/${r.owner}/${r.name}/actions/runners?per_page=100`)).runners ?? [];
+          const runners = (await gh(`/repos/${repo}/actions/runners?per_page=100`)).runners ?? [];
+          return { runners, access: { repo, ...repoAccess({ runners, label: t.label }) } };
         } catch (e) {
           if (e instanceof RateLimited) throw e;
-          return []; // no admin rights there, or no such repo (its jobs say which)
+          // No admin rights there, or no such repo: its jobs still say what ran.
+          return { runners: [], access: { repo, ...repoAccess({ error: e, label: t.label }) } };
         }
       });
       const byId = new Map();
-      for (const r of lists.flat())
+      for (const r of found.flatMap((f) => f.runners))
         if ((r.labels ?? []).some((l) => l.name === t.label) && !byId.has(r.id)) byId.set(r.id, r);
       const runners = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       const node = (name, extra) => ({
@@ -413,7 +419,17 @@ export function createPoller({
         local,
         node,
       );
-      Object.assign(t, { ok: true, error: null, checkedAt: now(), lastOkAt: now(), host: null, nodes, pods: [] });
+      const access = found.map((f) => f.access);
+      Object.assign(t, {
+        ok: true,
+        error: null,
+        checkedAt: now(),
+        lastOkAt: now(),
+        host: null,
+        nodes,
+        pods: [],
+        access,
+      });
     } catch (e) {
       // Rate limited: keep what was shown; the GitHub status explains the pause.
       t.checkedAt = now();

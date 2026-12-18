@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  PREVIEW_KEY,
+  previewRequested,
   QUEUE_BESIDE,
   queueKey,
   queueOnScreen,
@@ -69,4 +71,20 @@ test("the slide-out sidebar opens with its toggle and every way out closes it", 
     assert.equal(slideOutAfter(false, out), false, out);
   }
   assert.equal(slideOutAfter(true, "something else"), true);
+});
+
+test("the sample-data preview is on only when this tab asked for it", () => {
+  const session = (entries = {}) => ({ getItem: (k) => entries[k] ?? null });
+  assert.equal(previewRequested(session({ [PREVIEW_KEY]: "1" })), true);
+  assert.equal(previewRequested(session()), false);
+  assert.equal(previewRequested(session({ [PREVIEW_KEY]: "0" })), false);
+  assert.equal(previewRequested(null), false);
+  assert.equal(
+    previewRequested({
+      getItem: () => {
+        throw new Error("storage is off");
+      },
+    }),
+    false,
+  );
 });
