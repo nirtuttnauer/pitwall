@@ -2,23 +2,12 @@
 // server and the tests run them directly), so their shapes are declared once here and the
 // interface imports from this file, not from them.
 
-import * as ghost from "../ghost.js";
 import * as insights from "../insights.js";
 import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
 import * as whatif from "../whatif.js";
-import type {
-  AuthorFilter,
-  Config,
-  Ghost,
-  HealthSample,
-  HistoryRecord,
-  Insights,
-  Model,
-  RawState,
-  Step,
-} from "./types";
+import type { AuthorFilter, Config, HealthSample, HistoryRecord, Insights, Model, RawState } from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
 export const REASON_LABEL = reasons.REASON_LABEL as Record<Reason, string>;
@@ -41,12 +30,7 @@ export interface StepLayout {
   segments: { start: number; len: number; took: number | null; ghost: number | null }[];
   ticks: { at: number; index: number }[];
 }
-export { stepLayout } from "../ghost.js";
-export const ghostGap = ghost.ghostGap as unknown as (
-  steps: Step[],
-  now: number,
-  ghost: Ghost | null | undefined,
-) => { ms: number; worst: { name: string; index: number; ms: number } | null } | null;
+export { ghostGap, stepLayout } from "../ghost.js";
 
 export interface Fix {
   repo: string;
