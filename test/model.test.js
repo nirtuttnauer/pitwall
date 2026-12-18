@@ -452,7 +452,7 @@ test("the model summary matches the shared fixture", () => {
     now: () => c.now,
   });
   const data = {
-    targets: [t],
+    targets: [t, c.downTarget],
     repos: t.repos.map((r) => ({ ...r, targetIds: ["t1"] })),
     jobs: c.jobs,
     github: { ok: true, checkedAt: c.now },

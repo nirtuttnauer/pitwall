@@ -1173,6 +1173,25 @@ mod tests {
         };
         let mut t = crate::poller::blank_target(&cfg, None);
         crate::poller::apply_snapshot(&mut t, "pi", &c["snapshot"], now).unwrap();
+        // The second target is down: no nodes, pods or repos, just an error and when it was checked.
+        let d = &c["downTarget"];
+        let down_cfg = crate::config::Target {
+            id: d["id"].as_str().unwrap().into(),
+            name: d["name"].as_str().unwrap().into(),
+            source: d["source"].as_str().unwrap().into(),
+            hosts: vec![],
+            repos: vec![],
+            group: String::new(),
+            instance: false,
+            host: String::new(),
+            label: d["label"].as_str().unwrap().into(),
+            slots_per_node: d["slotsPerNode"].as_u64().map(|n| n as u32),
+            enabled: d["enabled"].as_bool().unwrap(),
+        };
+        let mut down = crate::poller::blank_target(&down_cfg, None);
+        down.ok = d["ok"].as_bool().unwrap();
+        down.error = d["error"].as_str().map(String::from);
+        down.checked_at = d["checkedAt"].as_i64();
         // The fixture's jobs are in the page's shape (ISO times): turn them into the core's.
         let mut jobs = std::collections::BTreeMap::new();
         if let Some(map) = c["jobs"].as_object() {
@@ -1191,7 +1210,7 @@ mod tests {
             }
         }
         let state = State {
-            targets: vec![t.clone()],
+            targets: vec![t.clone(), down],
             repos: t.repos.clone(),
             jobs,
             // The page's fixture was built with fresh data, so a stuck runner counts.
@@ -1221,15 +1240,41 @@ mod tests {
         );
         assert_eq!(
             m.targets.iter().map(|t| t.slots).collect::<Vec<_>>(),
-            vec![e["targetSlots"][0].as_u64().unwrap() as usize]
+            e["targetSlots"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap() as usize)
+                .collect::<Vec<_>>()
         );
         assert_eq!(
             m.targets
                 .iter()
                 .map(|t| t.running_count)
                 .collect::<Vec<_>>(),
-            vec![e["targetRunning"][0].as_u64().unwrap() as usize]
+            e["targetRunning"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_u64().unwrap() as usize)
+                .collect::<Vec<_>>()
         );
+        // The down target offers nothing, and says so: no slots, runners, queue or waiting,
+        // no nodes or lane items, the error and check time from targetState, and no stuck runners.
+        let down = &m.targets[1];
+        let want_down = &e["targetState"][1];
+        assert_eq!(down.slots, 0, "down target: no slots");
+        assert_eq!(down.running_count, 0, "down target: nothing running");
+        assert_eq!(down.queue.len(), 0, "down target: nothing queued");
+        assert_eq!(down.waiting.len(), 0, "down target: nothing waiting");
+        assert!(down.nodes.is_empty(), "down target: no nodes");
+        assert!(
+            down.lanes.iter().all(|l| l.is_empty()),
+            "down target: no lane items"
+        );
+        assert_eq!(down.target.checked_at, want_down[0].as_i64());
+        assert_eq!(down.target.error.as_deref(), want_down[1].as_str());
+        assert!(down.stuck.is_none(), "down target: no stuck runners");
         assert_eq!(m.active_repos.len(), want("activeRepos"));
         let nodes: Vec<Vec<(String, usize, usize, bool)>> = m
             .targets
