@@ -10,8 +10,9 @@
 //                    and live (its CPU and memory for the dashboard)
 //   update_tray   — the menu bar item's title and right-click menu lines
 //   open_main     — bring the main window forward from the menu bar panel
-//   log_load / log_append / log_save — the two line-per-record files: finished jobs ("history")
-//                    and the hosts' vitals ("health")
+//   log_load / log_append / log_save — the line-per-record files: finished jobs ("history"),
+//                    the hosts' vitals ("health") and the audit log ("audit")
+//   read_audit     — the audit log's latest entries, newest first, for Settings' Recent changes
 //   check_update / install_update — signed updates from GitHub Releases
 //   demo_mode     — whether PITWALL_DEMO asks for fictional data
 // Hosts and labels are checked too, so the webview can't pass ssh options: the SSH, gh and
@@ -67,6 +68,7 @@ fn main() {
             records::log_load,
             records::log_append,
             records::log_save,
+            records::read_audit,
             repos::change_repo,
             hostrunner::host_runner_status,
             hostrunner::host_runner_check,

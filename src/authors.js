@@ -1,38 +1,17 @@
+// @ts-check
 // Who is behind a run: a person, a bot (Dependabot, Renovate, GitHub Actions…) or an AI coding
 // agent (Claude, Copilot, Codex, Devin…). Agents show up two ways: as their own GitHub App
 // account, or pushing under a person's account from a branch or commit that gives them away.
-// Mirrored in crates/core/src/authors.rs; keep the two lists in step.
+// The tables live in shared/authors.json, embedded by crates/core/src/authors.rs too.
 
-/** GitHub App accounts of coding agents, by login without "[bot]", and the name to show. */
-const AGENT_ACCOUNTS = {
-  claude: "Claude",
-  "anthropic-claude": "Claude",
-  "copilot-swe-agent": "Copilot",
-  copilot: "Copilot",
-  "chatgpt-codex-connector": "Codex",
-  "openai-codex": "Codex",
-  "devin-ai-integration": "Devin",
-  cursor: "Cursor",
-  "cursor-agent": "Cursor",
-  "google-labs-jules": "Jules",
-  "openhands-agent": "OpenHands",
-  openhands: "OpenHands",
-  "amazon-q-developer": "Amazon Q",
-  "sweep-ai": "Sweep",
-  "codegen-sh": "Codegen",
-  "factory-droid": "Factory",
-};
+import tables from "../shared/authors.json" with { type: "json" };
 
-/** Branch prefixes agents push from, even under a person's account. */
-const AGENT_BRANCHES = {
-  "claude/": "Claude",
-  "copilot/": "Copilot",
-  "codex/": "Codex",
-  "cursor/": "Cursor",
-  "devin/": "Devin",
-  "jules/": "Jules",
-  "openhands/": "OpenHands",
-};
+/** @type {Record<string, string>} */
+const AGENT_ACCOUNTS = tables.agentAccounts;
+/** @type {Record<string, string>} */
+const AGENT_BRANCHES = tables.agentBranches;
+/** @type {Record<string, string>} */
+const BOT_NAMES = tables.botNames;
 
 /**
  * Branches work lands on. A commit there that carries an agent's trailer is almost always a
@@ -40,7 +19,7 @@ const AGENT_BRANCHES = {
  */
 const MAIN_LINE = /^(main|master|trunk|gh-readonly-queue\/)/;
 
-/** Lines agents leave in the commit message, tried in order. */
+/** Lines agents leave in the commit message, tried in order. @type {[RegExp, string][]} */
 const AGENT_TRAILERS = [
   [/co-authored-by:\s*claude\b/i, "Claude"],
   [/generated with \[?claude code/i, "Claude"],
@@ -53,28 +32,25 @@ const AGENT_TRAILERS = [
   [/^aider: /i, "Aider"],
 ];
 
-/** Friendlier names for common bots. Others show their login without "[bot]". */
-const BOT_NAMES = {
-  dependabot: "Dependabot",
-  "dependabot-preview": "Dependabot",
-  renovate: "Renovate",
-  "github-actions": "GitHub Actions",
-  "pre-commit-ci": "pre-commit.ci",
-  "release-please": "release-please",
-  mergify: "Mergify",
-  snyk: "Snyk",
-};
-
+/** @type {("human" | "bot" | "agent")[]} */
 export const AUTHOR_KINDS = ["human", "bot", "agent"];
+/** @type {Record<string, string>} */
 export const AUTHOR_LABEL = { human: "People", bot: "Bots", agent: "Agents" };
 
+/** @param {unknown} login @returns {string} */
 const bare = (login) => String(login ?? "").replace(/\[bot\]$/i, "");
+/** @param {unknown} login @param {unknown} type @returns {boolean} */
 const isBot = (login, type) => type === "Bot" || /\[bot\]$/i.test(String(login ?? ""));
 
 /**
  * Who started a run. `login`/`type` are the run's actor; `branch` its head branch and
  * `message` its head commit's message, which give away an agent pushing as a person.
  * → { kind: "human" | "bot" | "agent", name, login }. `login` is the account the run ran as.
+ * @typedef {"human" | "bot" | "agent"} AuthorKind
+ * @typedef {{ kind: AuthorKind, name: string, login: string }} Author
+ * @typedef {{ login?: string, type?: string, branch?: string, message?: string }} Who
+ * @param {Who} [who]
+ * @returns {Author}
  */
 export function authorOf({ login, type, branch, message } = {}) {
   const who = bare(login);
@@ -89,5 +65,5 @@ export function authorOf({ login, type, branch, message } = {}) {
   return { kind: "human", name: who || "someone", login: who };
 }
 
-/** Whether a job passes the wall's author filter ("all", "human", "bot" or "agent"). */
+/** Whether a job passes the wall's author filter ("all", "human", "bot" or "agent"). @param {{ author?: { kind?: string } }} job @param {string | null | undefined} filter @returns {boolean} */
 export const authorMatches = (job, filter) => !filter || filter === "all" || (job.author?.kind ?? "human") === filter;

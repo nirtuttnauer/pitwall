@@ -170,7 +170,7 @@ impl Eta {
 
 /// Find a repo by owner/name or just name, case aside, among the repos with runners and
 /// those with jobs.
-pub fn find_repo(data: &State, repo: &str) -> Result<String, String> {
+fn find_repo(data: &State, repo: &str) -> Result<String, String> {
     let want = repo.trim().trim_end_matches(".git").to_lowercase();
     let known: BTreeSet<String> = data
         .repos
@@ -182,7 +182,7 @@ pub fn find_repo(data: &State, repo: &str) -> Result<String, String> {
         .iter()
         .filter(|f| {
             let f = f.to_lowercase();
-            f == want || f.split('/').nth(1) == Some(want.as_str())
+            f == want || f.rsplit('/').next() == Some(want.as_str())
         })
         .collect();
     match hits.as_slice() {

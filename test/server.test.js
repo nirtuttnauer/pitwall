@@ -1,11 +1,11 @@
 // Starts the real server on a free port with an empty data folder (so it never runs ssh or gh).
 
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { httpRequest, ROOT, startServer } from "./helpers.js";
+import { fakeIssuer, httpRequest, ROOT, startServer } from "./helpers.js";
 
 let server, base, data;
 
@@ -28,6 +28,19 @@ const put = (body, headers = {}) =>
     body: JSON.stringify(body),
   });
 const status = async (path, init) => (await fetch(base + path, init)).status;
+
+/** The audit log's entries, oldest first. */
+async function auditEntries() {
+  try {
+    return (await readFile(join(data, "audit.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+  } catch {
+    return [];
+  }
+}
 
 /** Every file under dir, as paths relative to it (assets/x.js, index.html…). */
 async function filesUnder(dir, prefix = "") {
@@ -108,13 +121,46 @@ test("the API answers only this machine's own page", async () => {
   assert.equal(await status("/api/history", { headers: { Origin: `http://localhost:${port}` } }), 200);
 });
 
+test("a day of Replay exports as one HTML file, and a bad day is refused", async () => {
+  const day = Date.now() - 86_400_000;
+  const res = await fetch(`${base}/api/replay/export?day=${day}`);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "text/html; charset=utf-8");
+  assert.match(
+    res.headers.get("content-disposition"),
+    /^attachment; filename="pitwall-replay-\d{4}-\d{2}-\d{2}\.html"$/,
+  );
+  const html = await res.text();
+  assert.match(html, /^<!doctype html>/i);
+  assert.match(html, /id="replay-data"/);
+  assert.match(html, /<title>Pitwall replay · /);
+
+  for (const query of ["", "?day=", "?day=abc", "?day=Infinity", "?day=1e20"]) {
+    const bad = await fetch(`${base}/api/replay/export${query}`);
+    assert.equal(bad.status, 400, query || "no day at all");
+    assert.match((await bad.json()).error, /day must be a finite moment/);
+  }
+
+  // The same Host rule as the rest of the API.
+  const port = new URL(base).port;
+  const other = await httpRequest(port, `/api/replay/export?day=${day}`, { headers: { Host: `evil.example:${port}` } });
+  assert.equal(other.status, 403);
+});
+
 test("/api/display answers this machine, and nobody else without the display token", async () => {
   const res = await fetch(`${base}/api/display`);
   assert.equal(res.status, 200);
   const s = await res.json();
   assert.equal(s.v, 1);
+  assert.equal(s.layout, "fleet");
   assert.equal(s.lamp, "off", "no targets yet");
   assert.deepEqual(s.bays, { busy: 0, total: 0, stuck: 0 });
+  const wall = await (await fetch(`${base}/api/display?layout=wall`)).json();
+  assert.equal(wall.layout, "wall");
+  assert.deepEqual(wall.targets, [], "no targets yet");
+  const unknown = await fetch(`${base}/api/display?layout=hologram`);
+  assert.equal(unknown.status, 400);
+  assert.match((await unknown.json()).error, /fleet, wall or prs/);
   const text = await fetch(`${base}/api/display?format=text`);
   assert.match(text.headers.get("content-type"), /^text\/plain/);
   assert.equal((await text.text()).split("\n")[0], "OFF 0/0 Q0");
@@ -138,6 +184,17 @@ test("with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and
     const ok = await get("/api/display?token=s3cret-desk");
     assert.equal(ok.status, 200);
     assert.equal(JSON.parse(ok.body).queue.count, 3, "the demo's queue");
+    const wall = await get("/api/display?layout=wall&token=s3cret-desk");
+    assert.equal(wall.status, 200);
+    const wallDoc = JSON.parse(wall.body);
+    assert.equal(wallDoc.layout, "wall");
+    assert.equal(wallDoc.targets.length, 1);
+    assert.equal(wallDoc.targets[0].name, "garage");
+    assert.equal(wallDoc.targets[0].queued, 3);
+    const bad = await get("/api/display?layout=hologram&token=s3cret-desk");
+    assert.equal(bad.status, 400);
+    assert.match(JSON.parse(bad.body).error, /fleet, wall or prs/);
+    assert.equal((await get("/api/display?layout=hologram")).status, 403, "the token still comes first");
     const bearer = await get("/api/display?format=text&width=16", { ...lan, Authorization: "Bearer s3cret-desk" });
     assert.equal(bearer.status, 200);
     assert.ok(
@@ -155,6 +212,60 @@ test("with PITWALL_DISPLAY_TOKEN, a device on the network reads /api/display and
     assert.equal((await get("/api/display", { Host: `localhost:${srv.port}` })).status, 200);
   } finally {
     srv.stop();
+  }
+});
+
+test("/api/audit reads the local audit log newest first, with a limit, and never writes", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-audit-api-"));
+  const srv = await startServer({ env: { PITWALL_DATA: dir, PITWALL_RUNNERS: join(dir, "runners") } });
+  try {
+    const get = (path) => fetch(srv.url + path);
+    // No log yet: an empty list, not an error.
+    assert.deepEqual(await (await get("/api/audit")).json(), { entries: [] });
+
+    const entry = (at) => ({
+      at,
+      source: "server",
+      action: "config",
+      target: null,
+      detail: {},
+      ok: true,
+      message: `change ${at}`,
+    });
+    const lines = Array.from({ length: 250 }, (_, i) => JSON.stringify(entry(i + 1)));
+    const file = join(dir, "audit.jsonl");
+    // Damaged lines among the entries are skipped, not an error.
+    await writeFile(
+      file,
+      `${[...lines.slice(0, 120), "not json", '{"at":1}', "[1,2]", ...lines.slice(120)].join("\n")}\n`,
+    );
+    const before = await readFile(file, "utf8");
+
+    // Newest first, 20 by default.
+    const def = (await (await get("/api/audit")).json()).entries;
+    assert.equal(def.length, 20);
+    assert.equal(def[0].at, 250);
+    assert.equal(def[19].at, 231);
+    assert.deepEqual(Object.keys(def[0]), ["at", "source", "action", "target", "detail", "ok", "message"]);
+
+    assert.deepEqual(
+      (await (await get("/api/audit?limit=2")).json()).entries.map((e) => e.at),
+      [250, 249],
+    );
+    // At most 200, however many are asked for; a limit that isn't a number is the default.
+    assert.equal((await (await get("/api/audit?limit=999")).json()).entries.length, 200);
+    assert.equal((await (await get("/api/audit?limit=abc")).json()).entries.length, 20);
+    assert.equal((await (await get("/api/audit?limit=0")).json()).entries.length, 20);
+
+    // Reading never writes: the log is exactly as it was.
+    assert.equal(await readFile(file, "utf8"), before);
+
+    // The same Host rule as the rest of the API.
+    const port = new URL(srv.url).port;
+    assert.equal((await httpRequest(port, "/api/audit", { headers: { Host: `evil.example:${port}` } })).status, 403);
+  } finally {
+    srv.stop();
+    await rm(dir, { recursive: true, force: true });
   }
 });
 
@@ -178,6 +289,9 @@ test("PITWALL_DISPLAY_PORT serves /api/display on its own port and nothing else"
     const ok = await fetch(`${display}/api/display`, auth);
     assert.equal(ok.status, 200);
     assert.equal((await ok.json()).queue.count, 3, "the demo's queue");
+    const wall = await fetch(`${display}/api/display?layout=wall`, auth);
+    assert.equal((await wall.json()).layout, "wall");
+    assert.equal((await fetch(`${display}/api/display?layout=nope`, auth)).status, 400);
     for (const path of ["/api/state", "/api/config", "/", "/index.html"])
       assert.equal((await fetch(display + path, auth)).status, 404, path);
     assert.equal((await fetch(`${display}/api/display`, { ...auth, method: "POST" })).status, 405);
@@ -309,6 +423,22 @@ test("rejects bad targets with field errors and saves good config", async () => 
   const saved = JSON.parse(await readFile(join(data, "config.json"), "utf8"));
   assert.equal(saved.targets[0].name, "Off");
   assert.deepEqual(await (await fetch(`${base}/api/config`)).json(), saved);
+
+  // Both saves and refusals land in the local audit log (src/audit.js), one JSON line each.
+  const entries = await auditEntries();
+  const done = entries.filter((e) => e.action === "config" && e.ok === true).at(-1);
+  assert.ok(done, "a saved config");
+  assert.deepEqual(Object.keys(done), ["at", "source", "action", "target", "detail", "ok", "message"]);
+  assert.equal(done.source, "server");
+  assert.equal(done.target, null);
+  assert.deepEqual(done.detail.targets, ["off"]);
+  assert.ok(
+    entries.some((e) => e.action === "config" && e.ok === false),
+    "a refused config",
+  );
+
+  // Leave the server as the other tests found it, so they don't depend on file order.
+  assert.equal((await put({ targets: [] }, { "X-Pitwall": "1" })).status, 200);
 });
 
 test("actions and logs are refused for other sites and unknown repos", async () => {
@@ -325,6 +455,11 @@ test("actions and logs are refused for other sites and unknown repos", async () 
   assert.match((await own.json()).error, /isn't served/);
   assert.equal(await status("/api/log?repo=acme/app&job=1"), 400);
   assert.equal(await status("/api/log?repo=acme/app&job=1;id"), 400);
+
+  const failed = (await auditEntries()).filter((e) => e.action === "action").at(-1);
+  assert.equal(failed.ok, false, "the refused action was recorded");
+  assert.equal(failed.source, "server");
+  assert.deepEqual(failed.detail, { op: "cancelRun", id: 1 });
 });
 
 test("this machine as a runner: only this page may ask, and bad requests are refused before anything runs", async () => {
@@ -354,6 +489,199 @@ test("this machine as a runner: only this page may ask, and bad requests are ref
     .map((l) => JSON.parse(l));
   assert.deepEqual(lines.at(-1).ok, false);
   assert.match(lines.at(-1).error, /isn't a runner name/);
+
+  const failed = (await auditEntries()).filter((e) => e.action === "host-runner").at(-1);
+  assert.equal(failed.ok, false, "the refused removal was recorded");
+  assert.equal(failed.target, "../x");
+  assert.equal(failed.detail.op, "remove");
+});
+
+test("a bundle exports the local data and imports it back with the CLI's merge rules", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-bundle-"));
+  const now = Date.now();
+  const old = now - 91 * 86_400_000;
+  const aTarget = (id, name, host) => ({
+    id,
+    name,
+    source: "ssh",
+    hosts: [host],
+    repos: [],
+    label: "pi-k3s",
+    slotsPerNode: null,
+    enabled: false,
+  });
+  const localConfig = { targets: [aTarget("before", "Before", "before-pi")] };
+  const teamConfig = { targets: [aTarget("team", "Team Pi", "team-pi")] };
+  await writeFile(join(dir, "config.json"), JSON.stringify(localConfig));
+  await writeFile(
+    join(dir, "history.jsonl"),
+    `${[
+      { id: 1, repo: "acme/app", completed: now - 1000 },
+      { id: 2, repo: "old", completed: old },
+    ]
+      .map((r) => JSON.stringify(r))
+      .join("\n")}\n`,
+  );
+  await writeFile(
+    join(dir, "health.jsonl"),
+    `${[
+      { t: now - 1000, target: "pi", load: 1 },
+      { t: old, target: "pi", load: 9 },
+    ]
+      .map((s) => JSON.stringify(s))
+      .join("\n")}\n`,
+  );
+  const srv = await startServer({ env: { PITWALL_DATA: dir, PITWALL_RUNNERS: join(dir, "runners") } });
+  try {
+    // GET is a read of the same three files as one bundle (the old lines were pruned at start).
+    assert.equal(
+      (await fetch(`${srv.url}/api/bundle`, { headers: { Origin: "https://evil.example" } })).status,
+      403,
+      "a cross-site read",
+    );
+    const exported = await (await fetch(`${srv.url}/api/bundle`)).json();
+    assert.equal(exported.v, 1);
+    assert.ok(exported.at > 0);
+    assert.deepEqual(exported.config, localConfig);
+    assert.deepEqual(
+      exported.history.map((r) => r.id),
+      [1],
+    );
+    assert.deepEqual(
+      exported.health.map((s) => [s.target, s.t]),
+      [["pi", now - 1000]],
+    );
+
+    const send = (body, query = "", headers = { "X-Pitwall": "1" }) =>
+      fetch(`${srv.url}/api/bundle${query}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+    const posted = {
+      v: 1,
+      at: now,
+      config: teamConfig,
+      history: [
+        { id: 1, repo: "acme/app", name: "from bundle" },
+        { id: 3, repo: "acme/app", completed: now - 2000 },
+      ],
+      health: [
+        { t: now - 1000, target: "pi", load: 2 },
+        { t: now - 2000, target: "pi", load: 3 },
+      ],
+    };
+    // Only this page may write, like every other write.
+    assert.equal((await send(posted, "", {})).status, 403, "missing X-Pitwall");
+    assert.equal(
+      (await send(posted, "", { "X-Pitwall": "1", Origin: "https://evil.example" })).status,
+      403,
+      "foreign origin",
+    );
+
+    const res = await send(posted, "?config=1");
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      history: { added: 1, present: 1 },
+      health: { added: 1, present: 1 },
+      config: { written: true },
+    });
+
+    // The running server shows the merge: a new id, a filled field, the local health sample kept.
+    const after = await (await fetch(`${srv.url}/api/bundle`)).json();
+    assert.deepEqual(
+      after.history.map((r) => r.id),
+      [1, 3],
+    );
+    assert.equal(after.history[0].name, "from bundle");
+    assert.deepEqual(
+      after.health.map((s) => [s.target, s.t, s.load]),
+      [
+        ["pi", now - 1000, 1],
+        ["pi", now - 2000, 3],
+      ],
+    );
+    assert.deepEqual(after.config, teamConfig);
+    // And so do the files on disk.
+    const lines = async (name) =>
+      (await readFile(join(dir, name), "utf8"))
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l));
+    assert.deepEqual(
+      (await lines("history.jsonl")).map((r) => r.id),
+      [1, 3],
+    );
+    assert.deepEqual(
+      (await lines("health.jsonl")).map((s) => s.load),
+      [1, 3],
+    );
+    assert.deepEqual(JSON.parse(await readFile(join(dir, "config.json"), "utf8")), teamConfig);
+    // A relayed config is in "Recent changes", like one saved in Settings.
+    const relayed = (await lines("audit.jsonl")).filter((e) => e.action === "config").at(-1);
+    assert.equal(relayed.ok, true);
+    assert.deepEqual(relayed.detail, { via: "bundle", targets: ["team"] });
+
+    // GITLAB_TOKEN goes to a GitLab target's host, so a bundle can't bring in a new one.
+    const gitlabAt = (host) => ({
+      targets: [
+        {
+          id: "gl",
+          name: "GitLab",
+          source: "gitlab",
+          host,
+          repos: ["group/app"],
+          label: "gitlab-runner",
+          enabled: true,
+        },
+      ],
+    });
+    const foreign = await send({ ...posted, config: gitlabAt("https://gitlab.evil.example") }, "?config=1");
+    assert.equal(foreign.status, 400);
+    assert.match((await foreign.json()).error, /gitlab\.evil\.example/);
+    assert.deepEqual(JSON.parse(await readFile(join(dir, "config.json"), "utf8")), teamConfig, "config unchanged");
+    const refused = (await lines("audit.jsonl")).filter((e) => e.action === "config").at(-1);
+    assert.equal(refused.ok, false, "the refused relay was recorded");
+    assert.equal((await send({ ...posted, config: gitlabAt("https://gitlab.com") }, "?config=1")).status, 200);
+    assert.equal((await send({ ...posted, config: teamConfig }, "?config=1")).status, 200);
+
+    // A bad bundle is a 400 with its reason, and changes nothing.
+    const before = {
+      history: await readFile(join(dir, "history.jsonl"), "utf8"),
+      health: await readFile(join(dir, "health.jsonl"), "utf8"),
+      config: await readFile(join(dir, "config.json"), "utf8"),
+    };
+    const notJson = await fetch(`${srv.url}/api/bundle`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Pitwall": "1" },
+      body: "{",
+    });
+    assert.equal(notJson.status, 400);
+    assert.match((await notJson.json()).error, /isn't a Pitwall export/);
+    for (const [bad, why] of [
+      [{ v: 2, history: [], health: [] }, /version 2/],
+      [{ v: 1, history: {}, health: [] }, /"history" should be a list/],
+      [{ v: 1, history: [], health: [{ t: 1 }] }, /needs a target and a time/],
+      [
+        { v: 1, history: [], health: [], config: { targets: [{ name: "", hosts: [], label: "" }] } },
+        /config isn't valid/,
+      ],
+    ]) {
+      const r = await send(bad, "?config=1");
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).error, why);
+    }
+    const noConfig = await send({ v: 1, history: [], health: [] }, "?config=1");
+    assert.equal(noConfig.status, 400);
+    assert.match((await noConfig.json()).error, /no config/);
+    assert.equal(await readFile(join(dir, "history.jsonl"), "utf8"), before.history);
+    assert.equal(await readFile(join(dir, "health.jsonl"), "utf8"), before.health);
+    assert.equal(await readFile(join(dir, "config.json"), "utf8"), before.config);
+  } finally {
+    srv.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("the demo answers every list the page reads with a list", async () => {
@@ -379,4 +707,208 @@ test("the demo answers every list the page reads with a list", async () => {
   } finally {
     demo.stop();
   }
+});
+
+test("PITWALL_SYNC_TOKEN guards the bundle relay for clients that aren't the page", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-sync-"));
+  const srv = await startServer({ env: { PITWALL_DATA: dir, PITWALL_SYNC_TOKEN: "team-secret" } });
+  try {
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const auth = { Authorization: "Bearer team-secret" };
+    assert.equal((await fetch(`${srv.url}/api/bundle`)).status, 401, "no token");
+    assert.equal(
+      (await fetch(`${srv.url}/api/bundle`, { headers: { Authorization: "Bearer nope" } })).status,
+      401,
+      "a wrong token",
+    );
+    const got = await fetch(`${srv.url}/api/bundle`, { headers: auth });
+    assert.equal(got.status, 200);
+    assert.equal((await got.json()).v, 1);
+
+    const send = (headers) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await send({})).status, 403, "neither the page nor the token");
+    assert.equal((await send(auth)).status, 200, "the shared token stands in for the page");
+  } finally {
+    srv.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE let a bearer use the bundle relay", async () => {
+  // Without them, a bearer changes nothing: the existing rules stay.
+  assert.equal((await fetch(`${base}/api/bundle`, { headers: { Authorization: "Bearer not-a-jwt" } })).status, 200);
+
+  const oidc = await fakeIssuer();
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-oidc-"));
+  const srv = await startServer({
+    env: {
+      PITWALL_DATA: dir,
+      PITWALL_RUNNERS: join(dir, "runners"),
+      PITWALL_OIDC_ISSUER: oidc.issuer,
+      PITWALL_OIDC_AUDIENCE: oidc.audience,
+    },
+  });
+  try {
+    const get = (token) =>
+      fetch(`${srv.url}/api/bundle`, { headers: token === null ? {} : { Authorization: `Bearer ${token}` } });
+    assert.equal((await get(oidc.token())).status, 200, "a valid bearer reads");
+    assert.equal((await get(null)).status, 401, "no bearer, no read");
+    const bad = await get(oidc.token({ aud: "another-service" }));
+    assert.equal(bad.status, 401, "the wrong audience");
+    assert.match((await bad.json()).error, /^OIDC token rejected: /);
+    assert.equal((await get("not-a-jwt")).status, 401, "not a token");
+
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const post = (token) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal(
+      (await post(oidc.token())).status,
+      403,
+      "without write roles a verified bearer reads but never writes",
+    );
+    assert.equal((await post(oidc.token({ iss: "https://elsewhere.example" }))).status, 401);
+  } finally {
+    srv.stop();
+    await oidc.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PITWALL_OIDC_ISSUER without PITWALL_OIDC_AUDIENCE refuses to start", async () => {
+  await assert.rejects(
+    startServer({ env: { PITWALL_OIDC_ISSUER: "https://idp.example", PITWALL_OIDC_AUDIENCE: "" } }),
+    /PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE go together/,
+  );
+});
+
+test("PITWALL_OIDC_WRITE_ROLES decides which verified bearers may write the bundle", async () => {
+  const oidc = await fakeIssuer();
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-oidc-roles-"));
+  const srv = await startServer({
+    env: {
+      PITWALL_DATA: dir,
+      PITWALL_RUNNERS: join(dir, "runners"),
+      PITWALL_SYNC_TOKEN: "team-secret",
+      PITWALL_OIDC_ISSUER: oidc.issuer,
+      PITWALL_OIDC_AUDIENCE: oidc.audience,
+      // Empty entries are dropped, and the spaces around a name don't count.
+      PITWALL_OIDC_WRITE_ROLES: ", pitwall-writer, , pitwall-admin, ",
+    },
+  });
+  try {
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const get = (token) => fetch(`${srv.url}/api/bundle`, { headers: { Authorization: `Bearer ${token}` } });
+    const post = (token) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await fetch(`${srv.url}/api/bundle`)).status, 401, "the sync token still guards reads");
+
+    // The role claim as an array, one string, and a space-separated string.
+    for (const roles of [["viewer", "pitwall-writer"], "pitwall-admin", "viewer pitwall-writer"])
+      assert.equal((await post(oidc.token({ roles }))).status, 200, JSON.stringify(roles));
+
+    // No role claim, an unknown role, or a claim that isn't roles: no write, but a read is fine.
+    for (const claims of [{}, { roles: ["viewer"] }, { roles: 42 }, { roles: [] }]) {
+      const token = oidc.token(claims);
+      assert.equal((await post(token)).status, 403, JSON.stringify(claims));
+      assert.equal((await get(token)).status, 200, `a verified bearer still reads with ${JSON.stringify(claims)}`);
+    }
+    const refused = await post(oidc.token({ roles: ["viewer"] }));
+    assert.deepEqual(await refused.json(), { error: "Forbidden" }, "nothing about the claims");
+    assert.equal((await post(oidc.token({ iss: "https://elsewhere.example" }))).status, 401, "a bad token is a 401");
+  } finally {
+    srv.stop();
+    await oidc.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PITWALL_OIDC_ROLE_CLAIM names the claim a bearer's write roles come from", async () => {
+  const oidc = await fakeIssuer();
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-oidc-claim-"));
+  const srv = await startServer({
+    env: {
+      PITWALL_DATA: dir,
+      PITWALL_RUNNERS: join(dir, "runners"),
+      PITWALL_OIDC_ISSUER: oidc.issuer,
+      PITWALL_OIDC_AUDIENCE: oidc.audience,
+      PITWALL_OIDC_ROLE_CLAIM: "groups",
+      PITWALL_OIDC_WRITE_ROLES: "pitwall-writers",
+    },
+  });
+  try {
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const post = (claims) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${oidc.token(claims)}` },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await post({ groups: ["pitwall-writers"] })).status, 200);
+    assert.equal((await post({ groups: "team pitwall-writers" })).status, 200);
+    assert.equal((await post({ roles: ["pitwall-writers"] })).status, 403, "the default claim isn't read");
+    assert.equal((await post({ groups: ["someone-else"] })).status, 403);
+  } finally {
+    srv.stop();
+    await oidc.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("without PITWALL_OIDC_WRITE_ROLES a bearer reads but never writes, and the sync token and page still do", async () => {
+  const oidc = await fakeIssuer();
+  const dir = await mkdtemp(join(tmpdir(), "pitwall-oidc-readonly-"));
+  const srv = await startServer({
+    env: {
+      PITWALL_DATA: dir,
+      PITWALL_RUNNERS: join(dir, "runners"),
+      PITWALL_SYNC_TOKEN: "team-secret",
+      PITWALL_OIDC_ISSUER: oidc.issuer,
+      PITWALL_OIDC_AUDIENCE: oidc.audience,
+    },
+  });
+  try {
+    // Even a role that PITWALL_OIDC_WRITE_ROLES would allow doesn't write while that is unset.
+    const token = oidc.token({ roles: ["pitwall-writer"] });
+    assert.equal(
+      (await fetch(`${srv.url}/api/bundle`, { headers: { Authorization: `Bearer ${token}` } })).status,
+      200,
+      "a verified bearer reads",
+    );
+    const bundle = { v: 1, at: Date.now(), config: null, history: [], health: [] };
+    const post = (headers) =>
+      fetch(`${srv.url}/api/bundle`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(bundle),
+      });
+    assert.equal((await post({ Authorization: `Bearer ${token}` })).status, 403, "no write roles, no OIDC write");
+    assert.equal((await post({ Authorization: "Bearer team-secret" })).status, 200, "the sync token writes");
+    assert.equal((await post({ "X-Pitwall": "1" })).status, 200, "the page writes");
+  } finally {
+    srv.stop();
+    await oidc.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("PITWALL_OIDC_WRITE_ROLES without the OIDC issuer and audience refuses to start", async () => {
+  await assert.rejects(
+    startServer({
+      env: { PITWALL_OIDC_ISSUER: "", PITWALL_OIDC_AUDIENCE: "", PITWALL_OIDC_WRITE_ROLES: "admin" },
+    }),
+    /PITWALL_OIDC_WRITE_ROLES needs PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE/,
+  );
 });

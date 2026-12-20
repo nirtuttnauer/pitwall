@@ -1,9 +1,41 @@
+// @ts-check
 // Turns a raw GitHub Actions job log into something readable: one section per step.
+
+/**
+ * A step as the poller stores it.
+ * @typedef {Object} LogStep
+ * @property {string} name
+ * @property {string | null} [conclusion]
+ * @property {string | null} [at] ISO start
+ * @property {number | null} [ms]
+ */
+
+/**
+ * One line of a section.
+ * @typedef {Object} LogLine
+ * @property {string} text
+ * @property {"error" | "warning" | "group" | "command" | ""} kind
+ */
+
+/**
+ * One section: a step, a cleanup, or the whole log.
+ * @typedef {Object} LogSection
+ * @property {string} name
+ * @property {string | null} conclusion
+ * @property {number | null} ms
+ * @property {LogLine[]} lines
+ * @property {number} errors
+ * @property {number} skipped
+ */
 
 const STAMP = /^\uFEFF?(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z /;
 /** Lines kept per step (the last ones: that is where a step says how it ended). */
 const PER_STEP = 1500;
 
+/**
+ * @param {string} t
+ * @returns {LogLine["kind"]}
+ */
 const classify = (t) =>
   t.startsWith("##[error]")
     ? "error"
@@ -21,6 +53,9 @@ const classify = (t) =>
  * → [{ name, conclusion, ms, lines: [{ text, kind }], errors, skipped }]
  * Lines after the last step ended (GitHub's own cleanup) go in a final "Clean up" section.
  * Without step times there is one section holding everything.
+ * @param {unknown} raw
+ * @param {LogStep[]} [steps]
+ * @returns {LogSection[]}
  */
 export function sections(raw, steps = []) {
   // Drop color codes and other control characters (tabs stay).
@@ -30,12 +65,13 @@ export function sections(raw, steps = []) {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what this removes
     .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
   const all = clean.split("\n");
-  while (all.length && !all.at(-1).trim()) all.pop();
+  while (all.length && !all[all.length - 1].trim()) all.pop();
 
   const timed = steps
     .filter((s) => s.at)
-    .map((s) => ({ ...s, start: Date.parse(s.at) }))
+    .map((s) => ({ ...s, start: Date.parse(s.at ?? "") }))
     .sort((a, b) => a.start - b.start);
+  /** @type {LogSection[]} */
   const out = timed.length
     ? timed.map((s) => ({
         name: s.name,
@@ -47,7 +83,9 @@ export function sections(raw, steps = []) {
       }))
     : [{ name: "Log", conclusion: null, ms: null, lines: [], errors: 0, skipped: 0 }];
   const last = timed.at(-1);
-  const end = last && Number.isFinite(last.ms) ? last.start + last.ms + 999 : Infinity; // step times are whole seconds
+  // Step times are whole seconds.
+  const end = last && typeof last.ms === "number" && Number.isFinite(last.ms) ? last.start + last.ms + 999 : Infinity;
+  /** @type {LogSection | null} */
   let cleanup = null;
 
   let at = 0; // index of the section the current line belongs to; lines without a time stay with the one before

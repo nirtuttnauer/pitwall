@@ -3,7 +3,7 @@
 # cluster's nodes and runner pods with live usage, and the SSH host's own vitals.
 # Failures print one readable line to stderr, which the dashboard shows as the error.
 
-fail() { echo "$*" >&2; exit 3; }
+fail() { printf '%s\n' "$*" >&2; exit 3; }
 
 # Kubeconfig: $KUBECONFIG, else ~/.kube/config, else k3s's (root-only unless made readable).
 if [ -z "$KUBECONFIG" ]; then
@@ -27,21 +27,28 @@ k() { kubectl --request-timeout=8s "$@"; }
 
 # FULL=0 skips what rarely changes (the scale sets and the node list): the caller reuses
 # its last full snapshot for those. Each skipped call is one less process on a busy host.
+# stderr goes to its own file, not into the JSON: a kubectl warning on a command that still
+# succeeds would otherwise be prepended to the snapshot and make the whole target unreadable.
+# mktemp, not a fixed name: another user on the host could plant a symlink at a guessable path.
+err=$(mktemp "${TMPDIR:-/tmp}/pitwall-snapshot.XXXXXX") || fail "Couldn't make a temporary file on $(hostname)"
+trap 'rm -f "$err"' EXIT
 if [ "${FULL:-1}" = 1 ]; then
-  ars=$(k get autoscalingrunnersets -A -o json 2>&1) ||
-    fail "No runner scale sets on $(hostname): is Actions Runner Controller installed? ($(echo "$ars" | tail -n 1))"
-  nodes=$(k get nodes -o json 2>&1) || fail "Couldn't list the nodes on $(hostname) ($(echo "$nodes" | tail -n 1))"
+  ars=$(k get autoscalingrunnersets -A -o json 2>"$err") ||
+    fail "No runner scale sets on $(hostname): is Actions Runner Controller installed? ($(tail -n 1 "$err"))"
+  nodes=$(k get nodes -o json 2>"$err") || fail "Couldn't list the nodes on $(hostname) ($(tail -n 1 "$err"))"
 else
   ars=null nodes=null
 fi
-pods=$(k get pods -A -l actions-ephemeral-runner=True -o json 2>&1) ||
-  fail "The cluster on $(hostname) isn't answering ($(echo "$pods" | tail -n 1))"
+pods=$(k get pods -A -l actions-ephemeral-runner=True -o json 2>"$err") ||
+  fail "The cluster on $(hostname) isn't answering ($(tail -n 1 "$err"))"
+nodeMetrics=$(k get --raw /apis/metrics.k8s.io/v1beta1/nodes 2>/dev/null) || nodeMetrics=null
+podMetrics=$(k get --raw '/apis/metrics.k8s.io/v1beta1/pods?labelSelector=actions-ephemeral-runner%3DTrue' 2>/dev/null) ||
+  podMetrics=null
 
-echo '{"ars":'; echo "$ars"
-echo ',"pods":'; echo "$pods"
-echo ',"nodes":'; echo "$nodes"
-echo ',"nodeMetrics":'; k get --raw /apis/metrics.k8s.io/v1beta1/nodes 2>/dev/null || echo null
-echo ',"podMetrics":'; k get --raw '/apis/metrics.k8s.io/v1beta1/pods?labelSelector=actions-ephemeral-runner%3DTrue' 2>/dev/null || echo null
+# printf, never echo: some login shells expand backslashes in echo's argument, which would
+# turn a "\n" inside a name or message into a real newline and break the JSON.
+printf '{"ars":%s,"pods":%s,"nodes":%s,"nodeMetrics":%s,"podMetrics":%s' \
+  "$ars" "$pods" "$nodes" "${nodeMetrics:-null}" "${podMetrics:-null}"
 read -r load _ < /proc/loadavg
 temp=$(cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null || echo null)
 # Memory and swap from /proc/meminfo, as free(1) reads them (a slim container image has no free).

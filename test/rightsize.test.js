@@ -134,7 +134,7 @@ test("bays: set by hand don't move; unready nodes don't count; one bay at least"
 });
 
 test("the demo: every repo gets a verdict from its own history", () => {
-  const now = Date.now();
+  const now = Date.parse("2026-12-11T12:00:00Z");
   const out = rightSize(demoState(now).targets, demoHistory(now), now);
   const [t] = out.targets;
   assert.equal(t.baysNow, 9);
@@ -142,5 +142,8 @@ test("the demo: every repo gets a verdict from its own history", () => {
     t.repos.map((r) => r.repo),
     ["acme/api", "acme/docs", "acme/webshop"],
   );
-  for (const r of t.repos) assert.ok(r.verdict === "few-runs" || r.suggest.cpuM > 0, r.repo);
+  for (const r of t.repos) {
+    if (r.verdict === "few-runs") assert.equal(r.suggest, null, r.repo);
+    else assert.ok(r.suggest && r.suggest.cpuM > 0, r.repo);
+  }
 });

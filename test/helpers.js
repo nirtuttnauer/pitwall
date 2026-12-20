@@ -1,15 +1,37 @@
 // Fixtures shared by the tests: a fake cluster snapshot, a fake GitHub, and the real server.
 
 import { spawn } from "node:child_process";
-import { request } from "node:http";
+import { createHmac, generateKeyPairSync, sign } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer, request } from "node:http";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
+// The GitHub API objects shared with the CLI's Rust tests (crates/cli/tests/fake_cluster.rs).
+const GITHUB = JSON.parse(readFileSync(join(ROOT, "test/fixtures/github.json"), "utf8"));
+
 export const T0 = Date.parse("2026-01-10T12:00:00Z");
 export const iso = (msFromT0) => new Date(T0 + msFromT0).toISOString();
 export const MIN = 60_000;
+
+/** A finished-job history record: the fields every record has, overridable per test. */
+export const historyRec = (over = {}) => ({
+  id: 1,
+  repo: "acme/app",
+  name: "test",
+  branch: "main",
+  sha: "a",
+  target: "t1",
+  result: "success",
+  failed: null,
+  created: T0 - 10 * MIN,
+  started: T0 - 8 * MIN,
+  completed: T0 - 2 * MIN,
+  steps: [],
+  ...over,
+});
 
 /**
  * Starts server.js on a free port and waits until its output matches `ready` (whose first
@@ -132,15 +154,14 @@ export function snapshot({
   });
 }
 
-/** A GitHub API job as the REST API returns it. */
+/** A GitHub API job as the REST API returns it: the shared fixture, overridable per test. */
 export function apiJob(
   id,
-  { name = "build", labels = ["pi-k3s"], status = "completed", conclusion = "success", runner = null, steps = [] } = {},
+  { status = GITHUB.job.status, conclusion = GITHUB.job.conclusion, runner = GITHUB.job.runner_name, ...over } = {},
 ) {
   return {
+    ...GITHUB.job,
     id,
-    name,
-    labels,
     status,
     conclusion: status === "completed" ? conclusion : null,
     created_at: iso(0),
@@ -148,7 +169,7 @@ export function apiJob(
     completed_at: status === "completed" ? iso(5 * MIN) : null,
     runner_name: runner,
     html_url: `https://github.com/x/y/actions/runs/1/job/${id}`,
-    steps,
+    ...over,
   };
 }
 
@@ -184,13 +205,73 @@ export function fakeGitHub(routes) {
 export const runsPath = (full, n = 30) => `/repos/${full}/actions/runs?per_page=${n}`;
 export const pullsPath = (full) => `/repos/${full}/pulls?state=all&sort=updated&direction=desc&per_page=50`;
 export const jobsPath = (full, runId) => `/repos/${full}/actions/runs/${runId}/jobs?per_page=100`;
-export const apiRun = (id, status = "completed") => ({
+/** A GitHub API workflow run: the shared fixture, overridable per test. */
+export const apiRun = (id, status = GITHUB.run.status) => ({
+  ...GITHUB.run,
   id,
-  name: "CI",
   display_title: `Run ${id}`,
-  head_branch: "main",
-  event: "push",
   status,
   created_at: iso(0),
-  actor: { login: "dev" },
 });
+
+/**
+ * A fake OIDC issuer on a local HTTP server: the discovery document and JWKS, plus RS256
+ * tokens signed with keys made here. `calls` counts what it was asked for, so a test can
+ * check the caches in src/oidc.js. `addKey(kid)` publishes another key (a rotation).
+ */
+export async function fakeIssuer({ audience = "pitwall", now = Date.now() } = {}) {
+  const at = Math.floor(now / 1000);
+  /** @type {Map<string, { privateKey: import("node:crypto").KeyObject, jwk: Record<string, unknown> }>} */
+  const keys = new Map();
+  const calls = { discovery: 0, jwks: 0 };
+  let issuer = "";
+  const addKey = (kid) => {
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    keys.set(kid, { privateKey, jwk: { ...publicKey.export({ format: "jwk" }), kid, alg: "RS256", use: "sig" } });
+    return kid;
+  };
+  const server = createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/.well-known/openid-configuration") {
+      calls.discovery++;
+      return res.end(JSON.stringify({ issuer, jwks_uri: `${issuer}/jwks` }));
+    }
+    if (req.url === "/jwks") {
+      calls.jwks++;
+      return res.end(JSON.stringify({ keys: [...keys.values()].map((k) => k.jwk) }));
+    }
+    res.statusCode = 404;
+    res.end("{}");
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  issuer = `http://127.0.0.1:${/** @type {import("node:net").AddressInfo} */ (server.address()).port}`;
+  const first = addKey("test-key");
+  const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  /**
+   * A signed JWT: the claims over the defaults (iss, aud, iat, exp), the header over
+   * RS256 + kid. `privateKey` signs with another key while keeping the kid (a bad signature).
+   */
+  const token = (claims = {}, { kid = first, alg = "RS256", header = {}, privateKey } = {}) => {
+    const input = `${b64({ alg, typ: "JWT", kid, ...header })}.${b64({
+      iss: issuer,
+      aud: audience,
+      sub: "team",
+      iat: at,
+      exp: at + 3600,
+      ...claims,
+    })}`;
+    if (alg === "none") return `${input}.`;
+    if (alg === "HS256") return `${input}.${createHmac("sha256", "secret").update(input).digest("base64url")}`;
+    const key = privateKey ?? keys.get(kid)?.privateKey ?? [...keys.values()][0].privateKey;
+    return `${input}.${sign("sha256", Buffer.from(input), key).toString("base64url")}`;
+  };
+  return {
+    issuer,
+    audience,
+    calls,
+    keys,
+    addKey,
+    token,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}

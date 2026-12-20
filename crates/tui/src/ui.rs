@@ -750,7 +750,7 @@ fn strategy(f: &mut Frame, app: &App, area: Rect) {
             let r = e.longest_run();
             Row::new(vec![
                 Cell::from(Span::styled(
-                    e.repo.split('/').nth(1).unwrap_or(&e.repo).to_string(),
+                    e.repo.rsplit('/').next().unwrap_or(&e.repo).to_string(),
                     bold(),
                 )),
                 Cell::from(Span::styled(
@@ -1063,8 +1063,7 @@ fn popup(f: &mut Frame, app: &mut App, area: Rect) {
             };
             f.render_widget(Clear, r);
             f.render_widget(
-                Paragraph::new(body)
-                    .block(Block::bordered().title(format!(" Log · {title} "))),
+                Paragraph::new(body).block(Block::bordered().title(format!(" Log · {title} "))),
                 r,
             );
         }

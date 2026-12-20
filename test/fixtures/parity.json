@@ -1,0 +1,456 @@
+{
+  "dur": [
+    [0, "0s"],
+    [42000, "42s"],
+    [65000, "1m 05s"],
+    [7380000, "2h 03m"],
+    [3599000, "59m 59s"],
+    [3600000, "1h 00m"],
+    [90061000, "25h 01m"],
+    [1000000000000, "277777h 46m"],
+    [-1000, "—"]
+  ],
+  "pct": [
+    [0.876, "88%"],
+    [0.5, "50%"],
+    [-0.875, "-87%"],
+    [-0.5, "-50%"],
+    [0, "0%"],
+    [1, "100%"],
+    [0.004, "0%"],
+    [0.999, "100%"]
+  ],
+  "clock": [[247000, "4:07"], [3753000, "1:02:33"], [-5000, "0:00"], [0, "0:00"], [59999, "0:59"]],
+  "ago": [
+    [0, 300000, "5m ago"],
+    [300000, 300000, "just now"],
+    [600000, 300000, "just now"],
+    [3600000, 7200000, "1h ago"],
+    [172800000, 259200000, "1d ago"]
+  ],
+  "bytes": [
+    ["1Ki", 1024],
+    ["1Mi", 1048576],
+    ["1Gi", 1073741824],
+    ["1Ti", 1099511627776],
+    ["8007276Ki", 8199450624],
+    ["1M", 1000000],
+    ["1G", 1000000000],
+    ["1g", 1000000000],
+    ["1.5Gi", 1610612736],
+    ["0.5Ki", 512]
+  ],
+  "cpuM": [["1200m", 1200], ["4", 4000], ["500m", 500], ["2647110418n", 2647.110418], ["0", 0]],
+  "stepName": [
+    ["Run actions/checkout@3d3c1a2b", "actions/checkout"],
+    ["Run actions/setup-node@v4", "actions/setup-node"],
+    ["Run npm test", "Run npm test"],
+    ["Run foo@bar", "Run foo@bar"],
+    ["Run foo@v", "Run foo@v"],
+    ["Run foo@ABCDEF12", "Run foo@ABCDEF12"],
+    ["Run foo@bar@v1", "foo@bar"],
+    ["Run foo@v1.2", "foo"]
+  ],
+  "time": [
+    ["2026-12-07T00:29:14Z", 1796603354000],
+    ["2026-12-07T02:29:14.5+02:00", 1796603354500],
+    ["1970-01-01T00:00:00Z", 0],
+    ["2026-12-07T00:29:14-05:00", 1796621354000],
+    ["2026-12-07", 1796601600000]
+  ],
+  "authors": [
+    {
+      "login": "dev",
+      "type": "User",
+      "branch": "main",
+      "message": "Fix the cart",
+      "out": "human"
+    },
+    {
+      "login": "dependabot[bot]",
+      "type": "Bot",
+      "branch": "dependabot/npm/vite-7",
+      "out": "bot"
+    },
+    {
+      "login": "renovate[bot]",
+      "type": "Bot",
+      "out": "bot"
+    },
+    {
+      "login": "claude",
+      "type": "User",
+      "branch": "main",
+      "out": "human"
+    },
+    {
+      "login": "nir",
+      "type": "User",
+      "branch": "claude/fix-login-a1b2",
+      "out": "agent"
+    },
+    {
+      "login": "nir",
+      "branch": "codex/add-tests",
+      "out": "agent"
+    },
+    {
+      "login": "nir",
+      "type": "User",
+      "branch": "fix-cart",
+      "message": "Co-authored-by: Claude <noreply@anthropic.com>",
+      "out": "agent"
+    },
+    {
+      "login": "nir",
+      "type": "User",
+      "branch": "main",
+      "message": "Co-authored-by: Claude",
+      "out": "human"
+    },
+    {
+      "login": "nir",
+      "type": "User",
+      "branch": "main-fix",
+      "message": "Co-authored-by: Claude",
+      "out": "human"
+    },
+    {
+      "login": "claude[bot]",
+      "type": "Bot",
+      "out": "agent"
+    },
+    {
+      "login": "acme-release",
+      "type": "Bot",
+      "out": "bot"
+    }
+  ],
+  "sizingCpu": [[0, "0"], [1000, "1"], [800, "800m"], [1500, "1500m"]],
+  "sizingMem": [[1073741824, "1Gi"], [1610612736, "1536Mi"], [268435456, "256Mi"]],
+  "kinds": [
+    ["in_progress", null, "running"],
+    ["queued", null, "queued"],
+    ["waiting", null, "queued"],
+    ["pending", "success", "queued"],
+    ["requested", null, "queued"],
+    ["completed", "success", "success"],
+    ["completed", "failure", "failure"],
+    ["completed", "timed_out", "failure"],
+    ["completed", "skipped", "skipped"],
+    ["completed", "cancelled", "cancelled"],
+    ["completed", "neutral", "cancelled"],
+    ["completed", null, "cancelled"]
+  ],
+  "configs": [
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "github",
+        "hosts": [],
+        "repos": ["acme/app"],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["a", "b", "c", "d", "e"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["-oProxyCommand=x"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "a b",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": 0,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": 33,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "github",
+        "hosts": [],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "Pi",
+        "source": "github",
+        "hosts": [],
+        "repos": [
+          "acme/r0",
+          "acme/r1",
+          "acme/r2",
+          "acme/r3",
+          "acme/r4",
+          "acme/r5",
+          "acme/r6",
+          "acme/r7",
+          "acme/r8",
+          "acme/r9",
+          "acme/r10",
+          "acme/r11",
+          "acme/r12",
+          "acme/r13",
+          "acme/r14",
+          "acme/r15",
+          "acme/r16",
+          "acme/r17",
+          "acme/r18",
+          "acme/r19",
+          "acme/r20",
+          "acme/r21",
+          "acme/r22",
+          "acme/r23",
+          "acme/r24",
+          "acme/r25",
+          "acme/r26",
+          "acme/r27",
+          "acme/r28",
+          "acme/r29",
+          "acme/r30",
+          "acme/r31",
+          "acme/r32",
+          "acme/r33",
+          "acme/r34",
+          "acme/r35",
+          "acme/r36",
+          "acme/r37",
+          "acme/r38",
+          "acme/r39",
+          "acme/r40",
+          "acme/r41",
+          "acme/r42",
+          "acme/r43",
+          "acme/r44",
+          "acme/r45",
+          "acme/r46",
+          "acme/r47",
+          "acme/r48",
+          "acme/r49",
+          "acme/r50"
+        ],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "source": "ssh",
+        "hosts": ["pi.local"],
+        "repos": [],
+        "label": "pi-k3s",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "platform/team",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "instance": true,
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "instance": false,
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": ["group/app"],
+        "group": "platform/team",
+        "host": "https://gitlab.example.com",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": true
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "a/b/c/d/e/f",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "a;rm -rf /",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "a\nb",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    },
+    {
+      "target": {
+        "id": "t1",
+        "name": "GitLab",
+        "source": "gitlab",
+        "hosts": [],
+        "repos": [],
+        "group": "platform",
+        "host": "http://gitlab.com",
+        "label": "gl-runner",
+        "slotsPerNode": null,
+        "enabled": true
+      },
+      "ok": false
+    }
+  ]
+}

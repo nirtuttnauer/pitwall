@@ -2,6 +2,11 @@
 // nothing. Pure, so the poller and the settings screen share it and the tests can read it.
 
 /**
+ * @typedef {Object} ListedRunner
+ * @property {{ name: string }[]} [labels]
+ */
+
+/**
  * The outcome of listing one repo's runners. `error` is what the request threw (null when it
  * answered); `runners` the runners it listed; `label` the target's runs-on label.
  * Returns { status, runners, labels } where status is one of:
@@ -11,10 +16,12 @@
  *   "not-found"           404: no such repo, or not one the token can see
  *   "bad-token"           401: GitHub turned the token down
  *   "unreachable"         anything else (a time-out, a 5xx)
+ * @param {{ error?: unknown, runners?: ListedRunner[], label?: string }} found
+ * @returns {{ status: "ok" | "no-matching-runners" | "no-admin" | "not-found" | "bad-token" | "unreachable", runners: number, labels: string[] }}
  */
 export function repoAccess({ error = null, runners = [], label }) {
   if (error) {
-    const text = String(error?.message ?? error);
+    const text = String(/** @type {{ message?: unknown }} */ (error)?.message ?? error);
     const status = /GitHub 403\b/.test(text)
       ? "no-admin"
       : /GitHub 404\b/.test(text)
@@ -33,6 +40,9 @@ export function repoAccess({ error = null, runners = [], label }) {
 /**
  * The fix for one repo's outcome: { title, fix, command? }, or null when there is nothing to fix.
  * `access` is { repo, status, labels? }; `label` the target's runs-on label.
+ * @param {{ repo?: string, status?: string, labels?: string[] } | null | undefined} access
+ * @param {string} [label]
+ * @returns {{ title: string, fix: string, command?: string } | null}
  */
 export function fixFor(access, label = "") {
   const repo = access?.repo ?? "";

@@ -12,6 +12,7 @@ import { healthLines, healthSince, parseHealth, pruneHealth } from "../logic";
 import { tauri } from "../tauri";
 import type {
   AddableRepo,
+  AuditEntry,
   Config,
   HealthSample,
   HistoryRecord,
@@ -30,6 +31,8 @@ export interface Source {
   readHistory: () => Promise<HistoryRecord[]>;
   /** The hosts' health samples (see health.js); with since, only the ones after then. */
   readHealth: (since?: number) => Promise<HealthSample[]>;
+  /** The local audit log's latest entries, newest first (see audit.js). */
+  readAudit: (limit?: number) => Promise<AuditEntry[]>;
   loadConfig: () => Promise<Config>;
   saveConfig: (next: Config) => Promise<void>;
   doAction: (req: ActionRequest) => Promise<void>;
@@ -60,6 +63,7 @@ async function demoSource(): Promise<Source> {
     readState: async () => d.demoState(Date.now()) as unknown as RawState,
     readHistory: async () => d.demoHistory(Date.now()) as HistoryRecord[],
     readHealth: async (since) => healthSince(d.demoHealth(Date.now()) as HealthSample[], since),
+    readAudit: async () => [], // the demo changes nothing, so there is nothing to record
     loadConfig: async () => config,
     saveConfig: async () => {
       throw new Error("This is the demo: targets aren't saved.");
@@ -145,6 +149,7 @@ async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
     readState: async () => ({ ...poller.state, now: Date.now() }),
     readHistory: async () => history,
     readHealth: async (since) => healthSince(health, since),
+    readAudit: (limit = 20) => invoke("read_audit", { limit }),
     loadConfig: async () => validateConfig(await invoke("load_config")).config as Config,
     saveConfig: async (next) => {
       await invoke("save_config", { config: next });
@@ -153,8 +158,10 @@ async function tauriSource(bridge: NonNullable<typeof tauri>): Promise<Source> {
     },
     doAction: (req) => runAction(poller, req),
     fetchLog: (repo, jobId) => {
-      const [owner, name] = repo.split("/");
-      return invoke("job_log", { owner, repo: name, jobId });
+      // owner is every segment but the last: the same split as the poller's Repo.
+      const parts = repo.split("/");
+      const name = parts.pop() ?? repo;
+      return invoke("job_log", { owner: parts.join("/"), repo: name, jobId });
     },
     fetchLiveLog: async (jobId) => invoke("live_log", runnerPodFor(poller.state, jobId)),
     addableRepos: (targetId) => registry.addableRepos(poller.get, poller.state, targetId) as Promise<AddableRepo[]>,
@@ -209,6 +216,13 @@ function serverSource(): Source {
     return body;
   };
   const fail = async (res: Response) => new Error((await res.json().catch(() => ({}))).error ?? `server ${res.status}`);
+  // A request whose answer is JSON: the server's message on failure, its body otherwise.
+  const readJson = async (res: Response) => {
+    if (!res.ok) throw await fail(res);
+    return res.json();
+  };
+  const getJson = async (path: string) => readJson(await get(path));
+  const sendJson = async (path: string, method: string, body: unknown) => readJson(await send(path, method, body));
   const text = async (path: string) => {
     const res = await get(path);
     if (!res.ok) throw await fail(res);
@@ -234,18 +248,15 @@ function serverSource(): Source {
     return done.message ?? "";
   };
   return {
-    readState: async () => {
-      const res = await get("/api/state");
-      if (!res.ok) throw new Error(`server ${res.status}`);
-      return res.json();
-    },
+    readState: () => getJson("/api/state"),
     readHistory: () => list("/api/history"),
     readHealth: (since) => list(since ? `/api/health?since=${since}` : "/api/health"),
-    loadConfig: async () => {
-      const res = await get("/api/config");
-      if (!res.ok) throw await fail(res);
-      return res.json();
+    readAudit: async (limit = 20) => {
+      const body = await getJson(`/api/audit?limit=${limit}`);
+      if (!Array.isArray(body?.entries)) throw new Error("the server sent no audit entries");
+      return body.entries as AuditEntry[];
     },
+    loadConfig: () => getJson("/api/config"),
     saveConfig: async (next) => {
       const res = await send("/api/config", "PUT", next);
       const body = await res.json();
@@ -260,16 +271,8 @@ function serverSource(): Source {
     fetchLiveLog: (jobId) => text(`/api/live-log?job=${jobId}`),
     addableRepos: (targetId) => list(`/api/repos/addable?target=${encodeURIComponent(targetId)}`),
     changeRepo: (change, onLine) => stream("/api/repos/change", change, onLine),
-    hostRunnerStatus: async () => {
-      const res = await get("/api/host-runner");
-      if (!res.ok) throw await fail(res);
-      return res.json();
-    },
-    checkHostRunner: async (input) => {
-      const res = await send("/api/host-runner/check", "POST", input);
-      if (!res.ok) throw await fail(res);
-      return res.json();
-    },
+    hostRunnerStatus: () => getJson("/api/host-runner"),
+    checkHostRunner: (input) => sendJson("/api/host-runner/check", "POST", input),
     addHostRunner: (input, onLine) => stream("/api/host-runner/add", input, onLine),
     removeHostRunner: (name, onLine) => stream("/api/host-runner/remove", { name }, onLine),
   };
@@ -327,6 +330,7 @@ export function endPreview() {
 
 export const readHistory = () => ready.then(() => source.readHistory());
 export const readHealth = (since?: number) => ready.then(() => source.readHealth(since));
+export const readAudit = (limit?: number) => ready.then(() => source.readAudit(limit));
 export const saveConfig = (next: Config) => ready.then(() => source.saveConfig(next));
 export const addableRepos = (targetId: string) => ready.then(() => source.addableRepos(targetId));
 export const changeRepo = (change: RepoChange, onLine: (line: string) => void) =>

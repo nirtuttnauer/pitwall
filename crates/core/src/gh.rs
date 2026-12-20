@@ -5,7 +5,7 @@ use crate::ssh::{last_line, quiet_command};
 use std::path::Path;
 
 /// Bytes of a job log handed back (the end is where failures are).
-pub const LOG_TAIL: usize = 400_000;
+const LOG_TAIL: usize = 400_000;
 
 /// Apps opened from Finder get a minimal PATH, so look for Homebrew's `gh` directly.
 /// PITWALL_GH names another one (tests use a fake).
@@ -98,7 +98,17 @@ mod tests {
         for ok in ["acme", "my-repo", "Repo_1.2", "_x"] {
             assert!(valid_slug(ok), "{ok}");
         }
-        for bad in ["", "-x", ".hidden", "a/b", "a b", "a;b", "../x", "x.git", &"a".repeat(101)] {
+        for bad in [
+            "",
+            "-x",
+            ".hidden",
+            "a/b",
+            "a b",
+            "a;b",
+            "../x",
+            "x.git",
+            &"a".repeat(101),
+        ] {
             assert!(!valid_slug(bad), "{bad:?}");
         }
     }

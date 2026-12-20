@@ -4,7 +4,7 @@
 // Register, and a request that would let public repos run code here needs your explicit OK.
 
 import { Check, Cpu, LoaderCircle, ShieldAlert, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -63,9 +63,13 @@ export function HostRunnerSection() {
     try {
       const result = await removeHostRunner(r.name, onLine);
       setRun((x) => x && { ...x, status: "ok", result });
-      const left = ((await hostRunnerStatus().catch(() => null))?.runners ?? []).filter((x) => x.name !== r.name);
-      const targets = dropHostTarget(config.targets, r.label, left) as TargetConfig[];
-      if (targets !== config.targets) await saveConfig({ ...config, targets });
+      // Only drop the target when the list came back: a failed read is not "no runners left".
+      const status = await hostRunnerStatus().catch(() => null);
+      if (status) {
+        const left = (status.runners ?? []).filter((x) => x.name !== r.name);
+        const targets = dropHostTarget(config.targets, r.label, left) as TargetConfig[];
+        if (targets !== config.targets) await saveConfig({ ...config, targets });
+      }
     } catch (e) {
       setRun((x) => x && { ...x, status: "failed", result: errorText(e) });
     } finally {
@@ -195,6 +199,7 @@ function SetupDialog({
 }) {
   const [input, setInput] = useState<HostRunnerInput>(EMPTY);
   const [checked, setChecked] = useState<HostRunnerCheck | null>(null);
+  const checkSeq = useRef(0); // the latest check asked for; an older answer is ignored
   const [accept, setAccept] = useState(false);
   const [phase, setPhase] = useState<"edit" | "checking" | "registering">("edit");
   const [lines, setLines] = useState<string[]>([]);
@@ -210,6 +215,7 @@ function SetupDialog({
   }, [open]);
   // Any change asks for a new check, so what you accepted is what gets registered.
   const edit = (patch: Partial<HostRunnerInput>) => {
+    checkSeq.current++; // a check in flight is for the old input now
     setInput((d) => ({ ...d, ...patch }));
     setChecked(null);
     setAccept(false);
@@ -223,10 +229,12 @@ function SetupDialog({
     e.preventDefault();
     setPhase("checking");
     setError("");
+    const seq = ++checkSeq.current;
     try {
-      setChecked(await checkHostRunner(input));
+      const c = await checkHostRunner(input);
+      if (seq === checkSeq.current) setChecked(c);
     } catch (err) {
-      setError(errorText(err));
+      if (seq === checkSeq.current) setError(errorText(err));
     } finally {
       setPhase("edit");
     }

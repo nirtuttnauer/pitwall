@@ -138,6 +138,10 @@ drains, and a red mark above the scrubber flags every failure (click one to jump
 hours are skipped, so a whole day plays in under a minute. `Space` plays and pauses, `←` `→`
 step a minute. In the browser version, **Copy link** shares the exact moment.
 
+**Export** a day as one HTML file with `GET /api/replay/export?day=<epoch ms>`: it opens
+anywhere, with no server, and plays back with a scrubber and speed control. See
+[docs/replay-export.md](docs/replay-export.md).
+
 ### And around the edges
 
 - **Menu bar**: `running · queued` at a glance, with a panel on click. Closing the window
@@ -164,6 +168,16 @@ need no setup on the machines: add a target in **Settings**, pick **Any machine*
 repos and the runners' `runs-on` label. Pitwall reads the runners and their jobs from GitHub.
 Host graphs and live logs need a cluster. [docs/plain-runners.md](docs/plain-runners.md) has
 the details.
+
+**GitLab runners?** Add a target, pick **GitLab**, list your project paths (like
+`group/project` or `group/subgroup/project`, up to 5 parts; or a group path,
+subgroups included, or tick **Instance runners** for every runner your token can see), give the
+runners' `runs-on` label, and set `GITLAB_TOKEN` in the environment. Pitwall reads the projects',
+group's and instance's runners from GitLab (or your own `host`) as nodes with one bay each, the
+projects' jobs into the queue and bays (the repos', and a group's projects', up to 50 projects,
+newest activity first), and asks at most 20 online runners what they are running. It is
+read-only.
+[docs/gitlab.md](docs/gitlab.md) has the details.
 
 **This computer as a runner?** **Settings › This machine as a runner** registers the machine
 Pitwall runs on as a self-hosted runner in one step: it downloads GitHub's runner, checks its
@@ -351,6 +365,41 @@ alert on it with Alertmanager. It answers this machine only, unless you set
 `PITWALL_METRICS_TOKEN`. [docs/metrics.md](docs/metrics.md) lists the metrics, with example
 alert rules.
 
+**Recent changes.** Every change Pitwall applies is kept in `audit.jsonl` beside
+`config.json`, and Settings lists the latest under Recent changes. The browser version
+serves them at `GET /api/audit?limit=N`: newest first, damaged lines skipped, `N` 20 by
+default and at most 200. It is read-only and answers this machine only, like the rest of
+the API.
+
+**Team sync bundles.** The browser version serves the same bundle `pitwall export` writes
+(and one Pitwall can be another's relay - see [docs/relay.md](docs/relay.md) for Docker and Helm):
+`GET /api/bundle` is `{ v, at, config, history, health }` from the running server's data.
+`POST /api/bundle?config=1` (this page only, like every write) merges a posted bundle with
+`pitwall import`'s rules: history by id (the local record wins, the bundle only fills its
+gaps), health by `(target, t)` (the local sample wins), both pruned to 90 and 30 days, and
+the config only when `?config=1` is given. History and health are written atomically, a new
+config reloads the poller, and the answer is the CLI's summary
+`{ history: { added, present }, health: { added, present }, config: { written } }`.
+A bad bundle is a 400 with the reason and changes nothing.
+
+When `PITWALL_SYNC_TOKEN` is set, `/api/bundle` (read and write) needs it as
+`Authorization: Bearer <token>`, so another Pitwall instance can relay a bundle without being
+this page. Unset, the rules above apply unchanged.
+
+When `PITWALL_OIDC_ISSUER` and `PITWALL_OIDC_AUDIENCE` are set (both together),
+`/api/bundle` also accepts `Authorization: Bearer <JWT>`: an RS256 token from that issuer,
+made for that audience, whose signature matches a key in the issuer's JWKS. The discovery
+document and keys are cached, a rotated key is fetched once more, and expired, not-yet-valid
+or over-a-day-old tokens are refused. A bad token is a 401 with a short reason, and the
+page's own headers and `PITWALL_SYNC_TOKEN` still work as before.
+
+A verified OIDC bearer may always read the bundle, but it writes it only with a role
+`PITWALL_OIDC_WRITE_ROLES` names: a comma-separated list of roles, read from the claim
+`PITWALL_OIDC_ROLE_CLAIM` names (default `roles`; an array of strings, one string, or a
+space-separated string, as IdPs send them). With no write roles set, no OIDC bearer writes.
+A token with no role claim or no allowed role gets a 403 that says nothing about its claims.
+Setting `PITWALL_OIDC_WRITE_ROLES` without the issuer and audience is a startup error.
+
 **One history for both.** The browser version and the desktop app each keep their own
 history unless told otherwise. To share the app's files, start the server with
 `PITWALL_DATA="$HOME/Library/Application Support/dev.pitwall.desktop" npm start`.
@@ -407,6 +456,7 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
   builds it into `dist/`
 - `pi-snapshot.sh` — what runs on a target over SSH; used by both versions
 - `pi-livelog.sh` — reads a running job's log from its runner pod, for live logs
+- `pi-repo.sh` — gives a repo runners on a target, or takes them away, from the dashboard
 - `src/demo.js` — the fictional data behind `npm run demo` (and `PITWALL_DEMO=1` for the app)
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
 - `.github/workflows/` — `ci.yml` (tests on every push and pull request, and a macOS build on request) and `release.yml`

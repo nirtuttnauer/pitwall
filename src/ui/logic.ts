@@ -3,66 +3,25 @@
 // interface imports from this file, not from them.
 
 import * as fixes from "../fixes.js";
-import * as ghost from "../ghost.js";
-import * as health from "../health.js";
-import * as insights from "../insights.js";
-import * as log from "../log.js";
-import * as model from "../model.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
-import * as rightsize from "../rightsize.js";
-import * as whatif from "../whatif.js";
-import type {
-  AuthorFilter,
-  Config,
-  Ghost,
-  HealthSample,
-  HistoryRecord,
-  Insights,
-  LogSection,
-  Model,
-  RawState,
-  RepoAccess,
-  RightSize,
-  Step,
-  Target,
-} from "./types";
+import type { Config, HealthSample, HistoryRecord, RawState, RepoAccess } from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
 export const REASON_LABEL = reasons.REASON_LABEL as Record<Reason, string>;
 
-export const buildModel = model.buildModel as unknown as (
-  data: RawState,
-  now: number,
-  windowMs: number,
-  history?: HistoryRecord[],
-  opts?: { authors?: AuthorFilter },
-) => Model;
-export const buildInsights = insights.buildInsights as unknown as (history: HistoryRecord[], now: number) => Insights;
-export const logSections = log.sections as unknown as (raw: string, steps?: Step[]) => LogSection[];
-export const failureReasons = reasons.failureReasons as unknown as (
-  history: HistoryRecord[],
-  samples?: HealthSample[],
-) => Map<number, Reason>;
-
 /** How long a step took, or has taken so far; null when it hasn't started or GitHub gave no times. */
-export const stepMs = ghost.stepMs as unknown as (s: Step, now: number) => number | null;
+export { stepMs } from "../ghost.js";
+export { buildInsights } from "../insights.js";
+export { sections as logSections } from "../log.js";
+export { buildModel } from "../model.js";
+export { failureReasons } from "../reasons.js";
 export interface StepLayout {
   total: number;
   segments: { start: number; len: number; took: number | null; ghost: number | null }[];
   ticks: { at: number; index: number }[];
 }
-export const stepLayout = ghost.stepLayout as unknown as (
-  steps: Step[],
-  now: number,
-  left: number | null,
-  ghost: Ghost | null | undefined,
-) => StepLayout;
-export const ghostGap = ghost.ghostGap as unknown as (
-  steps: Step[],
-  now: number,
-  ghost: Ghost | null | undefined,
-) => { ms: number; worst: { name: string; index: number; ms: number } | null } | null;
+export { ghostGap, stepLayout } from "../ghost.js";
 
 /** The fix for a repo a GitHub target couldn't read runners from; null when there's nothing to fix. */
 export interface AccessFix {
@@ -81,12 +40,7 @@ export interface Fix {
   lastAt: number;
   reason: Reason | null;
 }
-export const fixFirst = reasons.fixFirst as unknown as (
-  history: HistoryRecord[],
-  why: Map<number, Reason>,
-  now: number,
-  days?: number,
-) => Fix[];
+export { fixFirst } from "../reasons.js";
 
 export interface Replay {
   jobs: number;
@@ -94,19 +48,14 @@ export interface Replay {
   waitP90: number;
   memOver: number;
 }
-export const replay = whatif.replay as unknown as (
-  history: HistoryRecord[],
-  bays: number,
-  now: number,
-  opts?: { days?: number; nodeMem?: number },
-) => Replay;
+export { replay } from "../whatif.js";
 
 /** A stretch of history laid out for playback (replay.js). */
 export interface ReplayJob {
   id: number;
   repo: string;
   name: string;
-  branch: string;
+  branch?: string;
   sha: string | null;
   target: string;
   kind: "success" | "failure" | "cancelled" | "skipped";
@@ -119,7 +68,7 @@ export interface ReplayJob {
 export interface ReplayData {
   from: number;
   to: number;
-  targets: { id: string; name: string; slots: number; lanes: ReplayJob[][] }[];
+  targets: { id: string; name: string; slots: number; lanes: ReplayJob[][]; byCreated: ReplayJob[] }[];
   jobs: ReplayJob[];
   failures: ReplayJob[];
   depth: number[];
@@ -150,23 +99,12 @@ export const replayDays = rewind.replayDays as (
   now: number,
   max?: number,
 ) => { day: number; jobs: number; failed: number }[];
-export const replayDay = rewind.replayDay as unknown as (
-  history: HistoryRecord[],
-  day: number,
-  now: number,
-  targets?: { id: string; name: string; slots: number }[],
-) => ReplayData;
-export const frameAt = rewind.frameAt as unknown as (rp: ReplayData, t: number) => ReplayFrame;
-export const advance = rewind.advance as unknown as (rp: ReplayData, t: number, step: number) => number;
-export const firstMoment = rewind.firstMoment as unknown as (rp: ReplayData) => number;
+export { healthLines, healthSince, parseHealth, pruneHealth } from "../health.js";
+export { advance, firstMoment, frameAt, replayDay } from "../replay.js";
+
 export const dayStart = rewind.dayStart as (t: number) => number;
 export const replayHash = rewind.replayHash as (t: number) => string;
 export const parseReplayHash = rewind.parseReplayHash as (hash: string) => { day: number; t: number | null } | null;
-
-export const parseHealth = health.parseHealth as unknown as (text: string) => HealthSample[];
-export const healthLines = health.healthLines as unknown as (samples: HealthSample[]) => string[];
-export const healthSince = health.healthSince as unknown as (samples: HealthSample[], since?: number) => HealthSample[];
-export const pruneHealth = health.pruneHealth as unknown as (samples: HealthSample[], now: number) => HealthSample[];
 
 /** What the poller (poller.js) needs from whoever runs it: here, the desktop app. */
 export interface PollerOptions {
@@ -200,6 +138,9 @@ export interface Poller {
 }
 export type CreatePoller = (options: PollerOptions) => Poller;
 
+/** One entry of the local audit log (audit.js documents the fields). */
+export type { AuditEntry } from "./types";
+
 /** The line-per-record history file (history.js). */
 export interface HistoryFile {
   parseLines: (text: string) => HistoryRecord[];
@@ -208,9 +149,17 @@ export interface HistoryFile {
 }
 
 /** Runner requests against measured use, per target and repo (rightsize.js). */
-export const rightSize = rightsize.rightSize as unknown as (
-  targets: Target[],
-  history: HistoryRecord[],
-  now: number,
-  opts?: { days?: number; minRuns?: number },
-) => RightSize;
+export { rightSize } from "../rightsize.js";
+
+/** The Raspberry Pi throttle bits, decoded once in src/vitals.js. */
+export type PiPower = {
+  under: boolean;
+  capped: boolean;
+  throttled: boolean;
+  soft: boolean;
+  everUnder: boolean;
+  everCapped: boolean;
+  everThrottled: boolean;
+  everSoft: boolean;
+};
+export { piPower } from "../vitals.js";

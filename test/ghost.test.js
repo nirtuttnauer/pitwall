@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bestRun, ghostGap, ghostSteps, stepLayout, stepMs } from "../src/ghost.js";
 import { buildModel } from "../src/model.js";
-import { iso, MIN, T0 } from "./helpers.js";
+import { historyRec, iso, MIN, T0 } from "./helpers.js";
 
 const NOW = T0 + 60 * MIN;
 const S = 1000;
@@ -15,17 +15,7 @@ const rec = (over = {}) => {
     ["Test", 120 * S],
   ];
   const ms = steps.reduce((a, [, x]) => a + x, 0);
-  return {
-    id: nextId++,
-    repo: "acme/app",
-    name: "build",
-    branch: "main",
-    result: "success",
-    started: T0,
-    completed: T0 + ms,
-    ...over,
-    steps,
-  };
+  return historyRec({ id: nextId++, name: "build", started: T0, completed: T0 + ms, ...over, steps });
 };
 const live = { id: 1, repo: "app", repoFull: "acme/app", name: "build", branch: "feature" };
 const done = (name, ms) => ({ name, status: "completed", conclusion: "success", ms });

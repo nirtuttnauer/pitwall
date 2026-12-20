@@ -115,7 +115,7 @@ for r in json.load(sys.stdin):
 read -r secret label <<EOF
 $(py '
 import json, sys
-v = json.load(open(sys.argv[1]))
+v = json.load(open(sys.argv[1])) or {}
 s = v.get("githubConfigSecret")
 print(s if isinstance(s, str) and s else "-", v.get("runnerScaleSetName") or "-")
 ' "$tmp/values.json")
@@ -136,6 +136,9 @@ items = [{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
 json.dump({"apiVersion": "v1", "kind": "List", "items": items}, open(sys.argv[1], "w"))
 print(len(items))
 ' "$tmp/netpol.json")
+case $count in
+'' | *[!0-9]*) fail "Couldn't read the network policies in $ns." ;;
+esac
 if [ "$count" -gt 0 ]; then
   step "Copying $count network polic$([ "$count" = 1 ] && echo y || echo ies)"
   k -n "$new" apply -f "$tmp/netpol.json" >/dev/null 2>"$tmp/err" || fail "Couldn't copy the network policies: $(tail -n 1 "$tmp/err")"
@@ -193,6 +196,8 @@ EOF
       step "Done: $OWNER/$REPO can use runs-on: $label"
       exit 0
     fi
+  else
+    running=0 # not in a row otherwise: a flapping listener is not "Done"
   fi
 done
 step "Installed. The listener hasn't settled yet; watch for $OWNER/$REPO's jobs to start (runs-on: $label)."

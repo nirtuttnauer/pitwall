@@ -1,3 +1,4 @@
+// @ts-check
 // What Pitwall knows, in Prometheus' text format, for the monitoring a team already runs:
 // Prometheus or VictoriaMetrics scrape it, Grafana graphs it, Alertmanager alerts on it, and
 // the OpenTelemetry Collector's prometheus receiver turns it into OTLP. Served at /metrics.
@@ -8,6 +9,7 @@
 
 import { mainFailing } from "./display.js";
 import { buildModel } from "./model.js";
+import { piLimited, ratio } from "./vitals.js";
 
 export const CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";
 
@@ -16,18 +18,36 @@ export const DURATION_BUCKETS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 720
 /** Waits for a runner: seconds when runners are free, an hour when nothing drains the queue. */
 export const WAIT_BUCKETS = [5, 15, 30, 60, 120, 300, 600, 1800, 3600];
 
-const pair = (x) => Array.isArray(x) && x.length === 2 && x.every(Number.isFinite) && x[0] > 0;
+/**
+ * A label set and its value.
+ * @typedef {Record<string, string | number>} Labels
+ * One sample: its labels, value, and the suffix of the metric name ("_bucket", ...).
+ * @typedef {[Labels, number] | [Labels, number, string]} Sample
+ */
 
-/** A label value, escaped as the text format wants: backslash, double quote and newline. */
+/** A label value, escaped as the text format wants: backslash, double quote and newline. @param {unknown} v @returns {string} */
 const esc = (v) => String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n");
+/** @param {Labels} l @returns {string} */
 const labels = (l) => {
   const parts = Object.entries(l).map(([k, v]) => `${k}="${esc(v)}"`);
   return parts.length ? `{${parts.join(",")}}` : "";
 };
+/** @param {number} x @returns {string} */
 const num = (x) => (x === Infinity ? "+Inf" : String(x));
 
-/** Collects metric families in order; each family's HELP and TYPE come once, before its samples. */
+/**
+ * A collector for metric families, in order.
+ * @typedef {Object} Family
+ * @property {(name: string, type: string, help: string, samples: Sample[]) => void} add
+ * @property {() => string} text
+ */
+
+/**
+ * Collects metric families in order; each family's HELP and TYPE come once, before its samples.
+ * @returns {Family}
+ */
 function family() {
+  /** @type {string[]} */
   const out = [];
   const seen = new Set();
   return {
@@ -45,7 +65,13 @@ function family() {
   };
 }
 
-/** One histogram's samples from a list of values in seconds, with the bucket bounds given. */
+/**
+ * One histogram's samples from a list of values in seconds, with the bucket bounds given.
+ * @param {number[]} values
+ * @param {number[]} bounds
+ * @param {Labels} l
+ * @returns {Sample[]}
+ */
 function histogram(values, bounds, l) {
   const counts = new Array(bounds.length).fill(0);
   let sum = 0;
@@ -55,6 +81,7 @@ function histogram(values, bounds, l) {
       if (v <= bounds[i]) counts[i]++;
     }
   }
+  /** @type {Sample[]} */
   const samples = [];
   for (let i = 0; i < bounds.length; i++) samples.push([{ ...l, le: num(bounds[i]) }, counts[i], "_bucket"]);
   samples.push([{ ...l, le: "+Inf" }, values.length, "_bucket"]);
@@ -66,6 +93,11 @@ function histogram(values, bounds, l) {
 /**
  * The whole page. state: the poller's state (or the demo's); history: stored finished jobs
  * (see historyRecord in poller.js); version: Pitwall's version, for pitwall_info.
+ * @param {any} state
+ * @param {number} now
+ * @param {any[]} [history]
+ * @param {{ version?: string }} [opts]
+ * @returns {string}
  */
 export function prometheusText(state, now, history = [], { version = "" } = {}) {
   const f = family();
@@ -73,10 +105,11 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
   // Two targets can share a display name. The label must still be unique, or Prometheus
   // rejects the whole scrape as duplicate samples.
   const names = new Map();
-  for (const T of model.targets) {
+  for (const T of /** @type {any[]} */ (model.targets)) {
     const n = T.name || T.id;
     names.set(n, (names.get(n) ?? 0) + 1);
   }
+  /** @param {any} T @returns {string} */
   const targetName = (T) => {
     const n = T.name || T.id;
     return names.get(n) > 1 ? `${n} (${T.id})` : n;
@@ -85,7 +118,7 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
   f.add("pitwall_info", "gauge", "Pitwall itself. Always 1; the version is a label.", [[{ version }, 1]]);
 
   // ---- Is everything answering
-  const checked = model.targets.filter((T) => T.checkedAt);
+  const checked = /** @type {any[]} */ (model.targets).filter((T) => T.checkedAt);
   f.add(
     "pitwall_target_up",
     "gauge",
@@ -110,7 +143,10 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
     "pitwall_bays",
     "gauge",
     "Runner bays the target's nodes offer.",
-    model.targets.map((T) => [{ target: targetName(T) }, T.nodes.reduce((n, x) => n + x.bays.length, 0)]),
+    model.targets.map((T) => [
+      { target: targetName(T) },
+      /** @type {any[]} */ (T.nodes).reduce((n, x) => n + x.bays.length, 0),
+    ]),
   );
   f.add(
     "pitwall_bays_busy",
@@ -118,7 +154,10 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
     "Bays taken by a job, or by a runner pod that hasn't picked one up yet.",
     model.targets.map((T) => [
       { target: targetName(T) },
-      T.nodes.reduce((n, x) => n + x.bays.filter((b) => !b.idle).length, 0),
+      /** @type {any[]} */ (T.nodes).reduce(
+        (n, x) => n + /** @type {any[]} */ (x.bays).filter((b) => !b.idle).length,
+        0,
+      ),
     ]),
   );
   f.add(
@@ -145,9 +184,14 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
 
   // ---- Per repo, right now
   const repos = [
-    ...new Set([...(state.repos ?? []).map((r) => `${r.owner}/${r.name}`), ...Object.keys(state.jobs ?? {})]),
+    ...new Set([
+      .../** @type {any[]} */ (state.repos ?? []).map((r) => `${r.owner}/${r.name}`),
+      ...Object.keys(state.jobs ?? {}),
+    ]),
   ].sort();
+  /** @param {string} full @returns {any[]} */
   const jobsOf = (full) => state.jobs?.[full] ?? [];
+  /** @param {any} j */
   const isQueued = (j) => ["queued", "waiting", "pending", "requested"].includes(j.status);
   f.add(
     "pitwall_jobs_running",
@@ -169,10 +213,12 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
   );
 
   // ---- The hosts' vitals, per node that reports them
-  const hosts = model.targets
+  const hosts = /** @type {any[]} */ (model.targets)
     .filter((T) => T.ok || !T.checkedAt) // a target that is down keeps stale readings: leave them out
     .flatMap((T) =>
-      T.nodes.filter((n) => n.vitals).map((n) => ({ l: { target: targetName(T), node: n.name }, v: n.vitals })),
+      /** @type {any[]} */ (T.nodes)
+        .filter((n) => n.vitals)
+        .map((n) => ({ l: { target: targetName(T), node: n.name }, v: n.vitals })),
     );
   f.add(
     "pitwall_host_temperature_celsius",
@@ -196,15 +242,15 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
     "pitwall_host_disk_used_ratio",
     "gauge",
     "The share of the host's root disk in use, 0 to 1.",
-    hosts.map(({ l, v }) => [l, pair(v.disk) ? v.disk[1] / v.disk[0] : NaN]),
+    hosts.map(({ l, v }) => [l, ratio(v.disk)]),
   );
   f.add(
     "pitwall_host_throttled",
     "gauge",
     "1 when a Raspberry Pi is under-voltage, capped, throttled or at its soft temperature limit now.",
     hosts.map(({ l, v }) => {
-      const flags = typeof v.throttled === "string" ? parseInt(v.throttled, 16) : NaN;
-      return [l, Number.isFinite(flags) ? ((flags & 0xf) !== 0 ? 1 : 0) : NaN];
+      const limited = piLimited(v.throttled);
+      return [l, limited === null ? NaN : limited ? 1 : 0];
     }),
   );
 
@@ -212,6 +258,7 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
   const byRepo = new Map();
   for (const r of history) (byRepo.get(r.repo) ?? byRepo.set(r.repo, []).get(r.repo)).push(r);
   const sortedByRepo = [...byRepo].sort(([a], [b]) => a.localeCompare(b));
+  /** @type {Sample[]} */
   const finished = [];
   for (const [repo, rs] of sortedByRepo) {
     const counts = new Map();
@@ -224,10 +271,12 @@ export function prometheusText(state, now, history = [], { version = "" } = {}) 
     "Finished jobs, by repo and result (success, failure, cancelled, timed_out, skipped).",
     finished,
   );
+  /** @param {any} r */
   const ran = (r) =>
     r.started && r.completed > r.started && (r.result === "success" || r.result === "failure")
       ? (r.completed - r.started) / 1000
       : NaN;
+  /** @param {any} r */
   const waited = (r) => (r.started && r.created && r.started >= r.created ? (r.started - r.created) / 1000 : NaN);
   const durations = [];
   const waits = [];

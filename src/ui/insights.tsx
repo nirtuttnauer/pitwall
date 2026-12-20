@@ -21,7 +21,7 @@ import { Progress } from "@/components/ui/progress";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn, errorText } from "@/lib/utils";
-import { ago, dur, pct } from "../format.js";
+import { ago, cores, dayLabel, dur, gb as gbNum, pct } from "../format.js";
 import { Section, useCopy } from "./bits";
 import { LimitLine } from "./charts";
 import { StatCard } from "./headline";
@@ -39,12 +39,10 @@ import type {
   Target,
 } from "./types";
 
-const dayLabel = (ms: number) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
-const repoName = (full: string) => full.split("/")[1] ?? full;
+const repoName = (full: string) => full.split("/").at(-1) ?? full;
 /** A short duration for an axis: 45s, 3m, 1.5h. */
 const minutes = (ms: number) =>
   ms < 60e3 ? `${Math.round(ms / 1000)}s` : ms < 3600e3 ? `${Math.round(ms / 60e3)}m` : `${(ms / 3600e3).toFixed(1)}h`;
-const cores = (m: number) => (m / 1000).toFixed(m < 995 ? 2 : 1);
 // The same blue as every Machine health chart.
 const series: ChartConfig = { v: { label: "Value", color: "var(--series-1)" } };
 type Day = Data["daily"][number];
@@ -468,11 +466,15 @@ function Health({ samples, now }: { samples: Sample[]; now: number }) {
       n: inside.length,
     };
   });
-  // The service manager's restart counter only moves when k3s was restarted.
+  // The service manager's restart counter only moves when k3s was restarted. Per target: two
+  // targets' samples interleave, so consecutive samples aren't the same counter.
   let restarts = 0;
-  const counts = recent.filter((s) => Number.isFinite(s.restarts)).sort((a, b) => a.t - b.t);
-  for (let i = 1; i < counts.length; i++)
-    if (counts[i].target === counts[i - 1].target && counts[i].restarts !== counts[i - 1].restarts) restarts++;
+  const counts = new Map<string, number>();
+  for (const s of recent.filter((s) => Number.isFinite(s.restarts)).sort((a, b) => a.t - b.t)) {
+    const was = counts.get(s.target);
+    if (was !== undefined && was !== s.restarts) restarts++;
+    counts.set(s.target, s.restarts ?? 0);
+  }
   const watched = hours.filter((h) => h.n).length,
     under = hours.filter((h) => h.under).length;
   const note = (h: (typeof hours)[number]) => (h.under ? "under-voltage" : "");
@@ -573,7 +575,7 @@ function MoreBays({
     .sort((a, b) => a - b);
   const measured = real.length ? real[Math.floor(real.length / 2)] : NaN;
   // When no job ever waited for a bay, three identical rows of zeros say less than one sentence.
-  const same = rows.every((r) => r.waitP90 === rows[0].waitP90 && r.memOver === rows[0].memOver);
+  const same = rows.every((r) => Object.is(r.waitP90, rows[0].waitP90) && Object.is(r.memOver, rows[0].memOver));
   if (same && rows[0].waitP90 < 1000)
     return (
       <Card className="px-5 py-4 text-[13px]">
@@ -634,7 +636,7 @@ function MoreBays({
   );
 }
 
-const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`;
+const gb = (b: number) => `${gbNum(b)} GB`;
 const VALUES = "selectable min-w-0 flex-1 overflow-x-auto rounded-md bg-muted/50 px-3 py-2 font-mono leading-[1.55]";
 const VERDICT: Record<RightSizeVerdict, { text: string; tone: string }> = {
   over: { text: "asks for too much", tone: "text-pass-ink" },

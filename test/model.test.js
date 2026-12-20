@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { buildModel, kind, stepInfo } from "../src/model.js";
+import { buildModel, kind, nodeSlots, stepInfo } from "../src/model.js";
+import { applySnapshot } from "../src/poller.js";
 import { iso, MIN, T0 } from "./helpers.js";
 
 const NOW = T0 + 60 * MIN;
@@ -372,7 +374,7 @@ test("the author filter mutes others' jobs in the bays and timeline, and leaves 
   assert.equal(m.authorFilter, "agent");
   assert.deepEqual([all.authors.human, all.authors.bot, all.authors.agent], [2, 2, 3]);
   assert.deepEqual(
-    all.authors.names.map((n) => [n.kind, n.name, n.jobs]),
+    all.authorsNamed.map((n) => [n.kind, n.name, n.jobs]),
     [
       ["agent", "Claude", 3],
       ["bot", "Renovate", 2],
@@ -417,4 +419,173 @@ test("the author filter mutes others' jobs in the bays and timeline, and leaves 
   const none = buildModel(state([t], [job()]), NOW, HOUR6, [], { authors: "bot" });
   assert.equal(none.activeRepos.length, 0);
   assert.equal(none.metrics.jobs, 0);
+});
+
+test("author counts cover every job; only bots and agents get a name", () => {
+  const claude = { kind: "agent", name: "Claude", login: "claude" };
+  const renovate = { kind: "bot", name: "Renovate", login: "renovate" };
+  const copilot = { kind: "agent", name: "Copilot", login: "copilot" };
+  const jobs = [
+    running({ author: claude }),
+    job({ author: claude }),
+    job({ author: renovate }),
+    job(), // a person, or untagged
+    queued(), // waiting still counts: every job on the wall
+    job({ author: copilot }),
+  ];
+  const m = buildModel(state([target()], jobs), NOW, HOUR6);
+  assert.deepEqual(m.authors, { human: 2, bot: 1, agent: 3 });
+  assert.deepEqual(
+    m.authorsNamed.map((n) => [n.kind, n.name, n.jobs]),
+    [
+      ["agent", "Claude", 2],
+      ["bot", "Renovate", 1],
+      ["agent", "Copilot", 1],
+    ],
+  );
+});
+
+// The bay math is shared with the Rust core (crates/core/src/model.rs reads the same file).
+test("bays per node match the shared fixture", () => {
+  for (const c of JSON.parse(readFileSync(new URL("./fixtures/bays.json", import.meta.url), "utf8"))) {
+    const got = nodeSlots(
+      { slotsPerNode: c.slotsPerNode, runnerCpuM: c.runnerCpuM },
+      { cpuM: c.cpuM, ready: c.ready, schedulable: c.schedulable },
+    );
+    assert.equal(got, c.want, JSON.stringify(c));
+  }
+});
+
+test("the model summary matches the shared fixture", () => {
+  const c = JSON.parse(readFileSync(new URL("./fixtures/model-summary.json", import.meta.url), "utf8"));
+  const t = {
+    id: "t1",
+    name: "Pi",
+    label: "pi-k3s",
+    source: "ssh",
+    hosts: ["pi"],
+    repos: [],
+    nodes: [],
+    pods: [],
+    ok: false,
+  };
+  applySnapshot(t, "pi", c.snapshot, {
+    shapes: new Map(),
+    usageByRunner: new Map(),
+    cache: {},
+    now: () => c.now,
+  });
+  const data = {
+    targets: [t, c.downTarget],
+    repos: t.repos.map((r) => ({ ...r, targetIds: ["t1"] })),
+    jobs: c.jobs,
+    github: { ok: true, checkedAt: c.now },
+  };
+  const m = buildModel(data, c.now, c.windowMs, c.history);
+  assert.deepEqual(
+    {
+      totalSlots: m.totalSlots,
+      runningCount: m.runningCount,
+      queueCount: m.queueCount,
+      busy: m.metrics.busy,
+      targetSlots: m.targets.map((T) => T.slots),
+      targetAskedAt: m.targets.map((T) => T.askedAt ?? null),
+      authors: { human: m.authors.human, bot: m.authors.bot, agent: m.authors.agent },
+      authorsNamed: m.authorsNamed.map((n) => [n.kind, n.name, n.jobs]),
+      targetHosts: m.targets.map((T) => T.hosts ?? []),
+      targetRepos: m.targets.map((T) => T.repos.map((r) => [r.owner, r.name, r.url])),
+      targetPods: m.targets.map((T) => T.pods.map((p) => [p.name, p.phase, p.node ?? null])),
+      podWhere: m.targets.map((T) => T.pods.map((p) => [p.repo, p.namespace])),
+      podStarted: m.targets.map((T) => T.pods.map((p) => (p.startedAt ? Date.parse(p.startedAt) : null))),
+      podUsage: m.targets.map((T) => T.pods.map((p) => (p.usage ? [p.usage.cpuM, p.usage.mem] : null))),
+      targetCpu: m.targets.map((T) => [Number.isFinite(T.runnerCpuM) ? T.runnerCpuM : null, T.slotsPerNode ?? null]),
+      targetVitals: m.targets.map((T) => (T.vitals ? [T.vitals.hostname ?? null, T.vitals.load, T.vitals.cpus] : null)),
+      targetRequests: m.targets.map((T) =>
+        (T.runnerRequests ?? []).map((q) => [q.repo, q.cpuM ?? null, q.mem ?? null]),
+      ),
+      targetState: m.targets.map((T) => [T.checkedAt ?? null, T.error ?? null, T.host ?? null]),
+      targetRunning: m.targets.map((T) => T.runningCount),
+      targetQueue: m.targets.map((T) => T.queue.length),
+      targetWaiting: m.targets.map((T) => T.waiting.length),
+      waitingContents: m.targets.flatMap((T) =>
+        T.waiting.map((b) => [b.pod?.name ?? null, b.repo ?? null, b.since ?? null]),
+      ),
+      bays: m.targets.flatMap((T) =>
+        T.nodes.flatMap((n) =>
+          n.bays
+            .filter((b) => b.job || b.pod)
+            .map((b) => ({
+              job: b.job?.id ?? null,
+              name: b.job?.name ?? null,
+              pod: b.pod?.name ?? null,
+              since: b.since ?? null,
+              repo: b.repo ?? null,
+              ghost: b.ghost ? [b.ghost.id, b.ghost.ms] : null,
+            })),
+        ),
+      ),
+      staleJobs: m.stale.jobs,
+      stuck: m.targets.map((T) => T.stuck),
+      spans: m.targets.flatMap((T) => T.spans.map((s) => [s.start, s.end, s.job.id])),
+      spansMuted: m.targets.flatMap((T) => T.spans.map((s) => !!s.muted)),
+      spanNames: m.targets.flatMap((T) => T.spans.map((s) => s.job.name)),
+      holding: m.targets.flatMap((T) => T.holding.map((s) => [s.start, s.end, s.pod.name, s.repo])),
+      holdingFlags: m.targets.flatMap((T) => T.holding.map((s) => [!!s.starting, !!s.stuck])),
+      laneCounts: m.targets.map((T) => T.lanes.map((l) => l.length)),
+      bayExpected: m.targets.flatMap((T) =>
+        T.nodes.flatMap((n) =>
+          n.bays.filter((b) => b.job || b.pod).map((b) => (Number.isFinite(b.expected) ? b.expected : null)),
+        ),
+      ),
+      laneItems: m.targets.map((T) => T.lanes.map((l) => l.map((s) => [s.start, s.end]))),
+      activeRepos: m.activeRepos.length,
+      quietRepos: m.quietRepos.map((r) => r.name),
+      nodes: m.targets.map((T) => T.nodes.map((n) => [n.name, n.slots, n.busy, !!n.ready])),
+      nodeArch: m.targets.map((T) => T.nodes.map((n) => n.arch ?? null)),
+      nodeFlags: m.targets.map((T) => T.nodes.map((n) => [!!n.control, !!n.schedulable])),
+      bayOrder: m.targets.map((T) =>
+        T.nodes.map((n) => n.bays.map((b) => (b.job ? `job:${b.job.id}` : b.pod ? `pod:${b.pod.name}` : "free"))),
+      ),
+      nodeUsage: m.targets.map((T) =>
+        T.nodes.map((n) => (n.usage ? [Math.round(n.usage.cpuM), Math.round(n.usage.mem)] : null)),
+      ),
+      nodeVitals: m.targets.map((T) =>
+        T.nodes.map((n) => (n.vitals ? [n.vitals.hostname ?? null, n.vitals.load, n.vitals.cpus] : null)),
+      ),
+      metrics: {
+        jobs: m.metrics.jobs,
+        failed: m.metrics.failed,
+        finished: m.metrics.finished,
+        passRate: m.metrics.passRate,
+        waitP50: m.metrics.waitP50,
+        waitP90: m.metrics.waitP90,
+        runP50: m.metrics.runP50,
+        cancelled: m.metrics.cancelled,
+        neverStarted: m.metrics.neverStarted,
+        started: m.metrics.started,
+        waiting: m.metrics.waiting,
+      },
+      queueJob: m.targets.flatMap((T) => T.queue.map((q) => q.job.id)),
+      queueInfo: m.targets.flatMap((T) => T.queue.map((q) => [q.job.name, q.job.status])),
+      queueRun: m.targets.flatMap((T) => T.queue.map((q) => q.runMs)),
+      queueSince: m.targets.flatMap((T) => T.queue.map((q) => q.since ?? null)),
+      queue: m.targets.flatMap((T) =>
+        T.queue.map((q) => ({ startsAt: q.startsAt, startsLow: q.startsLow, startsHigh: q.startsHigh })),
+      ),
+      repos: m.activeRepos.map((r) => ({
+        name: r.name,
+        jobs: r.jobs.length,
+        running: r.running,
+        queued: r.queued,
+        passRate: r.passRate,
+        runP50: r.runP50,
+        waitP50: r.waitP50,
+      })),
+      repoInfo: m.activeRepos.map((r) => [r.owner, r.url]),
+      lastJob: m.activeRepos.map((r) => r.last?.id ?? null),
+      lastInfo: m.activeRepos.map((r) => (r.last ? [r.last.name, r.last.kind] : null)),
+      lastAt: m.activeRepos.map((r) => (Number.isFinite(r.lastAt) ? r.lastAt : null)),
+    },
+    c.expect,
+  );
 });

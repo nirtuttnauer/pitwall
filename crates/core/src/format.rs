@@ -33,7 +33,7 @@ pub fn approx(ms: Option<f64>) -> String {
 }
 
 /// Compact coarse duration: 4m, 1h 10m, <1m.
-pub fn approx_short(ms: Option<f64>) -> String {
+fn approx_short(ms: Option<f64>) -> String {
     match ms.filter(|m| m.is_finite()) {
         Some(m) if m < 60e3 => "<1m".into(),
         other => approx(other),
@@ -88,8 +88,9 @@ pub fn ago(ms: Option<i64>, now: i64) -> String {
 }
 
 pub fn pct(x: Option<f64>) -> String {
+    // Math.round, like the page: halves go toward +infinity, so -87.5 is -87.
     x.filter(|x| x.is_finite())
-        .map_or("—".into(), |x| format!("{}%", (x * 100.0).round()))
+        .map_or("—".into(), |x| format!("{}%", (x * 100.0 + 0.5).floor()))
 }
 
 /// 3.9 GiB, 820 MiB
@@ -103,6 +104,28 @@ pub fn size(b: f64) -> String {
     } else {
         format!("{:.0} MiB", b / 1_048_576.0)
     }
+}
+
+/// Milliseconds since the epoch as an ISO 8601 UTC time, e.g. 2026-12-08T21:05:23Z.
+pub fn iso(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Howard Hinnant's civil_from_days.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
 }
 
 #[cfg(test)]
@@ -122,5 +145,18 @@ mod tests {
         assert_eq!(ago(Some(0), 5 * 60_000), "5m ago");
         assert_eq!(pct(Some(0.876)), "88%");
         assert_eq!(size(4.1 * 1_073_741_824.0), "4.1 GiB");
+        // The edges the JS tests pin too: nothing to show, and each "ago" bucket.
+        assert_eq!(dur(Some(-1.0)), "—");
+        assert_eq!(dur(Some(f64::NAN)), "—");
+        assert_eq!(clock(-5.0), "0:00");
+        assert_eq!(ago(None, 0), "—");
+        assert_eq!(ago(Some(0), 30_000), "just now");
+        assert_eq!(ago(Some(0), 3_600_000), "1h ago");
+        assert_eq!(ago(Some(0), 86_400_000), "1d ago");
+        assert_eq!(approx_short(Some(30e3)), "<1m");
+        assert_eq!(approx_range(10e3, 5e3, 20e3), "now");
+        assert_eq!(iso(0), "1970-01-01T00:00:00Z");
+        assert_eq!(iso(1_796_763_923_000), "2026-12-08T21:05:23Z");
+        assert_eq!(iso(951_782_400_000), "2000-02-29T00:00:00Z");
     }
 }

@@ -350,7 +350,7 @@ pub fn state(now: i64) -> State {
         .iter()
         .map(|full| Repo {
             owner: "acme".into(),
-            name: full.split('/').nth(1).unwrap().into(),
+            name: full.rsplit('/').next().unwrap().into(),
             url: format!("https://github.com/{full}"),
             target_ids: vec!["demo".into()],
         })
@@ -377,6 +377,8 @@ pub fn state(now: i64) -> State {
                 cpu_m: used.0,
                 mem: used.1,
             }),
+            slots_fixed: None,
+            runner: false,
         };
     State {
         targets: vec![TargetState {
@@ -388,6 +390,7 @@ pub fn state(now: i64) -> State {
             ok: true,
             error: None,
             checked_at: Some(now - 4000),
+            asked_at: None,
             host: Some("garage-pi.local".into()),
             runner_cpu_m: 1200.0,
             runner_requests: repos
@@ -471,6 +474,9 @@ pub fn state(now: i64) -> State {
 /// A month of finished jobs, for the run-time estimates.
 pub fn history(now: i64) -> Vec<HistoryRecord> {
     let mut r = Rng(7);
+    // The sampled peaks come from their own generator, so the jobs above stay exactly as they
+    // were (the run-time estimates and their tests depend on them).
+    let mut peaks = Rng(11);
     let mut out = vec![];
     let mut id = 100u64;
     for d in (0..30).rev() {
@@ -502,9 +508,14 @@ pub fn history(now: i64) -> Vec<HistoryRecord> {
                     id,
                     repo: repo.into(),
                     name: def.name.into(),
+                    branch: None,
                     result: Some(result.into()),
                     started: Some(started),
                     completed: Some(started + run as i64),
+                    steps: vec![],
+                    cpu_peak: Some((700.0 + peaks.next() * 900.0).round()),
+                    mem_peak: Some(((0.4 + peaks.next() * 1.8) * GIB).round()),
+                    target: Some("demo".into()),
                 });
                 id += 1;
             };

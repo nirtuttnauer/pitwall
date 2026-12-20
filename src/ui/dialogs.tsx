@@ -171,6 +171,10 @@ function useLogSearch(sections: LogSection[] | null | undefined, body: React.Ref
   useEffect(() => {
     setCurrent(0);
   }, [query]);
+  // A live log can lose matches under an open search: keep the index inside them.
+  useEffect(() => {
+    setCurrent((c) => Math.min(c, Math.max(0, matchCount - 1)));
+  }, [matchCount]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the marks are read from the page, which changes with the search and the log
   useEffect(() => {
     const marks = body.current?.querySelectorAll<HTMLElement>("mark[data-match]") ?? [];

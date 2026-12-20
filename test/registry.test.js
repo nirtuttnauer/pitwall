@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { isSlug } from "../src/config.js";
 import { addableRepos, checkRepoChange, lineSplitter, repoCommand } from "../src/registry.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -22,12 +21,6 @@ const state = {
   targets: [{ id: "pi", repos: [{ owner: "acme", name: "app", url: "https://github.com/acme/app" }] }],
 };
 
-test("repo names: plain GitHub names only, nothing a shell would read", () => {
-  for (const ok of ["acme", "my-repo", "Repo_1.2", "_x"]) assert.ok(isSlug(ok), ok);
-  for (const bad of ["", "-x", ".x", "a/b", "a b", "a;b", "$(id)", "a\nb", "x.git", "a".repeat(101), null])
-    assert.ok(!isSlug(bad), String(bad));
-});
-
 test("plain runners from GitHub get no runners from here", () => {
   const conf = {
     targets: [{ id: "gh", name: "Mini", source: "github", repos: ["acme/app"], label: "mini", hosts: [] }],
@@ -36,6 +29,17 @@ test("plain runners from GitHub get no runners from here", () => {
   assert.throws(
     () => checkRepoChange(live, conf, { op: "add", targetId: "gh", owner: "acme", repo: "web" }),
     /register runners on GitHub/,
+  );
+});
+
+test("GitLab targets get no runners from the GitHub repo flow either", () => {
+  const conf = {
+    targets: [{ id: "gl", name: "GitLab", source: "gitlab", repos: ["group/app"], label: "gl", hosts: [] }],
+  };
+  const live = { targets: [{ id: "gl", source: "gitlab", repos: [] }] };
+  assert.throws(
+    () => checkRepoChange(live, conf, { op: "add", targetId: "gl", owner: "group", repo: "app" }),
+    /GitLab/,
   );
 });
 

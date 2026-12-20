@@ -1,6 +1,6 @@
 // Settings: the runner targets Pitwall watches, and how the app looks and notifies.
 
-import { Pencil, Plus, Server, Trash2 } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn, errorText } from "@/lib/utils";
 import { newTarget, validateConfig } from "../config.js";
+import { timeLabel } from "../format.js";
 import { ExtLink, Field, Section } from "./bits";
 import { HostRunnerSection } from "./host-runner";
 import { accessFix } from "./logic";
@@ -26,6 +27,7 @@ import { CopyCommand } from "./runners";
 import {
   checkNow,
   installUpdate,
+  readAudit,
   type State,
   saveConfig,
   setAutoUpdate,
@@ -36,19 +38,25 @@ import {
   tauri,
   useStore,
 } from "./store";
-import type { Config, Model, Notify, TargetConfig, Theme } from "./types";
+import type { AuditEntry, Config, Model, Notify, TargetConfig, Theme } from "./types";
 
-type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source"> & {
-  source: "ssh" | "github";
+type Draft = Omit<TargetConfig, "hosts" | "repos" | "slotsPerNode" | "source" | "host" | "group" | "instance"> & {
+  source: "ssh" | "github" | "gitlab";
   hosts: string;
   repos: string;
+  group: string;
+  instance: boolean;
+  host: string;
   slotsPerNode: string;
 };
 const toDraft = (t: TargetConfig): Draft => ({
   ...t,
-  source: t.source === "github" ? "github" : "ssh",
+  source: t.source === "github" ? "github" : t.source === "gitlab" ? "gitlab" : "ssh",
   hosts: t.hosts.join(", "),
   repos: (t.repos ?? []).join(", "),
+  group: t.group ?? "",
+  instance: t.instance === true,
+  host: t.host ?? "",
   slotsPerNode: t.slotsPerNode == null ? "" : String(t.slotsPerNode),
 });
 const split = (text: string) =>
@@ -56,13 +64,20 @@ const split = (text: string) =>
     .split(",")
     .map((h) => h.trim())
     .filter(Boolean);
-const fromDraft = (d: Draft): TargetConfig => ({
-  ...d,
-  hosts: d.source === "ssh" ? split(d.hosts) : [],
-  repos: d.source === "github" ? split(d.repos) : [],
-  label: d.label.trim(),
-  slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
-});
+const fromDraft = (d: Draft): TargetConfig => {
+  // instance is a GitLab-only field: kept when it is on, left out otherwise.
+  const { instance, ...rest } = d;
+  return {
+    ...rest,
+    hosts: d.source === "ssh" ? split(d.hosts) : [],
+    repos: d.source === "ssh" ? [] : split(d.repos),
+    group: d.source === "gitlab" ? d.group.trim() : "",
+    host: d.source === "gitlab" ? d.host.trim() : "",
+    ...(d.source === "gitlab" && instance ? { instance: true } : {}),
+    label: d.label.trim(),
+    slotsPerNode: d.slotsPerNode === "" ? null : Number(d.slotsPerNode),
+  };
+};
 
 /** Add or edit one target. Saving writes the whole list back with this target in place. */
 function TargetDialog() {
@@ -87,7 +102,8 @@ function TargetDialog() {
   }, [targetDialog]);
 
   const edit = (patch: Partial<Draft>) => setDraft({ ...draft, ...patch });
-  const github = draft.source === "github";
+  const remote = draft.source !== "ssh";
+  const gitlab = draft.source === "gitlab";
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -129,9 +145,11 @@ function TargetDialog() {
           <DialogHeader>
             <DialogTitle>{isNew ? "Add a runner target" : `Edit ${draft.name || "target"}`}</DialogTitle>
             <DialogDescription>
-              {github
-                ? "Self-hosted runners on any machine, without Kubernetes. Pitwall reads them and their jobs from GitHub, so there is nothing to set up on the machines."
-                : "A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos."}
+              {gitlab
+                ? "GitLab project, group and instance runners, read from GitLab. Pitwall lists each runner as a node and the projects' jobs in the queue."
+                : remote
+                  ? "Self-hosted runners on any machine, without Kubernetes. Pitwall reads them and their jobs from GitHub, so there is nothing to set up on the machines."
+                  : "A Kubernetes cluster with Actions Runner Controller. Pitwall connects over SSH and finds its nodes, runner pods and repos."}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
@@ -151,6 +169,9 @@ function TargetDialog() {
                 <ToggleGroupItem value="github" className="flex-1">
                   Any machine
                 </ToggleGroupItem>
+                <ToggleGroupItem value="gitlab" className="flex-1">
+                  GitLab
+                </ToggleGroupItem>
               </ToggleGroup>
             </div>
             <Field
@@ -163,17 +184,64 @@ function TargetDialog() {
               hint="What to call it in Pitwall."
               spellCheck
             />
-            {github ? (
-              <Field
-                id="t-repos"
-                name="Repos"
-                className="font-mono text-[13px]"
-                value={draft.repos}
-                onChange={(e) => edit({ repos: e.target.value })}
-                placeholder="octo-org/app, octo-org/api"
-                error={errors.repos}
-                hint="owner/name of each repo whose jobs run on these runners, separated by commas."
-              />
+            {remote ? (
+              <>
+                <Field
+                  id="t-repos"
+                  name="Repos"
+                  className="font-mono text-[13px]"
+                  value={draft.repos}
+                  onChange={(e) => edit({ repos: e.target.value })}
+                  placeholder={gitlab ? "group/project, group/subgroup/project" : "octo-org/app, octo-org/api"}
+                  error={errors.repos}
+                  hint={
+                    gitlab
+                      ? "Path of each GitLab project whose runners and jobs these are, like group/project or group/subgroup/project (up to 5 parts), separated by commas."
+                      : "owner/name of each repo whose jobs run on these runners, separated by commas."
+                  }
+                />
+                {gitlab && (
+                  <Field
+                    id="t-group"
+                    name="Group"
+                    className="font-mono text-[13px]"
+                    value={draft.group}
+                    onChange={(e) => edit({ group: e.target.value })}
+                    placeholder="platform, platform/team"
+                    error={errors.group}
+                    hint="A GitLab group path (subgroups too): its runners are listed as well. Give at least one repo, a group or instance runners; without repos there are runners but no jobs."
+                  />
+                )}
+                {gitlab && (
+                  <label className="flex items-start gap-2.5 text-sm">
+                    <input
+                      type="checkbox"
+                      className="mt-0.5"
+                      checked={draft.instance}
+                      onChange={(e) => edit({ instance: e.target.checked })}
+                    />
+                    <span>
+                      Instance runners
+                      <span className="block text-xs leading-snug text-muted-foreground">
+                        Every runner this instance shows your token (GET /api/v4/runners). Listing them may need an
+                        admin token; whatever the token can see is what is shown.
+                      </span>
+                    </span>
+                  </label>
+                )}
+                {gitlab && (
+                  <Field
+                    id="t-host"
+                    name="GitLab host"
+                    className="font-mono text-[13px]"
+                    value={draft.host}
+                    onChange={(e) => edit({ host: e.target.value })}
+                    placeholder="https://gitlab.com"
+                    error={errors.host}
+                    hint="Leave empty for gitlab.com, or give your instance's https URL with no path."
+                  />
+                )}
+              </>
             ) : (
               <Field
                 id="t-hosts"
@@ -193,7 +261,7 @@ function TargetDialog() {
                 className="font-mono text-[13px]"
                 value={draft.label}
                 onChange={(e) => edit({ label: e.target.value })}
-                placeholder={github ? "self-hosted" : "pi-k3s"}
+                placeholder={remote ? (gitlab ? "gitlab-runner" : "self-hosted") : "pi-k3s"}
                 error={errors.label}
                 hint={
                   <>
@@ -203,7 +271,7 @@ function TargetDialog() {
               />
               <Field
                 id="t-slots"
-                name={github ? "Bays" : "Bays per node"}
+                name={remote ? "Bays" : "Bays per node"}
                 type="number"
                 min={1}
                 max={32}
@@ -212,9 +280,11 @@ function TargetDialog() {
                 placeholder="Auto"
                 error={errors.slotsPerNode}
                 hint={
-                  github
-                    ? "Leave empty: one per runner GitHub lists. Set it for org runners it doesn't list to you."
-                    : "Leave empty to size from each node's CPU."
+                  gitlab
+                    ? "Leave empty: one per runner GitLab lists."
+                    : remote
+                      ? "Leave empty: one per runner GitHub lists. Set it for org runners it doesn't list to you."
+                      : "Leave empty to size from each node's CPU."
                 }
               />
             </div>
@@ -262,7 +332,7 @@ function TargetRow({
   const bays = `${live?.slots} bay${live?.slots === 1 ? "" : "s"}`;
   const size =
     t.enabled && live?.ok
-      ? t.source === "github"
+      ? t.source === "github" || t.source === "gitlab"
         ? runners
           ? `${runners} runner${runners === 1 ? "" : "s"} · ${bays}`
           : bays
@@ -304,7 +374,14 @@ function TargetRow({
             {size && <span className="text-xs text-muted-foreground tabular-nums">{size}</span>}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            {(t.source === "github" ? (t.repos ?? []) : t.hosts).map((h) => (
+            {(t.source === "github" || t.source === "gitlab"
+              ? [
+                  ...(t.repos ?? []),
+                  ...(t.source === "gitlab" && t.group ? [`group: ${t.group}`] : []),
+                  ...(t.source === "gitlab" && t.instance ? ["instance: all runners"] : []),
+                ]
+              : t.hosts
+            ).map((h) => (
               <Badge key={h} variant="outline" className="font-mono font-normal text-muted-foreground">
                 {h}
               </Badge>
@@ -314,9 +391,11 @@ function TargetRow({
             runs-on <span className="font-mono text-foreground/80">{t.label}</span> ·{" "}
             {t.source === "github"
               ? "runners from GitHub"
-              : t.slotsPerNode
-                ? `${t.slotsPerNode} bays per node`
-                : "bays sized automatically"}
+              : t.source === "gitlab"
+                ? "runners from GitLab"
+                : t.slotsPerNode
+                  ? `${t.slotsPerNode} bays per node`
+                  : "bays sized automatically"}
           </div>
           {problems.length > 0 && (
             <ul className="mt-2.5 grid gap-2">
@@ -441,6 +520,92 @@ const CHECK_NOTE = {
   current: "You're up to date.",
   failed: "Couldn't check: no release found, or you're offline.",
 };
+
+/** When an entry happened: its time today, or the day and time for older ones. */
+function whenLabel(at: number): string {
+  const then = new Date(at);
+  const day =
+    then.toDateString() === new Date().toDateString()
+      ? ""
+      : `${then.toLocaleDateString([], { month: "short", day: "numeric" })} `;
+  return `${day}${timeLabel(at)}`;
+}
+
+/**
+ * The audit log's latest entries (audit.jsonl): what changed here and how it went. Read when
+ * the screen opens and on Refresh, never with the poll.
+ */
+function RecentChanges() {
+  const [entries, setEntries] = useState<AuditEntry[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the Refresh button: bumping it reads again
+  useEffect(() => {
+    let live = true;
+    setBusy(true);
+    readAudit(20)
+      .then((list) => {
+        if (!live) return;
+        setEntries(list);
+        setError("");
+      })
+      .catch((e) => {
+        if (live) setError(errorText(e));
+      })
+      .finally(() => {
+        if (live) setBusy(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, [attempt]);
+  return (
+    <Section
+      title="Recent changes"
+      note="what changed here, newest first"
+      action={
+        <Button size="sm" variant="outline" onClick={() => setAttempt((n) => n + 1)} disabled={busy}>
+          <RefreshCw />
+          Refresh
+        </Button>
+      }
+    >
+      <Card className="gap-0 py-0">
+        {error ? (
+          <CardContent className="py-4 text-sm text-fail-ink">{error}</CardContent>
+        ) : entries === null ? (
+          <CardContent className="py-4 text-sm text-muted-foreground">Reading the audit log…</CardContent>
+        ) : entries.length === 0 ? (
+          <CardContent className="py-8 text-center text-sm text-muted-foreground">Nothing recorded yet.</CardContent>
+        ) : (
+          <ul>
+            {entries.map((e, i) => (
+              <li
+                key={`${e.at}-${i}`}
+                className="flex min-w-0 items-baseline gap-2 border-t px-5 py-2.5 text-xs first:border-t-0"
+              >
+                <i
+                  role="img"
+                  aria-label={e.ok ? "Applied" : "Failed"}
+                  title={e.ok ? "Applied" : "Failed"}
+                  className={cn("size-1.5 shrink-0 self-center rounded-full", e.ok ? "bg-pass" : "bg-fail")}
+                />
+                <span className="shrink-0 font-mono text-muted-foreground tabular-nums">{whenLabel(e.at)}</span>
+                <span className="shrink-0 font-medium">{e.source}</span>
+                <span className="shrink-0 text-muted-foreground">{e.action}</span>
+                {e.target && <span className="max-w-40 shrink-0 truncate font-mono">{e.target}</span>}
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                  {e.message ?? (e.ok ? "done" : "failed")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </Section>
+  );
+}
 
 type RailItem = { id: string; label: string; pro: boolean };
 
@@ -673,6 +838,7 @@ export function SettingsScreen({ m }: { m: Model | null }) {
             )}
           </Card>
         </Section>
+        <RecentChanges />
         <PluginsSection />
         <PluginSlot name="settings" className="grid gap-10" />
         <TargetDialog />

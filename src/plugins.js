@@ -1,3 +1,4 @@
+// @ts-check
 // Plugins for the browser version: code that adds routes and screens without forking Pitwall.
 //
 // Nothing loads unless you name it: PITWALL_PLUGINS is a comma-separated list of module paths
@@ -24,6 +25,69 @@ import { readFile } from "node:fs/promises";
 import { basename, extname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+/**
+ * A plugin's route.
+ * @typedef {{ method: string, subpath: string, handler: (req: any, res: any, ctx: any) => unknown }} Route
+ */
+
+/**
+ * A loaded plugin.
+ * @typedef {Object} Plugin
+ * @property {string} id
+ * @property {string} name
+ * @property {string | null} version
+ * @property {Route[]} routes
+ * @property {Map<string, string>} files
+ * @property {{ event: string, fn: (payload: any) => unknown }[]} listeners
+ */
+
+/**
+ * A plugin module's default export.
+ * @typedef {Object} PluginDef
+ * @property {string} [id]
+ * @property {string} [name]
+ * @property {string | null} [version]
+ * @property {(api: any) => unknown | Promise<unknown>} setup
+ */
+
+/**
+ * What plugins may read from the host.
+ * @typedef {Object} Host
+ * @property {string} version
+ * @property {boolean} demo
+ * @property {string} dataDir
+ * @property {() => unknown} state
+ * @property {() => unknown} config
+ * @property {() => unknown} history
+ * @property {() => unknown} health
+ */
+
+/**
+ * What a plugin's setup gets.
+ * @typedef {Object} PluginApi
+ * @property {string} id
+ * @property {string | null} version
+ * @property {boolean} demo
+ * @property {string} dataDir
+ * @property {() => unknown} state
+ * @property {() => unknown} config
+ * @property {() => unknown} history
+ * @property {() => unknown} health
+ * @property {(method: string, subpath: string, handler: Route["handler"]) => void} route
+ * @property {(event: string, fn: (payload: any) => unknown) => void} on
+ * @property {(file: string | URL) => void} ui
+ */
+
+/**
+ * What the server asks of the loaded plugins.
+ * @typedef {Object} Registry
+ * @property {() => { plugins: { id: string, name: string, version: string | null, scripts: string[], styles: string[] }[], errors: string[] }} list
+ * @property {(method: string, path: string) => Route | null} route
+ * @property {(path: string) => Promise<{ body: Buffer, type: string } | null>} file
+ * @property {(event: string, payload: unknown, opts?: { log?: (m: string) => void }) => void} emit
+ * @property {number} size
+ */
+
 const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const SUBPATH = /^[\w-]+(\/[\w-]+)*$/;
 const FILE = /^[\w-][\w.-]*\.(js|mjs|css)$/;
@@ -37,7 +101,7 @@ const METHODS = new Set(["GET", "POST", "PUT", "DELETE"]);
  */
 const EVENTS = ["action", "config", "repos", "host-runner"];
 
-/** The module paths named in PITWALL_PLUGINS, resolved against `cwd`. */
+/** The module paths named in PITWALL_PLUGINS, resolved against `cwd`. @param {string | undefined} [env] @param {string} [cwd] @returns {string[]} */
 export function pluginSpecs(env = process.env.PITWALL_PLUGINS, cwd = process.cwd()) {
   return String(env ?? "")
     .split(",")
@@ -50,19 +114,27 @@ export function pluginSpecs(env = process.env.PITWALL_PLUGINS, cwd = process.cwd
  * Load and set up each plugin. One that fails to load is reported and skipped, so a broken
  * plugin never stops the dashboard. `host` is what plugins may read:
  * { version, demo, dataDir, state(), config(), history(), health() }.
+ * @param {string[]} specs
+ * @param {Host} host
+ * @param {{ log?: (message: string) => void }} [opts]
+ * @returns {Promise<Registry>}
  */
 export async function loadPlugins(specs, host, { log = console.error } = {}) {
+  /** @type {Plugin[]} */
   const plugins = [];
+  /** @type {string[]} */
   const errors = [];
   for (const spec of specs) {
     try {
       const mod = await import(pathToFileURL(spec).href);
+      /** @type {PluginDef} */
       const def = mod.default ?? mod;
       if (!def || typeof def.setup !== "function") throw new Error("its default export has no setup(api)");
       if (!ID.test(def.id ?? "")) throw new Error(`"${def.id}" is not a valid id (lowercase letters, digits, dashes)`);
       if (plugins.some((p) => p.id === def.id)) throw new Error(`a plugin with id "${def.id}" is already loaded`);
+      /** @type {Plugin} */
       const plugin = {
-        id: def.id,
+        id: def.id ?? "",
         name: String(def.name ?? def.id),
         version: def.version ?? null,
         routes: [],
@@ -72,7 +144,7 @@ export async function loadPlugins(specs, host, { log = console.error } = {}) {
       await def.setup(pluginApi(plugin, host));
       plugins.push(plugin);
     } catch (e) {
-      const message = `Plugin ${spec}: ${e?.message ?? e}`;
+      const message = `Plugin ${spec}: ${/** @type {any} */ (e)?.message ?? e}`;
       errors.push(message);
       log(message);
     }
@@ -80,6 +152,12 @@ export async function loadPlugins(specs, host, { log = console.error } = {}) {
   return createRegistry(plugins, errors);
 }
 
+/**
+ * The api a plugin's setup gets: read the host, add routes, listen, serve a script.
+ * @param {Plugin} plugin
+ * @param {Host} host
+ * @returns {PluginApi}
+ */
 function pluginApi(plugin, host) {
   return Object.freeze({
     id: plugin.id,
@@ -114,9 +192,14 @@ function pluginApi(plugin, host) {
   });
 }
 
-/** What the server asks of the loaded plugins. Exported for tests. */
+/**
+ * What the server asks of the loaded plugins.
+ * @param {Plugin[]} plugins
+ * @param {string[]} [errors]
+ * @returns {Registry}
+ */
 function createRegistry(plugins, errors = []) {
-  const byId = new Map(plugins.map((p) => [p.id, p]));
+  const byId = new Map(plugins.map((p) => /** @type {[string, Plugin]} */ ([p.id, p])));
   return {
     /** For /api/plugins: what is loaded, and what the page should load. */
     list: () => ({
@@ -133,7 +216,8 @@ function createRegistry(plugins, errors = []) {
     route(method, path) {
       const m = path.match(/^\/api\/x\/([a-z0-9-]+)\/(.+)$/);
       const p = m && byId.get(m[1]);
-      return p?.routes.find((r) => r.method === method && r.subpath === m[2]) ?? null;
+      const sub = m?.[2] ?? "";
+      return p?.routes.find((r) => r.method === method && r.subpath === sub) ?? null;
     },
     /** A plugin's file for /x/<id>/<name>, or null. */
     async file(path) {
@@ -154,9 +238,11 @@ function createRegistry(plugins, errors = []) {
         for (const l of p.listeners ?? [])
           if (l.event === event)
             try {
-              Promise.resolve(l.fn(payload)).catch((e) => log(`Plugin ${p.id}: ${event} listener: ${e?.message ?? e}`));
+              Promise.resolve(l.fn(payload)).catch((e) =>
+                log(`Plugin ${p.id}: ${event} listener: ${/** @type {any} */ (e)?.message ?? e}`),
+              );
             } catch (e) {
-              log(`Plugin ${p.id}: ${event} listener: ${e?.message ?? e}`);
+              log(`Plugin ${p.id}: ${event} listener: ${/** @type {any} */ (e)?.message ?? e}`);
             }
     },
     size: plugins.length,

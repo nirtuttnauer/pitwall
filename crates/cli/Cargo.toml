@@ -10,5 +10,6 @@ name = "pitwall"
 path = "src/main.rs"
 
 [dependencies]
+age = { version = "0.13", default-features = false }
 pitwall-core = { path = "../core", features = ["poll"] }
 serde_json = "1"

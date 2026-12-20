@@ -61,7 +61,7 @@ export function AuthorFilterControl({ m, value }: { m: Model; value: AuthorFilte
   if (!others && value === "all") return null;
   const count = (k: AuthorFilter) => (k === "all" ? m.authors.human + others : m.authors[k]);
   const named = (k: AuthorFilter) =>
-    m.authors.names
+    m.authorsNamed
       .filter((n) => n.kind === k)
       .map((n) => n.name)
       .join(", ");

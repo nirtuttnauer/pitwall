@@ -72,7 +72,7 @@ export interface Pod {
 export interface Ghost {
   id: number;
   ms: number;
-  branch: string;
+  branch: string | null;
   completed: number;
   sameBranch: boolean;
   steps: [string, number][];
@@ -125,7 +125,7 @@ export interface NodeInfo {
   local?: boolean;
   ready: boolean;
   schedulable: boolean;
-  usage?: Usage;
+  usage?: Usage | null;
   vitals: Vitals | null;
   slots: number;
   busy: number;
@@ -189,13 +189,13 @@ export interface RepoAccess {
 export interface Target {
   id: string;
   name: string;
-  host?: string;
+  host?: string | null;
   hosts: string[];
   /** "github": plain self-hosted runners read from GitHub, with no cluster or SSH. */
-  source?: "ssh" | "github";
+  source?: "ssh" | "github" | "gitlab";
   label: string;
   ok: boolean;
-  error?: string;
+  error?: string | null;
   checkedAt?: number;
   /** When it last answered with a snapshot. */
   lastOkAt?: number | null;
@@ -257,8 +257,10 @@ export interface Model {
   loading: boolean;
   /** The author filter this model was built with. */
   authorFilter: AuthorFilter;
-  /** How many of the listed jobs each kind of author started, and the bots and agents by name. */
-  authors: Record<AuthorKind, number> & { names: { kind: AuthorKind; name: string; jobs: number }[] };
+  /** How many of the listed jobs each kind of author started. */
+  authors: Record<AuthorKind, number>;
+  /** The bots and agents behind those jobs, by name, busiest first. */
+  authorsNamed: { kind: AuthorKind; name: string; jobs: number }[];
   multi: boolean;
   targets: Target[];
   from: number;
@@ -285,9 +287,43 @@ export interface GitHubState {
 export interface RawState {
   now: number;
   github: GitHubState;
-  targets: { id?: string; name: string; ok?: boolean; error?: string; checkedAt?: number; lastOkAt?: number | null }[];
+  targets: {
+    id: string;
+    name: string;
+    ok: boolean;
+    error: string | null;
+    checkedAt?: number;
+    lastOkAt?: number | null;
+    askedAt?: number | null;
+    host?: string | null;
+    source?: "ssh" | "github" | "gitlab";
+    label: string;
+    hosts: string[];
+    slotsPerNode?: number | null;
+    vitals?: Vitals | null;
+    nodes: {
+      name: string;
+      cpuM: number;
+      mem: number;
+      ready: boolean;
+      control: boolean;
+      arch?: string;
+      schedulable: boolean;
+      usage?: { cpuM: number; mem: number } | null;
+    }[];
+    pods: {
+      name: string;
+      namespace: string;
+      repo: string;
+      phase: string;
+      node?: string | null;
+      startedAt?: string | null;
+      usage?: { cpuM: number; mem: number; cpuSeries?: number[] } | null;
+    }[];
+    runnerCpuM: number;
+  }[];
   jobs: Record<string, Job[]>;
-  repos: unknown[];
+  repos: { owner: string; name: string; url: string }[];
 }
 
 /** A GitHub repo that could get runners (registry.js). */
@@ -365,10 +401,16 @@ export interface TargetConfig {
   id: string;
   name: string;
   /** Missing in configs written before plain runners: "ssh". */
-  source?: "ssh" | "github";
+  source?: "ssh" | "github" | "gitlab";
   hosts: string[];
-  /** owner/name, for a "github" target. */
+  /** owner/name for a "github" target; a GitLab project path (group/subgroup/project) for a "gitlab" one. */
   repos?: string[];
+  /** A "gitlab" target's group path (subgroups too); its runners are read as well. */
+  group?: string;
+  /** A "gitlab" target's instance-wide runners (GET /api/v4/runners). */
+  instance?: boolean;
+  /** A "gitlab" target's instance; empty means https://gitlab.com. */
+  host?: string;
   label: string;
   slotsPerNode: number | null;
   enabled: boolean;
@@ -477,8 +519,26 @@ export interface HistoryRecord {
   memPeak?: number;
 }
 
+/** One entry of the local audit log (see src/audit.js, and the CLI's audit.rs). */
+export interface AuditEntry {
+  /** When it happened, epoch milliseconds. */
+  at: number;
+  /** Who made the change: "server", "cli" or "desktop". */
+  source: string;
+  /** What kind of change: "config", "action", "repo", "host-runner" or "fleet". */
+  action: string;
+  /** What it was about (a target, repo, runner), or null. */
+  target: string | null;
+  /** The specifics, per action. */
+  detail: Record<string, unknown>;
+  /** Whether the change went through. */
+  ok: boolean;
+  /** The result in words, or null. */
+  message: string | null;
+}
+
 /** One reading of a target host's vitals (see health.js). */
-export interface HealthSample {
+export type HealthSample = {
   t: number;
   target: string;
   load?: number;
@@ -500,4 +560,4 @@ export interface HealthSample {
   runners?: number;
   runnerCpu?: number;
   runnerMem?: number;
-}
+};

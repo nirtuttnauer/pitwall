@@ -1,25 +1,18 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { KEEP_MS, parseLines, prune, toLines } from "../src/history.js";
 import { buildInsights } from "../src/insights.js";
 import { historyRecord } from "../src/poller.js";
+import { historyRec, MIN } from "./helpers.js";
 
-const MIN = 60_000,
-  DAY = 864e5;
 const NOW = new Date(2026, 0, 30, 15, 0, 0).getTime(); // local 3pm, day 30 of a 30-day window
 let id = 1;
 /** A job that finished `daysAgo` days ago at local noon. */
 const rec = (daysAgo, over = {}) => {
   const completed = new Date(2026, 0, 30 - daysAgo, 12, 0, 0).getTime();
-  return {
+  return historyRec({
     id: id++,
-    repo: "acme/app",
-    name: "build",
-    branch: "main",
     sha: `sha${id}`,
-    target: "t1",
-    result: "success",
-    failed: null,
+    name: "build",
     created: completed - 12 * MIN,
     started: completed - 10 * MIN,
     completed,
@@ -28,7 +21,7 @@ const rec = (daysAgo, over = {}) => {
       ["test", 3 * MIN],
     ],
     ...over,
-  };
+  });
 };
 
 test("daily buckets: one per calendar day, newest last", () => {
@@ -180,16 +173,6 @@ test("history records keep who ran the job, and leave it out when unknown", () =
   };
   assert.deepEqual(historyRecord("acme/app", job, null).author, { kind: "agent", name: "Claude", login: "dev" });
   assert.ok(!("author" in historyRecord("acme/app", { ...job, author: undefined }, null)));
-});
-
-test("history file: round trip, damaged lines skipped, old and duplicate records pruned", () => {
-  const a = rec(0),
-    b = rec(1);
-  const text = [...toLines([a, b]), "{broken", "", '"just a string"', JSON.stringify({ repo: "x" })].join("\n");
-  assert.deepEqual(parseLines(text), [a, b]);
-  const old = { ...rec(0), completed: NOW - KEEP_MS - DAY };
-  const dup = { ...a, result: "failure" };
-  assert.deepEqual(prune([a, b, old, dup], NOW), [dup, b]);
 });
 
 test("a re-run is recorded with a wait of zero, not a negative one", async () => {

@@ -396,6 +396,8 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
           {empty ? (
             days.length ? (
               "No jobs ran on this day."
+            ) : s.historyError ? (
+              `Couldn't read your history: ${s.historyError}`
             ) : (
               "Nothing to replay yet."
             )
@@ -410,7 +412,7 @@ export function ReplayScreen({ s, m, now }: { s: State; m: Model; now: number })
               </span>
             </>
           )}
-          {empty && !days.length && (
+          {empty && !days.length && !s.historyError && (
             <span className="block text-muted-foreground">
               Finished jobs are kept for 90 days, so this fills up as Pitwall watches.
             </span>

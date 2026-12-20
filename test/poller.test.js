@@ -594,7 +594,7 @@ test("a snapshot that never answers is given up on, and its late answer is ignor
   assert.equal(t.askedAt, null);
   assert.equal(t.lastOkAt, T0, "still remembers when it last answered");
   answer();
-  await new Promise((r) => setTimeout(r, 5));
+  await new Promise((r) => setImmediate(r)); // flush the late answer's microtasks
   assert.equal(t.ok, false, "the late answer doesn't overwrite the timeout");
   assert.deepEqual(t.pods, []);
 });

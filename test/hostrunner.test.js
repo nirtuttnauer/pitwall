@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
@@ -500,6 +500,20 @@ describe("registering and removing, against a fake GitHub", () => {
     assert.deepEqual(
       calls.filter((c) => c.file.endsWith("svc.sh")).map((c) => c.args[0]),
       ["stop", "uninstall"],
+    );
+  });
+
+  test("a damaged runners.json is set aside, not silently overwritten", async () => {
+    reset();
+    const base = join(home, ".pitwall", "runners");
+    await mkdir(base, { recursive: true });
+    await writeFile(join(base, "runners.json"), "{not json");
+    assert.deepEqual((await make().status()).runners, []);
+    const left = await readdir(base);
+    assert.ok(!left.includes("runners.json"), "the damaged file is moved before the next save");
+    assert.ok(
+      left.some((f) => f.startsWith("runners.json.damaged-")),
+      left.join(", "),
     );
   });
 });

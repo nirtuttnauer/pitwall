@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { ago, approx, clock, dur, pct } from "../format.js";
+import { ago, approx, clock, dur, gb, pct } from "../format.js";
 import { stepInfo } from "../model.js";
 import { AuthorChip } from "./authors";
 import { ActionButton, bayNames, ChangeChip, ExtLink, KIND_INK, label, Notice, useCopy } from "./bits";
@@ -31,7 +31,7 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
   const facts = [
     n.arch,
     Number.isFinite(n.cpuM) && `${Math.round(n.cpuM / 1000)} cores`,
-    Number.isFinite(n.mem) && `${(n.mem / 2 ** 30).toFixed(0)} GB`,
+    Number.isFinite(n.mem) && `${gb(n.mem, 0)} GB`,
     n.control && "control plane",
     v && `load ${v.load.toFixed(1)}`,
     Number.isFinite(temp) && `${Math.round(temp)}°C`,
@@ -77,13 +77,7 @@ export function NodeVitals({ n, named }: { n: NodeInfo; named: boolean }) {
             0.95,
             `${(u.cpuM / 1000).toFixed(1)} of ${(n.cpuM / 1000).toFixed(0)} cores in use`,
           )}
-          {cell(
-            "mem",
-            u.mem / n.mem,
-            0.8,
-            0.92,
-            `${(u.mem / 2 ** 30).toFixed(1)} of ${(n.mem / 2 ** 30).toFixed(1)} GB in use`,
-          )}
+          {cell("mem", u.mem / n.mem, 0.8, 0.92, `${gb(u.mem, 1)} of ${gb(n.mem, 1)} GB in use`)}
         </div>
       )}
     </div>
@@ -375,7 +369,7 @@ function BayRow({ b, i, T, loading, now }: { b: Bay; i: number; T: Target; loadi
         <span
           title={
             u
-              ? `Using ${(u.cpuM / 1000).toFixed(2)} cores and ${(u.mem / 2 ** 30).toFixed(1)} GB · up since ${started}`
+              ? `Using ${(u.cpuM / 1000).toFixed(2)} cores and ${gb(u.mem, 1)} GB · up since ${started}`
               : `Up since ${started}`
           }
           className="grid size-[34px] place-items-center rounded-[9px] border bg-well font-mono text-[13px] font-semibold text-dim"
@@ -521,7 +515,11 @@ function IdleCard({
   now: number;
   blocked: boolean;
 }) {
-  const last = m.lastFinished;
+  // This target's own last finished job, not another target's (which the global one could be).
+  const last = m.activeRepos
+    .flatMap((r) => r.jobs)
+    .filter((j) => j.targetId === T.id && j.completedAt)
+    .sort((a, b) => Date.parse(b.completedAt ?? "") - Date.parse(a.completedAt ?? ""))[0];
   const next = T.queue.length ? T.queue.reduce((a, b) => (b.startsAt < a.startsAt ? b : a)) : null;
   const waitingJobs = next ? T.queue.filter((q) => q.job.runId === next.job.runId).length : 0;
   return (
@@ -756,7 +754,11 @@ export function Fleet({ m, now }: { m: Model; now: number }) {
             <div className="flex flex-wrap items-baseline gap-2.5 text-xs text-muted-foreground">
               <h3 className="text-[15px] font-semibold text-foreground">{T.name}</h3>
               <Badge variant="outline" className="font-mono font-normal">
-                {T.source === "github" ? "GitHub runners" : (T.host ?? T.hosts[0])}
+                {T.source === "github"
+                  ? "GitHub runners"
+                  : T.source === "gitlab"
+                    ? "GitLab runners"
+                    : (T.host ?? T.hosts[0])}
               </Badge>
               <span>
                 runs-on: <span className="font-mono">{T.label}</span>

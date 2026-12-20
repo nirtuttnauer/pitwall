@@ -1,3 +1,4 @@
+// @ts-check
 // "This machine as a runner" for the browser version: registering, running and removing the
 // official GitHub Actions runner on the machine server.js runs on. Node only (the page never
 // imports it); the desktop app and the CLI do the same in Rust (crates/core/src/hostrunner.rs).
@@ -36,6 +37,53 @@ import {
   unitName,
 } from "./hostrunner.js";
 
+/**
+ * One runner registered here (runners.json).
+ * @typedef {Object} Rec
+ * @property {string} name
+ * @property {string} url
+ * @property {string} dir
+ * @property {string} label
+ * @property {string} service
+ * @property {string[]} [labels]
+ * @property {string[]} [watch]
+ * @property {string} [repo]
+ * @property {string} [org]
+ * @property {string | null} [group]
+ * @property {string | null} [platform]
+ * @property {string} [version]
+ * @property {number} [at]
+ * @property {number} [pid]
+ */
+
+/**
+ * The machine this runs on (server.js passes Node's os).
+ * @typedef {Object} Os
+ * @property {string} platform
+ * @property {string} arch
+ * @property {() => string} hostname
+ * @property {() => string} homedir
+ * @property {() => { times?: { user?: number, nice?: number, sys?: number, irq?: number, idle?: number } }[]} cpus
+ * @property {() => number} totalmem
+ * @property {() => number} freemem
+ * @property {number} [uid]
+ */
+
+/**
+ * What createHostRunners is given.
+ * @typedef {Object} Deps
+ * @property {Os} os
+ * @property {Record<string, string | undefined>} [env]
+ * @property {() => Promise<string>} ghToken
+ * @property {typeof fetch} [fetch]
+ * @property {(file: string, args: string[], opts: { cwd?: string, env?: Record<string, string | undefined> }) => Promise<{ stdout?: string }>} exec
+ * @property {(file: string, args: string[], opts: { cwd: string }) => number} spawnDetached
+ * @property {(pid?: number) => boolean} alive
+ * @property {(pid: number) => void} kill
+ * @property {boolean} [demo]
+ * @property {boolean} [inPod]
+ */
+
 /** How long one step (a download, config.sh, the service) may take before it is given up on. */
 export const STEP_MS = 10 * 60_000;
 
@@ -44,13 +92,16 @@ export const STEP_MS = 10 * 60_000;
  *         env, ghToken, fetch, exec(file, args, { cwd, env }) -> { stdout }, spawnDetached(file, args, { cwd }) -> pid,
  *         alive(pid), kill(pid), demo, inPod }
  */
+/** @param {Deps} deps */
 export function createHostRunners(deps) {
   const { os, env = {}, fetch = globalThis.fetch, exec, spawnDetached, alive, kill } = deps;
   const base = env.PITWALL_RUNNERS || join(os.homedir(), ".pitwall", "runners");
   const file = join(base, "runners.json");
   const platform = runnerPlatform(os.platform, os.arch);
   const win = os.platform === "win32";
+  /** @type {string | null} */
   let busy = null; // what's being done now: one change at a time
+  /** @type {{ busy: number, total: number } | null} */
   let lastCpu = null;
 
   /** Why this machine can't take a runner from here, or null when it can. */
@@ -64,19 +115,41 @@ export function createHostRunners(deps) {
   }
 
   async function records() {
+    let text;
     try {
-      return parseRecords(await readFile(file, "utf8"));
-    } catch {
+      text = await readFile(file, "utf8");
+    } catch (e) {
+      const err = /** @type {any} */ (e);
+      if (err.code !== "ENOENT") console.error(`Couldn't read ${file}: ${err.message}`);
       return [];
     }
+    let raw = null;
+    try {
+      raw = JSON.parse(text);
+    } catch {}
+    if (!Array.isArray(raw?.runners)) {
+      // Set the damaged file aside, so the next save can't overwrite the only copy.
+      const aside = `${file}.damaged-${Date.now()}`;
+      await rename(file, aside).catch(() => {});
+      console.error(`Couldn't read ${file}. A copy is at ${aside}; starting with no runners.`);
+      return [];
+    }
+    return parseRecords(text);
   }
+  /** @param {Rec[]} list */
   async function saveRecords(list) {
     await mkdir(base, { recursive: true });
     await writeFile(`${file}.tmp`, JSON.stringify({ runners: list }, null, 2));
     await rename(`${file}.tmp`, file);
   }
 
+  /** @type {string | null} */
   let token = null;
+  /**
+   * @param {string} method
+   * @param {string} path
+   * @returns {Promise<any>}
+   */
   async function api(method, path) {
     if (!token) token = String(await deps.ghToken()).trim();
     const res = await fetch(`https://api.github.com/${path}`, {
@@ -98,7 +171,7 @@ export function createHostRunners(deps) {
           ? `GitHub said "${why}" for ${path}: this needs admin rights there.`
           : `GitHub said "${why}" for ${path}.`,
       );
-      err.status = res.status;
+      /** @type {any} */ (err).status = res.status;
       throw err;
     }
     return body;
@@ -115,11 +188,14 @@ export function createHostRunners(deps) {
       hostname,
       defaultName: defaultName(hostname),
       busy,
-      runners: (await records()).map((r) => ({ ...r, running: r.service === "process" ? alive(r.pid) : null })),
+      // The demo has no runners: never list this machine's real ones there.
+      runners: deps.demo
+        ? []
+        : (await records()).map((r) => ({ ...r, running: r.service === "process" ? alive(r.pid) : null })),
     };
   }
 
-  /** Checks a request and what it would expose, without registering anything. */
+  /** Checks a request and what it would expose, without registering anything. @param {any} input */
   async function check(input) {
     const why = unavailable();
     if (why) throw new Error(why);
@@ -129,15 +205,17 @@ export function createHostRunners(deps) {
     const clash = instances(request).find((i) => taken.has(i.name.toLowerCase()));
     if (clash)
       return { request, errors: { name: `This machine already has a runner called ${clash.name}.` }, reasons: [] };
-    let repos = [],
-      group = null;
+    /** @type {any[]} */
+    let repos = [];
+    /** @type {any} */
+    let group = null;
     if (request.scope === "repos")
       repos = await Promise.all(
         request.repos.map(async (full) => {
           try {
             return { full, private: !!(await api("GET", `repos/${full}`)).private };
           } catch (e) {
-            return { full, error: e.message };
+            return { full, error: /** @type {any} */ (e).message };
           }
         }),
       );
@@ -145,7 +223,7 @@ export function createHostRunners(deps) {
       try {
         group = pickGroup(await api("GET", `orgs/${request.org}/actions/runner-groups?per_page=100`), request.group);
       } catch (e) {
-        group = { error: e.message };
+        group = { error: /** @type {any} */ (e).message };
       }
       if (request.group && group.error && !/admin rights/.test(group.error))
         return { request, errors: { group: group.error }, reasons: [] };
@@ -153,6 +231,12 @@ export function createHostRunners(deps) {
     return { request, errors: {}, reasons: exposure({ repos, group }) };
   }
 
+  /**
+   * @param {{ version: string, name: string, url: string, sha256: string }} asset
+   * @param {string} into
+   * @param {(line: string) => void} say
+   * @returns {Promise<string>}
+   */
   async function download(asset, into, say) {
     say(`Downloading the runner ${asset.version} for ${platform}…`);
     const res = await fetch(asset.url, {
@@ -163,7 +247,7 @@ export function createHostRunners(deps) {
     if (!res.ok || !res.body) throw new Error(`The runner's download failed (HTTP ${res.status}).`);
     const path = join(into, asset.name);
     const hash = createHash("sha256");
-    const source = Readable.fromWeb(res.body);
+    const source = Readable.fromWeb(/** @type {any} */ (res.body));
     source.on("data", (chunk) => hash.update(chunk));
     await pipeline(source, createWriteStream(path));
     const got = hash.digest("hex");
@@ -177,14 +261,27 @@ export function createHostRunners(deps) {
     return path;
   }
 
+  /**
+   * @param {string} dir
+   * @param {string} script
+   * @param {string[]} args
+   * @returns {Promise<{ stdout?: string }>}
+   */
   const sh = (dir, script, args) =>
     win
       ? exec("cmd.exe", ["/d", "/s", "/c", `${script}.cmd`, ...args], { cwd: dir, env: runnerEnv() })
       : exec(join(dir, `${script}.sh`), args, { cwd: dir, env: runnerEnv() });
   // The runner refuses to run as root unless told; never tell it.
+  /** @returns {Record<string, string | undefined>} */
   const runnerEnv = () => Object.fromEntries(Object.entries(env).filter(([k]) => k !== "RUNNER_ALLOW_RUNASROOT"));
 
   /** Runs the runner in the background, and returns { service, pid? }. */
+  /**
+   * @param {string} name
+   * @param {string} dir
+   * @param {(line: string) => void} say
+   * @returns {Promise<{ service: string, pid?: number }>}
+   */
   async function startService(name, dir, say) {
     if (os.platform === "darwin") {
       await exec(join(dir, "svc.sh"), ["install"], { cwd: dir, env: runnerEnv() });
@@ -213,6 +310,7 @@ export function createHostRunners(deps) {
     return { service: "process", pid };
   }
 
+  /** @param {Rec} r @param {(line: string) => void} say */
   async function stopService(r, say) {
     try {
       if (r.service === "launchd") {
@@ -226,13 +324,18 @@ export function createHostRunners(deps) {
       } else if (r.pid && alive(r.pid)) kill(r.pid);
       say(`Stopped ${r.name}.`);
     } catch (e) {
-      say(`Couldn't stop ${r.name}'s service cleanly (${e.message}).`);
+      say(`Couldn't stop ${r.name}'s service cleanly (${/** @type {any} */ (e).message}).`);
     }
   }
 
   /**
    * Registers the runner(s) a request asks for. onLine gets each step; resolves with the last.
    * A request that check() found risky only goes ahead with acceptPublic.
+   */
+  /**
+   * @param {any} input
+   * @param {(line: string) => void} onLine
+   * @returns {Promise<string>}
    */
   async function add(input, onLine) {
     if (busy) throw new Error(`Still working on ${busy}.`);
@@ -245,16 +348,21 @@ export function createHostRunners(deps) {
       const made = instances(request);
       busy = made.map((i) => i.name).join(", ");
       let last = "";
+      /** @param {string} l */
       const say = (l) => {
         last = l;
         onLine(l);
       };
       say("Finding the current runner release…");
-      const asset = pickAsset(await api("GET", `repos/${RUNNER_REPO}/releases/latest`), platform);
+      const asset = pickAsset(
+        await api("GET", `repos/${RUNNER_REPO}/releases/latest`),
+        /** @type {string} */ (platform),
+      );
       const downloads = join(base, ".downloads");
       await rm(downloads, { recursive: true, force: true });
       await mkdir(downloads, { recursive: true });
       const archive = await download(asset, downloads, say);
+      /** @type {Rec[]} */
       const done = [];
       try {
         for (const inst of made) {
@@ -270,7 +378,7 @@ export function createHostRunners(deps) {
           } catch (e) {
             await rm(dir, { recursive: true, force: true });
             throw new Error(
-              `config ${inst.name}: ${String(e.stderr || e.message)
+              `config ${inst.name}: ${String(/** @type {any} */ (e).stderr || /** @type {any} */ (e).message)
                 .trim()
                 .split("\n")
                 .pop()}`,
@@ -306,6 +414,11 @@ export function createHostRunners(deps) {
   }
 
   /** Stops, unregisters and deletes one runner Pitwall registered here. */
+  /**
+   * @param {string} name
+   * @param {(line: string) => void} onLine
+   * @returns {Promise<string>}
+   */
   async function remove(name, onLine) {
     if (busy) throw new Error(`Still working on ${busy}.`);
     if (!isRunnerName(name)) throw new Error("That isn't a runner name.");
@@ -315,6 +428,7 @@ export function createHostRunners(deps) {
       const r = all.find((x) => x.name === name);
       if (!r) throw new Error(`Pitwall didn't register a runner called ${name} here.`);
       let last = "";
+      /** @param {string} l */
       const say = (l) => {
         last = l;
         onLine(l);
@@ -327,7 +441,7 @@ export function createHostRunners(deps) {
         say(`Unregistered ${name} from ${r.repo ?? r.org}.`);
       } catch (e) {
         say(
-          `Couldn't unregister it on GitHub (${String(e.stderr || e.message)
+          `Couldn't unregister it on GitHub (${String(/** @type {any} */ (e).stderr || /** @type {any} */ (e).message)
             .trim()
             .split("\n")
             .pop()}). It shows there as offline until you remove it in the repo's Settings › Actions › Runners.`,

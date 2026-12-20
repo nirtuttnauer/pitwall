@@ -93,7 +93,7 @@ page.badge("3 new"); // a short note beside it in the sidebar; null hides it
 `icon` is SVG path data on a 24-unit grid, drawn like the built-in icons. Scripts load in any
 order, so `order` (a number, 100 when unset, lower first) says where a page sits among them. A page's screen is
 `x:<plugin>/<id>`; it is remembered like the others, and the queue starts closed beside it.
-`ctx.go(to)` takes `"now"`, `"prs"`, `"insights"`, `"replay"`, `"settings"`, one of the
+`ctx.go(to)` takes `"now"`, `"prs"`, `"insights"`, `"replay"`, `"machine"`, `"settings"`, one of the
 plugin's own page ids, or another plugin's page as `"<plugin>/<id>"`.
 
 The desktop app has no server, so it loads no plugins.

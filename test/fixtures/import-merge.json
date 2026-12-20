@@ -1,0 +1,175 @@
+{
+  "now": 1796763923000,
+  "cases": [
+    {
+      "name": "history merges by id and health by target and time; old records are pruned after counting",
+      "withConfig": false,
+      "local": {
+        "config": null,
+        "history": [
+          { "id": 1, "repo": "acme/app", "name": "kept", "started": 5 },
+          { "id": 2, "repo": "acme/app", "completed": 1796763922000 },
+          { "id": 3, "repo": "old", "completed": 1788987922999 }
+        ],
+        "health": [{ "t": 1796763922900, "target": "pi", "load": 1 }, { "t": 1794171922999, "target": "pi", "load": 9 }]
+      },
+      "bundle": {
+        "v": 1,
+        "at": 1796763923000,
+        "config": null,
+        "history": [
+          { "id": 1, "repo": "acme/app", "name": "from bundle", "started": 99, "completed": 1796763922500 },
+          { "id": 4, "repo": "acme/app", "completed": 1796763922300 },
+          { "id": 4, "repo": "acme/app", "completed": 1796763922300 },
+          { "id": 5, "repo": "old", "completed": 1788987922999 }
+        ],
+        "health": [
+          { "t": 1796763922900, "target": "pi", "load": 2 },
+          { "t": 1796763922800, "target": "pi", "load": 3 },
+          { "t": 1796763922800, "target": "pi", "load": 4 },
+          { "t": 1794171922998, "target": "pi", "load": 8 }
+        ]
+      },
+      "expected": {
+        "historyIds": [1, 2, 4],
+        "historyFields": {
+          "1": { "name": "kept", "started": 5, "completed": 1796763922500 }
+        },
+        "healthKeys": [["pi", 1796763922900], ["pi", 1796763922800]],
+        "healthFields": [{ "load": 1 }, { "load": 3 }],
+        "summary": {
+          "history": { "added": 2, "present": 2 },
+          "health": { "added": 2, "present": 2 },
+          "config": { "written": false }
+        }
+      }
+    },
+    {
+      "name": "an empty bundle changes nothing",
+      "withConfig": false,
+      "local": {
+        "config": null,
+        "history": [{ "id": 9, "repo": "acme/app", "completed": 1796763922995 }],
+        "health": [{ "t": 1796763922995, "target": "pi", "load": 1 }]
+      },
+      "bundle": { "v": 1, "at": 1796763923000, "config": null, "history": [], "health": [] },
+      "expected": {
+        "historyIds": [9],
+        "historyFields": {},
+        "healthKeys": [["pi", 1796763922995]],
+        "healthFields": [{ "load": 1 }],
+        "summary": {
+          "history": { "added": 0, "present": 0 },
+          "health": { "added": 0, "present": 0 },
+          "config": { "written": false }
+        }
+      }
+    },
+    {
+      "name": "the config is imported when asked for",
+      "withConfig": true,
+      "local": {
+        "config": {
+          "targets": [
+            {
+              "id": "local",
+              "name": "Local Pi",
+              "source": "ssh",
+              "hosts": ["local-pi"],
+              "repos": [],
+              "label": "pi-k3s",
+              "slotsPerNode": null,
+              "enabled": true
+            }
+          ]
+        },
+        "history": [],
+        "health": []
+      },
+      "bundle": {
+        "v": 1,
+        "at": 1796763923000,
+        "config": {
+          "targets": [
+            {
+              "id": "team",
+              "name": "Team Pi",
+              "source": "ssh",
+              "hosts": ["team-pi"],
+              "repos": [],
+              "label": "pi-k3s",
+              "slotsPerNode": null,
+              "enabled": true
+            }
+          ]
+        },
+        "history": [],
+        "health": []
+      },
+      "expected": {
+        "historyIds": [],
+        "historyFields": {},
+        "healthKeys": [],
+        "healthFields": [],
+        "summary": {
+          "history": { "added": 0, "present": 0 },
+          "health": { "added": 0, "present": 0 },
+          "config": { "written": true }
+        }
+      }
+    },
+    {
+      "name": "a bundle's config is left alone unless asked for",
+      "withConfig": false,
+      "local": {
+        "config": {
+          "targets": [
+            {
+              "id": "local",
+              "name": "Local Pi",
+              "source": "ssh",
+              "hosts": ["local-pi"],
+              "repos": [],
+              "label": "pi-k3s",
+              "slotsPerNode": null,
+              "enabled": true
+            }
+          ]
+        },
+        "history": [],
+        "health": []
+      },
+      "bundle": {
+        "v": 1,
+        "at": 1796763923000,
+        "config": {
+          "targets": [
+            {
+              "id": "team",
+              "name": "Team Pi",
+              "source": "ssh",
+              "hosts": ["team-pi"],
+              "repos": [],
+              "label": "pi-k3s",
+              "slotsPerNode": null,
+              "enabled": true
+            }
+          ]
+        },
+        "history": [],
+        "health": []
+      },
+      "expected": {
+        "historyIds": [],
+        "historyFields": {},
+        "healthKeys": [],
+        "healthFields": [],
+        "summary": {
+          "history": { "added": 0, "present": 0 },
+          "health": { "added": 0, "present": 0 },
+          "config": { "written": false }
+        }
+      }
+    }
+  ]
+}

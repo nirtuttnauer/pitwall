@@ -12,6 +12,7 @@
 //! With the `poll` feature (the terminal UI):
 //!   poller — polls each target and GitHub, like src/poller.js does for the page
 //!   model  — turns that state into bays, the queue with start estimates, and repo summaries (src/model.js)
+//!   rightsize — what each repo's runner pod reserves against what its jobs used (src/rightsize.js)
 //!   eta    — how long a push would wait for a runner and run (strategy calls)
 //!   demo   — fictional data, so the TUI can be tried without a cluster (src/demo.js)
 //!   format — durations and times as the page writes them (src/format.js)
@@ -33,6 +34,8 @@ pub mod eta;
 #[cfg(feature = "poll")]
 pub mod format;
 #[cfg(feature = "poll")]
+pub mod ghost;
+#[cfg(feature = "poll")]
 pub mod logs;
 #[cfg(feature = "poll")]
 pub mod model;
@@ -40,6 +43,8 @@ pub mod model;
 pub mod poller;
 #[cfg(feature = "poll")]
 pub mod release;
+#[cfg(feature = "poll")]
+pub mod rightsize;
 
 /// Milliseconds since the Unix epoch.
 pub fn now_ms() -> i64 {

@@ -1,3 +1,4 @@
+// @ts-check
 // Demo data: a fictional two-node cluster and a month of history, so Pitwall can be tried
 // (and screenshotted) without a cluster or a GitHub login. Deterministic for a given time.
 //   Browser: npm run demo        App: PITWALL_DEMO=1 (or PITWALL_DEMO=insights)
@@ -7,8 +8,10 @@ import { authorOf } from "./authors.js";
 const MIN = 60_000,
   HOUR = 3600_000,
   DAY = 864e5;
+/** @param {number} ms @returns {string} */
 const iso = (ms) => new Date(ms).toISOString();
 
+/** @param {number} seed @returns {() => number} */
 function rng(seed) {
   let s = seed >>> 0;
   return () => {
@@ -18,6 +21,15 @@ function rng(seed) {
 }
 
 const REPOS = ["acme/webshop", "acme/api", "acme/docs"];
+/**
+ * One kind of job the demo cluster runs.
+ * @typedef {Object} JobDef
+ * @property {string} name
+ * @property {number} mins
+ * @property {string[]} steps
+ */
+
+/** @type {Record<string, JobDef[]>} */
 const JOBS = {
   "acme/webshop": [
     {
@@ -68,6 +80,7 @@ const BRANCHES = [
   "copilot/search-filters",
 ];
 /** Who pushes each branch: people, an agent under a person's account, a bot, an agent's own app. */
+/** @type {Record<string, { login: string, type: string }>} */
 const ACTORS = {
   "claude/fix-cart-rounding": { login: "dev", type: "User" },
   "renovate/weekly": { login: "renovate[bot]", type: "Bot" },
@@ -83,6 +96,13 @@ const TITLES = [
 ];
 
 /** Split a job's time across its steps, heaviest in the middle-late steps. */
+/**
+ * @param {JobDef} def
+ * @param {number} totalMs
+ * @param {number} [upTo]
+ * @param {number} [failAt]
+ * @returns {{ name: string, status: string, conclusion: string | null, ms: number | null, at?: string }[]}
+ */
 function stepTimes(def, totalMs, upTo = def.steps.length, failAt = -1) {
   const weights = def.steps.map((_, i) => (i < 2 ? 0.03 : i === def.steps.length - 2 ? 0.5 : 0.2));
   const sum = weights.reduce((a, b) => a + b, 0);
@@ -94,9 +114,16 @@ function stepTimes(def, totalMs, upTo = def.steps.length, failAt = -1) {
   }));
 }
 
+/**
+ * One demo job, in the poller's shape.
+ * @param {number} id
+ * @param {string} repo
+ * @param {JobDef} def
+ * @param {{ created: number, waitMs: number, runMs: number, status: string, conclusion?: string | null, runner?: string | null, branch: string, title: string, sha: string, failAt?: number, upTo?: number }} opts
+ */
 function job(id, repo, def, { created, waitMs, runMs, status, conclusion, runner, branch, title, sha, failAt, upTo }) {
   const started = status === "queued" ? null : created + waitMs;
-  const completed = status === "completed" ? started + runMs : null;
+  const completed = status === "completed" && started !== null ? started + runMs : null;
   return {
     id,
     // Waiting pushes are their own runs: a run has one author, and the queue tags each push with it.
@@ -123,12 +150,19 @@ function job(id, repo, def, { created, waitMs, runMs, status, conclusion, runner
     steps:
       status === "queued"
         ? []
-        : stepTimes(def, runMs, status === "completed" ? (failAt >= 0 ? failAt + 1 : def.steps.length) : upTo, failAt),
+        : stepTimes(
+            def,
+            runMs,
+            status === "completed" ? ((failAt ?? -1) >= 0 ? (failAt ?? 0) + 1 : def.steps.length) : upTo,
+            failAt,
+          ),
   };
 }
 
+/** @param {number} now */
 export function demoState(now) {
   const r = rng(42);
+  /** @type {Record<string, any[]>} */
   const jobs = Object.fromEntries(REPOS.map((k) => [k, []]));
   let id = 5000;
   // Finished jobs over the last 6 hours.
@@ -153,6 +187,15 @@ export function demoState(now) {
   }
   // Three running (two on the Pi, one on the second node) and three queued. Each runs at its own
   // pace (steps slower or quicker than usual) so the ghost of its best run has something to show.
+  /**
+   * @param {string} repo
+   * @param {number} n
+   * @param {number} ago
+   * @param {number} upTo
+   * @param {string} runner
+   * @param {number} b
+   * @param {Record<string, number>} [pace]
+   */
   const run = (repo, n, ago, upTo, runner, b, pace = {}) => {
     const j = job(id++, repo, JOBS[repo][n], {
       created: now - ago - 2 * MIN,
@@ -167,7 +210,7 @@ export function demoState(now) {
     });
     let at = now - ago;
     for (const [k, s] of j.steps.entries()) {
-      if (s.status === "completed") s.ms = Math.round(s.ms * (pace[k] ?? pace.all ?? 1));
+      if (s.status === "completed") s.ms = Math.round((s.ms ?? 0) * (pace[k] ?? pace.all ?? 1));
       if (s.status !== "pending") s.at = iso(at);
       at += s.ms ?? 0;
     }
@@ -176,6 +219,12 @@ export function demoState(now) {
   run("acme/webshop", 1, 9 * MIN, 5, "pi-k3s-runner-7xk2p", 2, { all: 0.8, 3: 1.4 });
   run("acme/api", 0, 4 * MIN, 4, "pi-k3s-runner-m4qzt", 0, { 3: 1.5 });
   run("acme/webshop", 0, 2 * MIN, 3, "pi-k3s-runner-c9d8h", 3, { all: 0.42 });
+  /**
+   * @param {string} repo
+   * @param {number} n
+   * @param {number} ago
+   * @param {number} b
+   */
   const queue = (repo, n, ago, b) =>
     jobs[repo].push(
       job(id++, repo, JOBS[repo][n], {
@@ -195,10 +244,18 @@ export function demoState(now) {
 
   const repos = REPOS.map((full) => ({
     owner: "acme",
-    name: full.split("/")[1],
+    name: full.split("/").at(-1),
     url: `https://github.com/${full}`,
     targetIds: ["demo"],
   }));
+  /**
+   * @param {string} name
+   * @param {string} repo
+   * @param {string} node
+   * @param {number} ago
+   * @param {number} cpuM
+   * @param {number} mem
+   */
   const pod = (name, repo, node, ago, cpuM, mem) => ({
     name,
     repo,
@@ -273,8 +330,10 @@ export function demoState(now) {
   };
 }
 
+/** @param {number} now */
 export function demoHistory(now) {
   const r = rng(7);
+  /** @type {any[]} */
   const out = [];
   let id = 100;
   for (let d = 29; d >= 0; d--) {
@@ -294,6 +353,11 @@ export function demoHistory(now) {
       const flaky = def.name.startsWith("Browser") && r() < 0.18;
       const fail = flaky || r() < (d < 15 ? 0.1 : 0.16);
       const sha = `h${id}`;
+      /**
+       * @param {string} result
+       * @param {number} at
+       * @param {string} [branch]
+       */
       const rec = (result, at, branch = BRANCHES[Math.floor(r() * BRANCHES.length)]) => ({
         id: id++,
         repo,
@@ -326,13 +390,16 @@ export function demoHistory(now) {
  * requests mid-morning, and the jobs go through the garage's nine bays in arrival order, so
  * the queue really grows and drains.
  */
+/** @param {number} now */
 function demoPushes(now) {
   const r = rng(23);
+  /** @type {any[]} */
   const out = [];
   let id = 100_000;
   for (let d = 29; d >= 0; d--) {
     const dayStart = new Date(now - d * DAY).setHours(0, 0, 0, 0);
     const weekend = [0, 6].includes(new Date(dayStart).getDay());
+    /** @type {{ at: number, repo: string, b: number }[]} */
     const pushes = [];
     const n = weekend ? 2 + Math.floor(r() * 4) : 9 + Math.floor(r() * 8);
     for (let k = 0; k < n; k++) {
@@ -392,8 +459,10 @@ function demoPushes(now) {
  * A week of the garage Pi's health, one sample a minute (see health.js): busy working hours,
  * quiet nights, a hot afternoon that throttled it, a brown-out, and a k3s restart.
  */
+/** @param {number} now @param {number} [days] */
 export function demoHealth(now, days = 7) {
   const r = rng(11);
+  /** @type {any[]} */
   const out = [];
   const end = Math.floor(now / MIN) * MIN;
   let restarts = 0,

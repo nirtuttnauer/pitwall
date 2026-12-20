@@ -1,0 +1,427 @@
+{
+  "now": 1796990400000,
+  "windowMs": 21600000,
+  "snapshot": {
+    "ars": {
+      "items": [
+        {
+          "metadata": {
+            "namespace": "arc-web"
+          },
+          "spec": {
+            "githubConfigUrl": "https://github.com/acme/web",
+            "template": {
+              "spec": {
+                "resources": {
+                  "requests": {
+                    "cpu": "1200m",
+                    "memory": "2Gi"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "nodes": {
+      "items": [
+        {
+          "metadata": {
+            "name": "n1",
+            "labels": {
+              "kubernetes.io/arch": "arm64",
+              "node-role.kubernetes.io/control-plane": "true"
+            }
+          },
+          "spec": {},
+          "status": {
+            "allocatable": {
+              "cpu": "4",
+              "memory": "8Gi"
+            },
+            "conditions": [
+              {
+                "type": "Ready",
+                "status": "True"
+              }
+            ]
+          }
+        },
+        {
+          "metadata": {
+            "name": "n2",
+            "labels": {
+              "kubernetes.io/arch": "arm64"
+            }
+          },
+          "spec": {},
+          "status": {
+            "allocatable": {
+              "cpu": "4",
+              "memory": "8Gi"
+            },
+            "conditions": [
+              {
+                "type": "Ready",
+                "status": "True"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "pods": {
+      "items": [
+        {
+          "metadata": {
+            "name": "r-1",
+            "namespace": "arc-web",
+            "creationTimestamp": "2026-12-11T11:00:00.000Z"
+          },
+          "spec": {
+            "nodeName": "n1"
+          },
+          "status": {
+            "phase": "Running",
+            "startTime": "2026-12-11T11:00:00.000Z"
+          }
+        },
+        {
+          "metadata": {
+            "name": "r-2",
+            "namespace": "arc-web",
+            "creationTimestamp": "2026-12-11T11:30:00.000Z"
+          },
+          "spec": {
+            "nodeName": "n2"
+          },
+          "status": {
+            "phase": "Running",
+            "startTime": "2026-12-11T11:30:00.000Z"
+          }
+        },
+        {
+          "metadata": {
+            "name": "r-3",
+            "namespace": "arc-web",
+            "creationTimestamp": "2026-12-11T11:50:00.000Z"
+          },
+          "spec": {},
+          "status": {
+            "phase": "Pending",
+            "startTime": "2026-12-11T11:50:00.000Z"
+          }
+        }
+      ]
+    },
+    "nodeMetrics": {
+      "items": [
+        {
+          "metadata": {
+            "name": "n1"
+          },
+          "usage": {
+            "cpu": "2000m",
+            "memory": "4Gi"
+          }
+        }
+      ]
+    },
+    "podMetrics": {
+      "items": [
+        {
+          "metadata": {
+            "name": "r-1"
+          },
+          "containers": [
+            {
+              "usage": {
+                "cpu": "900m",
+                "memory": "1Gi"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "vitals": {
+      "hostname": "n1",
+      "load": 1.5,
+      "cpus": 4,
+      "tempMilliC": 58000,
+      "memTotal": 8589934592,
+      "memAvailable": 4294967296,
+      "uptime": 900000,
+      "throttled": "0x0",
+      "k3sRestarts": 2
+    }
+  },
+  "downTarget": {
+    "id": "t2",
+    "name": "Down",
+    "source": "ssh",
+    "hosts": [],
+    "repos": [],
+    "label": "pi-k3s",
+    "slotsPerNode": null,
+    "enabled": true,
+    "ok": false,
+    "error": "unreachable",
+    "checkedAt": 1796990400000,
+    "nodes": [],
+    "pods": []
+  },
+  "expect": {
+    "totalSlots": 6,
+    "runningCount": 1,
+    "queueCount": 1,
+    "busy": 0.021296296296296296,
+    "targetSlots": [6, 0],
+    "targetAskedAt": [null, null],
+    "authors": {
+      "human": 4,
+      "bot": 0,
+      "agent": 0
+    },
+    "authorsNamed": [],
+    "targetHosts": [["pi"], []],
+    "targetRepos": [[["acme", "web", "https://github.com/acme/web"]], []],
+    "targetPods": [[["r-1", "Running", "n1"], ["r-2", "Running", "n2"], ["r-3", "Pending", null]], []],
+    "podWhere": [[["web", "arc-web"], ["web", "arc-web"], ["web", "arc-web"]], []],
+    "podStarted": [[1796986800000, 1796988600000, 1796989800000], []],
+    "podUsage": [[[900, 1073741824], null, null], []],
+    "targetCpu": [[1200, null], [null, null]],
+    "targetVitals": [["n1", 1.5, 4], null],
+    "targetRequests": [[["acme/web", 1200, 2147483648]], []],
+    "targetState": [[1796990400000, null, "pi"], [1796990400000, "unreachable", null]],
+    "targetRunning": [2, 0],
+    "targetQueue": [1, 0],
+    "targetWaiting": [1, 0],
+    "waitingContents": [["r-3", "web", 1796989800000]],
+    "bays": [
+      {
+        "job": 3,
+        "name": "test",
+        "pod": "r-1",
+        "since": 1796990100000,
+        "repo": "web",
+        "ghost": [900, 240000]
+      },
+      {
+        "job": null,
+        "name": null,
+        "pod": "r-2",
+        "since": 1796988600000,
+        "repo": "web",
+        "ghost": null
+      }
+    ],
+    "staleJobs": 1,
+    "stuck": [
+      {
+        "runners": 1,
+        "since": 1796988600000,
+        "queued": 1
+      },
+      null
+    ],
+    "spans": [[1796988660000, 1796988900000, 1], [1796989260000, 1796989680000, 2], [1796990100000, 1796990400000, 3]],
+    "spansMuted": [false, false, false],
+    "spanNames": ["test", "test", "test"],
+    "holding": [[1796988600000, 1796990400000, "r-2", "web"]],
+    "holdingFlags": [[true, true]],
+    "laneCounts": [[1, 1, 1, 1, 0, 0], [0]],
+    "bayExpected": [240000, null],
+    "laneItems": [
+      [
+        [[1796988600000, 1796990400000]],
+        [[1796988660000, 1796988900000]],
+        [[1796989260000, 1796989680000]],
+        [[1796990100000, 1796990400000]],
+        [],
+        []
+      ],
+      [[]]
+    ],
+    "activeRepos": 1,
+    "quietRepos": [],
+    "nodes": [[["n1", 3, 1, true], ["n2", 3, 1, true]], []],
+    "nodeArch": [["arm64", "arm64"], []],
+    "nodeFlags": [[[true, true], [false, true]], []],
+    "bayOrder": [[["job:3", "free", "free"], ["pod:r-2", "free", "free"]], []],
+    "nodeUsage": [[[2000, 4294967296], null], []],
+    "nodeVitals": [[["n1", 1.5, 4], null], []],
+    "metrics": {
+      "jobs": 4,
+      "failed": 1,
+      "finished": 2,
+      "passRate": 0.5,
+      "waitP50": 60000,
+      "waitP90": 60000,
+      "runP50": 420000,
+      "cancelled": 0,
+      "neverStarted": 0,
+      "started": 3,
+      "waiting": 1
+    },
+    "queueJob": [4],
+    "queueInfo": [["test", "queued"]],
+    "queueRun": [240000],
+    "queueSince": [1796990280000],
+    "queue": [
+      {
+        "startsAt": 1796990400000,
+        "startsLow": 1796990400000,
+        "startsHigh": 1796990400000
+      }
+    ],
+    "repos": [
+      {
+        "name": "web",
+        "jobs": 4,
+        "running": 1,
+        "queued": 1,
+        "passRate": 0.5,
+        "runP50": 420000,
+        "waitP50": 60000
+      }
+    ],
+    "repoInfo": [["acme", "https://github.com/acme/web"]],
+    "lastJob": [3],
+    "lastInfo": [["test", "running"]],
+    "lastAt": [1796990280000]
+  },
+  "jobs": {
+    "acme/web": [
+      {
+        "id": 1,
+        "runId": 1,
+        "name": "test",
+        "workflow": "CI",
+        "title": "Fix it",
+        "pr": null,
+        "branch": "fix",
+        "sha": "abc",
+        "attempt": 1,
+        "event": "push",
+        "actor": "dev",
+        "author": {
+          "kind": "human",
+          "name": "dev",
+          "login": "dev"
+        },
+        "labels": ["pi-k3s"],
+        "label": "pi-k3s",
+        "targetId": "t1",
+        "status": "completed",
+        "conclusion": "success",
+        "createdAt": "2026-12-11T11:30:00.000Z",
+        "startedAt": "2026-12-11T11:31:00.000Z",
+        "completedAt": "2026-12-11T11:35:00.000Z",
+        "runner": "r-1",
+        "url": "https://github.com/acme/web/actions",
+        "steps": []
+      },
+      {
+        "id": 2,
+        "runId": 2,
+        "name": "test",
+        "workflow": "CI",
+        "title": "Fix it",
+        "pr": null,
+        "branch": "fix",
+        "sha": "abc",
+        "attempt": 1,
+        "event": "push",
+        "actor": "dev",
+        "author": {
+          "kind": "human",
+          "name": "dev",
+          "login": "dev"
+        },
+        "labels": ["pi-k3s"],
+        "label": "pi-k3s",
+        "targetId": "t1",
+        "status": "completed",
+        "conclusion": "failure",
+        "createdAt": "2026-12-11T11:40:00.000Z",
+        "startedAt": "2026-12-11T11:41:00.000Z",
+        "completedAt": "2026-12-11T11:48:00.000Z",
+        "runner": "r-1",
+        "url": "https://github.com/acme/web/actions",
+        "steps": []
+      },
+      {
+        "id": 3,
+        "runId": 3,
+        "name": "test",
+        "workflow": "CI",
+        "title": "Fix it",
+        "pr": null,
+        "branch": "fix",
+        "sha": "abc",
+        "attempt": 1,
+        "event": "push",
+        "actor": "dev",
+        "author": {
+          "kind": "human",
+          "name": "dev",
+          "login": "dev"
+        },
+        "labels": ["pi-k3s"],
+        "label": "pi-k3s",
+        "targetId": "t1",
+        "status": "in_progress",
+        "conclusion": null,
+        "createdAt": "2026-12-11T11:55:00.000Z",
+        "startedAt": "2026-12-11T11:55:00.000Z",
+        "completedAt": null,
+        "runner": "r-1",
+        "url": "https://github.com/acme/web/actions",
+        "steps": []
+      },
+      {
+        "id": 4,
+        "runId": 4,
+        "name": "test",
+        "workflow": "CI",
+        "title": "Fix it",
+        "pr": null,
+        "branch": "fix",
+        "sha": "abc",
+        "attempt": 1,
+        "event": "push",
+        "actor": "dev",
+        "author": {
+          "kind": "human",
+          "name": "dev",
+          "login": "dev"
+        },
+        "labels": ["pi-k3s"],
+        "label": "pi-k3s",
+        "targetId": "t1",
+        "status": "queued",
+        "conclusion": null,
+        "createdAt": "2026-12-11T11:58:00.000Z",
+        "startedAt": null,
+        "completedAt": null,
+        "runner": "r-1",
+        "url": "https://github.com/acme/web/actions",
+        "steps": []
+      }
+    ]
+  },
+  "history": [
+    {
+      "id": 900,
+      "repo": "acme/web",
+      "name": "test",
+      "branch": "fix",
+      "result": "success",
+      "started": 1796988000000,
+      "completed": 1796988240000,
+      "steps": [["build", 60000], ["test", 180000]]
+    }
+  ]
+}

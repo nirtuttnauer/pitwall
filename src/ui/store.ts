@@ -17,7 +17,7 @@ import type { Config, Screen } from "./types";
 export { act, closeLog, latestJob, openExternal, openLog, sweep } from "./store/actions";
 export { type PanelPayload, updateChrome } from "./store/chrome";
 export { setupNotifications } from "./store/notify";
-export { type Action, endPreview, readHealth, readHistory, saveConfig, startPreview } from "./store/source";
+export { type Action, endPreview, readAudit, readHealth, readHistory, saveConfig, startPreview } from "./store/source";
 export { now, type State, saved, useStore } from "./store/state";
 export { checkNow, installUpdate, setAutoUpdate } from "./store/updates";
 export {
@@ -57,9 +57,14 @@ export async function start() {
   const loadHistory = () =>
     Promise.all([source.readHistory(), source.readHealth()])
       .then(([history, health]) =>
-        set({ history, health, reasons: Object.fromEntries(failureReasons(history, health)) }),
+        set({
+          history,
+          health,
+          historyError: null,
+          reasons: Object.fromEntries(failureReasons(history, health)),
+        }),
       )
-      .catch(() => {});
+      .catch((e) => set({ historyError: errorText(e) }));
   loadHistory();
   setInterval(loadHistory, 5 * 60_000);
   setupNotifications();
