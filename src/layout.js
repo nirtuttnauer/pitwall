@@ -54,3 +54,19 @@ export function slideOutAfter(open, event) {
       return open;
   }
 }
+
+/** The session storage key that asks for the sample-data preview (see store/source.ts). */
+export const PREVIEW_KEY = "pitwall:preview";
+
+/**
+ * Whether this tab asked to look around with sample data. `storage` is sessionStorage, or null where there is none.
+ * @param {{ getItem(key: string): string | null } | null | undefined} storage
+ * @returns {boolean}
+ */
+export function previewRequested(storage) {
+  try {
+    return storage?.getItem(PREVIEW_KEY) === "1";
+  } catch {
+    return false; // storage turned off: no preview
+  }
+}

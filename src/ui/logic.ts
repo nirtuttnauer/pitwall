@@ -2,9 +2,10 @@
 // server and the tests run them directly), so their shapes are declared once here and the
 // interface imports from this file, not from them.
 
+import * as fixes from "../fixes.js";
 import * as reasons from "../reasons.js";
 import * as rewind from "../replay.js";
-import type { Config, HealthSample, HistoryRecord, RawState } from "./types";
+import type { Config, HealthSample, HistoryRecord, RawState, RepoAccess } from "./types";
 
 export type Reason = "starved" | "flaky" | "broken";
 export const REASON_LABEL = reasons.REASON_LABEL as Record<Reason, string>;
@@ -21,6 +22,14 @@ export interface StepLayout {
   ticks: { at: number; index: number }[];
 }
 export { ghostGap, stepLayout } from "../ghost.js";
+
+/** The fix for a repo a GitHub target couldn't read runners from; null when there's nothing to fix. */
+export interface AccessFix {
+  title: string;
+  fix: string;
+  command?: string;
+}
+export const accessFix = fixes.fixFor as unknown as (access: RepoAccess, label?: string) => AccessFix | null;
 
 export interface Fix {
   repo: string;

@@ -434,7 +434,8 @@ pointing at the change that wrote each line, tell git to skip it:
 git config blame.ignoreRevsFile .git-blame-ignore-revs
 ```
 
-[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules and how to release.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the ground rules and how to release. Contributors sign the
+[Contributor License Agreement](CLA.md) once, with one comment on their first pull request.
 
 <details>
 <summary><b>Where everything lives</b></summary>
@@ -460,7 +461,8 @@ git config blame.ignoreRevsFile .git-blame-ignore-revs
 - `runner-setup/` — scripts for the runner side: Actions Runner Controller on k3s
 - `.github/workflows/` — `ci.yml` (tests on every push and pull request, and a macOS build on request) and `release.yml`
   (builds and publishes a release; a `release:patch/minor/major` label on a pull request starts it through
-  `release-label.yml` and `tag-release.yml`; [CHANGELOG.md](CHANGELOG.md) has what changed in each)
+  `release-label.yml` and `tag-release.yml`; [CHANGELOG.md](CHANGELOG.md) has what changed in each), and `cla.yml`
+  (asks contributors to sign the [CLA](CLA.md))
 - `assets/logo.svg` — the logo source; the app icons and `src/icon.png` are exported from it
 - `src-tauri/` — the desktop app. Rust exposes only narrow commands and re-checks every
   host and name before running `ssh` (through `crates/core`); the page calls GitHub directly. `src/main.rs` is the
@@ -495,3 +497,5 @@ policies for AI agents' CI runs. It isn't out yet; the
 
 Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). Pitwall Pro is a
 separate product with its own license; it isn't part of this repository.
+Contributions are accepted under the [Contributor License Agreement](CLA.md), which also lets
+them be used in Pitwall Pro.

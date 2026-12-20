@@ -176,6 +176,16 @@ export interface HoldSpan {
 }
 export type Span = JobSpan | HoldSpan;
 
+/** What listing one repo's runners found. */
+export interface RepoAccess {
+  repo: string;
+  status: "ok" | "no-matching-runners" | "no-admin" | "not-found" | "bad-token" | "unreachable";
+  /** Runners with the target's label. */
+  runners: number;
+  /** The labels its runners have. */
+  labels: string[];
+}
+
 export interface Target {
   id: string;
   name: string;
@@ -197,6 +207,8 @@ export interface Target {
   /** What each repo's runner pod reserves; missing from older pollers. */
   runnerRequests?: RunnerRequest[];
   repos?: { owner: string; name: string }[];
+  /** A GitHub target's repos: what listing each one's runners found (see fixes.js). */
+  access?: RepoAccess[];
   slotsPerNode?: number | null;
   waiting: unknown[];
   queue: QueueItem[];

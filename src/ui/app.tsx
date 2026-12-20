@@ -32,7 +32,17 @@ import { BayLights, Fleet } from "./runners";
 import { SettingsScreen } from "./settings";
 import { ShortcutsDialog, useShortcuts } from "./shortcuts";
 import { AppSidebar } from "./sidebar";
-import { type State, saved, setQueueOpen, setScreen, setWindow, tauri, updateChrome, useStore } from "./store";
+import {
+  endPreview,
+  type State,
+  saved,
+  setQueueOpen,
+  setScreen,
+  setWindow,
+  tauri,
+  updateChrome,
+  useStore,
+} from "./store";
 import type { Model, WindowKey } from "./types";
 
 function useMedia(query: string) {
@@ -379,6 +389,19 @@ export function App() {
                     : "max-w-[1160px]",
                 )}
               >
+                {s.preview && (
+                  <Notice
+                    title={
+                      <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                        You're looking at sample data
+                        <Button size="sm" variant="outline" className="h-7" onClick={endPreview}>
+                          Exit
+                        </Button>
+                      </span>
+                    }
+                    detail="None of these runners or jobs are real, and nothing you change is saved. Exit to set up your own."
+                  />
+                )}
                 {alerts.map((a, i) => (
                   <Notice key={i} tone={a.tone} title={a.text} />
                 ))}

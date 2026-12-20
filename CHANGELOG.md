@@ -194,6 +194,12 @@ Everything since 0.2.0. The first release published on GitHub.
   and the bundle's config after validation), and returns the dry-run summary as a proposal
   with `pitwall import FILE --yes`. It writes no file and never asks the config question; a
   malformed bundle is the CLI's readable error.
+- **A first run with three ways in.** With nothing to watch yet, Now offers runners on a Mac, PC
+  or Pi, a Kubernetes cluster with ARC (with the checks to run first), or, in the browser
+  version, a look around with sample data that an Exit button ends.
+- **Any machine targets say which repos they can't read, and the fix.** Settings lists each repo
+  whose runners GitHub wouldn't list (no admin rights or repo scope, not found, no runner with the
+  label, token turned down) with a plain fix and a command to copy, instead of showing nothing.
 - **This machine as a runner, in one step.** **Settings › This machine as a runner** registers
   the computer Pitwall runs on as a self-hosted GitHub Actions runner: it downloads GitHub's
   runner for this OS and CPU, checks it against GitHub's published SHA-256, registers it with

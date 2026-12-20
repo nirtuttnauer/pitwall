@@ -13,6 +13,7 @@
 
 import { authorOf } from "./authors.js";
 import { GITLAB_HOST } from "./config.js";
+import { repoAccess } from "./fixes.js";
 import { EVERY_MS as HEALTH_EVERY_MS, healthSample } from "./health.js";
 import { historyRecord as record } from "./history.js";
 import { withLocal } from "./hostrunner.js";
@@ -89,6 +90,16 @@ const MAX_ONLINE_RUNNERS = 20;
  * @property {number} runnerCpuM
  * @property {{ repo: string, cpuM: number | null, mem: number | null }[]} runnerRequests
  * @property {Repo[]} repos
+ * @property {RepoAccess[]} access
+ */
+
+/**
+ * What listing one repo's runners found (see fixes.js).
+ * @typedef {Object} RepoAccess
+ * @property {string} repo
+ * @property {"ok" | "no-matching-runners" | "no-admin" | "not-found" | "bad-token" | "unreachable"} status
+ * @property {number} runners
+ * @property {string[]} labels
  */
 
 /**
@@ -701,6 +712,7 @@ export function createPoller({
       runnerCpuM: NaN,
       runnerRequests: [],
       repos: github || gitlab ? configRepos(t) : (cache[t.id] ?? []),
+      access: [], // GitHub targets: what listing each repo's runners found (see fixes.js)
     };
   }
 
@@ -803,19 +815,27 @@ export function createPoller({
     if (state.github.pausedUntil && now() < state.github.pausedUntil) return; // rate limited: keep the last list
     t.askedAt = now();
     try {
-      const lists = await limit(t.repos, 3, async (r) => {
+      // Each repo's runners and what listing them found, so the settings can say what to fix.
+      const found = await limit(t.repos, 3, async (r) => {
+        const repo = `${r.owner}/${r.name}`;
         try {
-          return /** @type {GHRunner[]} */ (
-            (await gh(`/repos/${r.owner}/${r.name}/actions/runners?per_page=100`)).runners ?? []
+          const answer = /** @type {{ runners?: GHRunner[] }} */ (
+            await gh(`/repos/${repo}/actions/runners?per_page=100`)
           );
+          const runners = answer.runners ?? [];
+          return { runners, access: { repo, ...repoAccess({ runners, label: t.label }) } };
         } catch (e) {
           if (e instanceof RateLimited) throw e;
-          return []; // no admin rights there, or no such repo (its jobs say which)
+          // No admin rights there, or no such repo: its jobs still say what ran.
+          return {
+            runners: /** @type {GHRunner[]} */ ([]),
+            access: { repo, ...repoAccess({ error: e, label: t.label }) },
+          };
         }
       });
       /** @type {Map<number, GHRunner>} */
       const byId = new Map();
-      for (const r of lists.flat())
+      for (const r of found.flatMap((f) => f.runners))
         if ((r.labels ?? []).some((l) => l.name === t.label) && !byId.has(r.id)) byId.set(r.id, r);
       const runners = [...byId.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
       /**
@@ -842,7 +862,17 @@ export function createPoller({
         local,
         node,
       );
-      Object.assign(t, { ok: true, error: null, checkedAt: now(), lastOkAt: now(), host: null, nodes, pods: [] });
+      const access = found.map((f) => f.access);
+      Object.assign(t, {
+        ok: true,
+        error: null,
+        checkedAt: now(),
+        lastOkAt: now(),
+        host: null,
+        nodes,
+        pods: [],
+        access,
+      });
     } catch (e) {
       // Rate limited: keep what was shown; the GitHub status explains the pause.
       t.checkedAt = now();

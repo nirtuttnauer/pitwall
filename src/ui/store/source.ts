@@ -4,6 +4,7 @@
 
 import { runAction } from "../../actions.js";
 import { validateConfig } from "../../config.js";
+import { PREVIEW_KEY, previewRequested } from "../../layout.js";
 import { runnerPodFor } from "../../livelog.js";
 import * as registry from "../../registry.js";
 import type { CreatePoller, HistoryFile } from "../logic";
@@ -297,12 +298,34 @@ const ready = new Promise<void>((resolve) => {
   sourceChosen = resolve;
 });
 
+/** Whether this browser tab is looking around with sample data, from the first run's third choice. */
+export let preview = false;
+
 /** Decide where the data comes from. Called once, at start. */
 export async function chooseSource() {
-  demo = tauri ? await tauri.core.invoke<string | null>("demo_mode").catch(() => null) : await serverDemo();
+  // The browser version's preview makes everything up in the page, as the desktop demo does,
+  // while the server keeps watching nothing. The desktop app ignores it.
+  preview = !tauri && previewRequested(typeof sessionStorage === "undefined" ? null : sessionStorage);
+  demo = preview
+    ? "1"
+    : tauri
+      ? await tauri.core.invoke<string | null>("demo_mode").catch(() => null)
+      : await serverDemo();
   // The server's demo answers its own API with fictional data, so the page keeps talking to it.
-  source = !tauri ? serverSource() : demo ? await demoSource() : await tauriSource(tauri);
+  source = preview || (tauri && demo) ? await demoSource() : !tauri ? serverSource() : await tauriSource(tauri);
   sourceChosen();
+}
+
+/** Look around with sample data, in this tab until it is closed or the preview is ended. */
+export function startPreview() {
+  sessionStorage.setItem(PREVIEW_KEY, "1");
+  location.reload();
+}
+
+/** Back to the real (empty) setup. */
+export function endPreview() {
+  sessionStorage.removeItem(PREVIEW_KEY);
+  location.reload();
 }
 
 export const readHistory = () => ready.then(() => source.readHistory());

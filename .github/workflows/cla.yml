@@ -1,0 +1,51 @@
+name: CLA
+
+# Asks everyone who opens a pull request to sign CLA.md once, by posting one sentence as a
+# comment. Signatures are kept in signatures/version1/cla.json on the `cla-signatures`
+# branch, which isn't protected so the bot can write to it (main is).
+#
+# pull_request_target runs this file from main with a token that can write, so it must
+# never check out or run the pull request's code: it only reads the commits' authors and
+# the comments through the API. It runs on a GitHub-hosted runner, like every workflow
+# here, because a pull request from a fork must never reach a self-hosted one.
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, closed, synchronize]
+
+permissions: {}
+
+jobs:
+  cla:
+    name: CLA signed
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+        (github.event.comment.body == 'recheck' ||
+         github.event.comment.body == 'I have read the Pitwall CLA and I agree to its terms.'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # re-runs this check once everyone has signed
+      contents: write # records signatures on the cla-signatures branch
+      pull-requests: write # posts the request to sign, and locks a merged PR's thread
+      statuses: write
+    steps:
+      - uses: contributor-assistant/github-action@ca4a40a7d1004f18d9960b404b97e5f30a505a08 # v2.6.1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          path-to-document: https://github.com/nirtuttnauer/pitwall/blob/main/CLA.md
+          path-to-signatures: signatures/version1/cla.json
+          branch: cla-signatures
+          # The owner doesn't sign their own agreement; bots can't sign at all.
+          allowlist: nirtuttnauer,*[bot]
+          custom-pr-sign-comment: I have read the Pitwall CLA and I agree to its terms.
+          custom-notsigned-prcomment: >-
+            Thanks for the pull request! Before it can be merged, $you need to sign the
+            [Pitwall Contributor License Agreement](https://github.com/nirtuttnauer/pitwall/blob/main/CLA.md).
+            It lets the project use your contribution under any license, open source or
+            commercial, while you keep your copyright. You sign once, for all your future
+            pull requests, by posting this exact sentence as a comment:
+          custom-allsigned-prcomment: Everyone on this pull request has signed the CLA. Thank you!
