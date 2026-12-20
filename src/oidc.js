@@ -112,6 +112,10 @@ async function jwksUriFor(issuer, get, now) {
     const doc = await res.json();
     const jwksUri = doc?.jwks_uri;
     if (typeof jwksUri !== "string" || !/^https?:\/\//.test(jwksUri)) throw new Error("it has no jwks_uri");
+    // Keys over plain HTTP could be swapped on the way; only an http issuer (a test or a
+    // local one) may name an http jwks_uri.
+    if (jwksUri.startsWith("http://") && !issuer.startsWith("http://"))
+      throw new Error(`its jwks_uri isn't https (${jwksUri})`);
     discoveryCache.set(issuer, { at: now, jwksUri });
     return jwksUri;
   } catch (e) {

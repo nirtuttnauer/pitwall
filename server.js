@@ -20,7 +20,7 @@ import { gzip as gzipCallback } from "node:zlib";
 import { runAction } from "./src/actions.js";
 import { appendAudit, auditEntry, readAudit } from "./src/audit.js";
 import { mergeBundle } from "./src/bundle.js";
-import { emptyConfig, isValidHost, validateConfig } from "./src/config.js";
+import { emptyConfig, GITLAB_HOST, isValidHost, validateConfig } from "./src/config.js";
 import { demoConfig, demoHealth, demoHistory, demoLog, demoState } from "./src/demo.js";
 import { displaySummary, displayText } from "./src/display.js";
 import { healthLines, healthSince, parseHealth, pruneHealth } from "./src/health.js";
@@ -79,7 +79,8 @@ const HEALTH = join(DATA, "health.jsonl"); // the hosts' vitals, one sample a mi
 const AUDIT = join(DATA, "audit.jsonl"); // applied changes, one JSON object per line (src/audit.js)
 /**
  * Record an applied change in the audit log. Best effort: a write error is logged, the
- * change itself already happened.
+ * change itself already happened. Await it before answering, so a client that reads
+ * "Recent changes" right after the answer finds the entry.
  * @param {"config" | "action" | "repo" | "host-runner" | "fleet"} action
  * @param {string | null} target
  * @param {Record<string, unknown>} detail
@@ -87,7 +88,7 @@ const AUDIT = join(DATA, "audit.jsonl"); // applied changes, one JSON object per
  * @param {string | null} message
  */
 function audit(action, target, detail, ok, message) {
-  appendAudit(AUDIT, auditEntry({ source: "server", action, target, detail, ok, message })).catch((e) => {
+  return appendAudit(AUDIT, auditEntry({ source: "server", action, target, detail, ok, message })).catch((e) => {
     console.error(`Couldn't write the audit log ${AUDIT}: ${/** @type {Error} */ (e).message}`);
   });
 }
@@ -667,7 +668,8 @@ function sendDisplay(req, res, url) {
 function replayExport(res, url) {
   const raw = url.searchParams.get("day");
   const day = Number(raw);
-  if (raw === null || raw.trim() === "" || !Number.isFinite(day))
+  // Date's range is ±8.64e15 ms; past it the file would be named pitwall-replay-NaN-NaN-NaN.
+  if (raw === null || raw.trim() === "" || !Number.isFinite(day) || Math.abs(day) > 8.64e15)
     return json(res, 400, { error: "day must be a finite moment in milliseconds, like ?day=1765400000000." });
   const now = Date.now();
   // In the demo, the demo's history and targets; otherwise what this server has seen.
@@ -768,13 +770,13 @@ async function hostRunnerChange(req, res, op) {
         op === "add"
           ? await hostRunners.add(body, (line) => send({ line }))
           : await hostRunners.remove(String(body?.name ?? ""), (line) => send({ line }));
+      await audit("host-runner", target || null, { op }, true, message);
       send({ done: true, ok: true, message });
-      audit("host-runner", target || null, { op }, true, message);
       plugins.emit("host-runner", { op, ok: true, message });
     } catch (e) {
       const error = String(/** @type {any} */ (e)?.message ?? e);
+      await audit("host-runner", target || null, { op }, false, error);
       send({ done: true, ok: false, error });
-      audit("host-runner", target || null, { op }, false, error);
       plugins.emit("host-runner", { op, ok: false, error });
     } finally {
       poller.rescan();
@@ -793,12 +795,18 @@ async function actionRoute(req, res) {
   try {
     body = JSON.parse(await readBody(req));
     await runAction(poller, body);
-    audit("action", body.repo ?? null, { op: body.action, id: body.id ?? null }, true, `${body.action} ${body.id}`);
+    await audit(
+      "action",
+      body.repo ?? null,
+      { op: body.action, id: body.id ?? null },
+      true,
+      `${body.action} ${body.id}`,
+    );
     plugins.emit("action", { action: body.action, repo: body.repo, id: body.id });
     return json(res, 200, { ok: true });
   } catch (e) {
     const error = String(/** @type {any} */ (e)?.message ?? e);
-    if (body) audit("action", body.repo ?? null, { op: body.action, id: body.id ?? null }, false, error);
+    if (body) await audit("action", body.repo ?? null, { op: body.action, id: body.id ?? null }, false, error);
     return json(res, 400, { error });
   }
 }
@@ -827,13 +835,13 @@ async function repoChangeRoute(req, res) {
     const what = { op: change.op, owner: change.owner, repo: change.repo, label: change.label };
     try {
       const message = await changeRepo(change, (line) => send({ line }));
+      await audit("repo", target, detail, true, `${change.op === "add" ? "added" : "removed"} ${detail.repo}`);
       send({ done: true, ok: true, message });
-      audit("repo", target, detail, true, `${change.op === "add" ? "added" : "removed"} ${detail.repo}`);
       plugins.emit("repos", { ...what, ok: true, message });
     } catch (e) {
       const error = String(/** @type {any} */ (e)?.message ?? e);
+      await audit("repo", target, detail, false, error);
       send({ done: true, ok: false, error });
-      audit("repo", target, detail, false, error);
       plugins.emit("repos", { ...what, ok: false, error });
     } finally {
       changing = null;
@@ -851,18 +859,24 @@ async function configRoute(req, res) {
   try {
     const { config: next, errors } = validateConfig(JSON.parse(await readBody(req)));
     if (Object.keys(errors).length) {
-      audit("config", null, { errors }, false, "the configuration wasn't valid");
+      await audit("config", null, { errors }, false, "the configuration wasn't valid");
       return json(res, 400, { errors });
     }
     await writeFile(`${CONFIG}.tmp`, JSON.stringify(next, null, 2));
     await rename(`${CONFIG}.tmp`, CONFIG);
     config = next;
     poller.reload();
-    audit("config", null, { targets: next.targets.map((t) => t.id) }, true, `saved ${next.targets.length} target(s)`);
+    await audit(
+      "config",
+      null,
+      { targets: next.targets.map((t) => t.id) },
+      true,
+      `saved ${next.targets.length} target(s)`,
+    );
     plugins.emit("config", { targets: next.targets.map((t) => t.id) });
     return json(res, 200, config);
   } catch (e) {
-    audit("config", null, {}, false, String(/** @type {any} */ (e)?.message ?? e));
+    await audit("config", null, {}, false, String(/** @type {any} */ (e)?.message ?? e));
     return json(res, 400, { error: "Couldn't read that configuration." });
   }
 }
@@ -958,6 +972,19 @@ async function bundleRoute(req, res, url) {
   } catch (e) {
     return json(res, 400, { error: String(/** @type {any} */ (e)?.message ?? e) });
   }
+  // GITLAB_TOKEN goes to each GitLab target's host, so a bundle may not name a GitLab host
+  // this instance doesn't already use: a relay writer could otherwise point a target at a
+  // server they run and collect the token.
+  if (merged.config) {
+    const known = gitlabHosts(config);
+    known.add(GITLAB_HOST);
+    const foreign = [...gitlabHosts(merged.config)].filter((h) => !known.has(h));
+    if (foreign.length) {
+      const error = `This bundle names a GitLab host this Pitwall doesn't use (${foreign.join(", ")}). Add it in Settings first.`;
+      await audit("config", null, { via: "bundle", hosts: foreign }, false, error);
+      return json(res, 400, { error });
+    }
+  }
   try {
     // Through a temporary file and rename, like the config: a crash can't leave half a file.
     await writeFile(`${HISTORY}.tmp`, toLines(merged.history).join("\n") + (merged.history.length ? "\n" : ""));
@@ -971,13 +998,31 @@ async function bundleRoute(req, res, url) {
       await rename(`${CONFIG}.tmp`, CONFIG);
       config = merged.config;
       poller.reload();
+      const targets = merged.config.targets.map((t) => t.id);
+      await audit("config", null, { via: "bundle", targets }, true, `relayed ${targets.length} target(s)`);
+      plugins.emit("config", { targets });
     }
     return json(res, 200, merged.summary);
   } catch (e) {
+    if (merged.config)
+      await audit("config", null, { via: "bundle" }, false, String(/** @type {any} */ (e)?.message ?? e));
     return json(res, 500, {
       error: `Couldn't save the merged bundle: ${String(/** @type {any} */ (e)?.message ?? e)}`,
     });
   }
+}
+
+/**
+ * The GitLab hosts a configuration's targets read from, without a trailing slash.
+ * @param {{ targets?: Array<{ source?: string, host?: string }> } | null | undefined} conf
+ * @returns {Set<string>}
+ */
+function gitlabHosts(conf) {
+  return new Set(
+    (conf?.targets ?? [])
+      .filter((t) => t.source === "gitlab")
+      .map((t) => String(t.host || GITLAB_HOST).replace(/\/+$/, "")),
+  );
 }
 
 /**

@@ -338,6 +338,10 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Fixed
 
+- **The bundle relay can't send `GITLAB_TOKEN` to a new host.** `POST /api/bundle?config=1`
+  is refused when the bundle names a GitLab host the relay doesn't already use, and every
+  relayed config write (or refusal) now shows in Recent changes. An `https` issuer's OIDC
+  `jwks_uri` must be `https` too.
 - **GitLab job times and branches when the answer leaves them out.** A job without
   `created_at` now takes its created time from `started_at` minus `queued_duration` seconds
   (the time it waited in the queue), or else from its pipeline's `created_at`, instead of

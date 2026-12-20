@@ -139,3 +139,15 @@ test("roles are read from an array, a string or a space-separated string, and on
   assert.equal(hasWriteRole({ groups: ["writer"] }, { ...policy, roleClaim: "groups" }), true);
   assert.equal(hasWriteRole({ roles: ["writer"] }, { writeRoles: [] }), false, "no write roles means no write");
 });
+
+test("an https issuer may not name a plain-http jwks_uri", async () => {
+  const issuer = "https://plain-jwks.example";
+  /** @type {typeof fetch} */
+  const get = async (url) => {
+    assert.equal(String(url), `${issuer}/.well-known/openid-configuration`, "the keys are never fetched");
+    return new Response(JSON.stringify({ issuer, jwks_uri: "http://plain-jwks.example/jwks" }));
+  };
+  const withKid = (s) => Buffer.from(JSON.stringify(s)).toString("base64url");
+  const token = `${withKid({ alg: "RS256", kid: "k" })}.${withKid({ iss: issuer, aud: "pitwall" })}.c2ln`;
+  await assert.rejects(verifyOidc(token, { issuer, audience: "pitwall", fetch: get, now: NOW }), /isn't https/);
+});

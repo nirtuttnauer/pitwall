@@ -29,7 +29,8 @@ k() { kubectl --request-timeout=8s "$@"; }
 # its last full snapshot for those. Each skipped call is one less process on a busy host.
 # stderr goes to its own file, not into the JSON: a kubectl warning on a command that still
 # succeeds would otherwise be prepended to the snapshot and make the whole target unreadable.
-err=${TMPDIR:-/tmp}/pitwall-snapshot.$$
+# mktemp, not a fixed name: another user on the host could plant a symlink at a guessable path.
+err=$(mktemp "${TMPDIR:-/tmp}/pitwall-snapshot.XXXXXX") || fail "Couldn't make a temporary file on $(hostname)"
 trap 'rm -f "$err"' EXIT
 if [ "${FULL:-1}" = 1 ]; then
   ars=$(k get autoscalingrunnersets -A -o json 2>"$err") ||

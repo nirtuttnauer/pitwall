@@ -135,7 +135,7 @@ test("a day of Replay exports as one HTML file, and a bad day is refused", async
   assert.match(html, /id="replay-data"/);
   assert.match(html, /<title>Pitwall replay · /);
 
-  for (const query of ["", "?day=", "?day=abc", "?day=Infinity"]) {
+  for (const query of ["", "?day=", "?day=abc", "?day=Infinity", "?day=1e20"]) {
     const bad = await fetch(`${base}/api/replay/export${query}`);
     assert.equal(bad.status, 400, query || "no day at all");
     assert.match((await bad.json()).error, /day must be a finite moment/);
@@ -618,6 +618,33 @@ test("a bundle exports the local data and imports it back with the CLI's merge r
       [1, 3],
     );
     assert.deepEqual(JSON.parse(await readFile(join(dir, "config.json"), "utf8")), teamConfig);
+    // A relayed config is in "Recent changes", like one saved in Settings.
+    const relayed = (await lines("audit.jsonl")).filter((e) => e.action === "config").at(-1);
+    assert.equal(relayed.ok, true);
+    assert.deepEqual(relayed.detail, { via: "bundle", targets: ["team"] });
+
+    // GITLAB_TOKEN goes to a GitLab target's host, so a bundle can't bring in a new one.
+    const gitlabAt = (host) => ({
+      targets: [
+        {
+          id: "gl",
+          name: "GitLab",
+          source: "gitlab",
+          host,
+          repos: ["group/app"],
+          label: "gitlab-runner",
+          enabled: true,
+        },
+      ],
+    });
+    const foreign = await send({ ...posted, config: gitlabAt("https://gitlab.evil.example") }, "?config=1");
+    assert.equal(foreign.status, 400);
+    assert.match((await foreign.json()).error, /gitlab\.evil\.example/);
+    assert.deepEqual(JSON.parse(await readFile(join(dir, "config.json"), "utf8")), teamConfig, "config unchanged");
+    const refused = (await lines("audit.jsonl")).filter((e) => e.action === "config").at(-1);
+    assert.equal(refused.ok, false, "the refused relay was recorded");
+    assert.equal((await send({ ...posted, config: gitlabAt("https://gitlab.com") }, "?config=1")).status, 200);
+    assert.equal((await send({ ...posted, config: teamConfig }, "?config=1")).status, 200);
 
     // A bad bundle is a 400 with its reason, and changes nothing.
     const before = {

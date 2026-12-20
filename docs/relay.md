@@ -78,6 +78,11 @@ curl -sS -X POST -H "Authorization: Bearer $PITWALL_SYNC_TOKEN" \
   https://relay.example.com/api/bundle
 ```
 
+`POST /api/bundle?config=1` also replaces the relay's targets. That write is recorded in
+Recent changes like a Settings save, and it is refused when the bundle names a GitLab host the
+relay doesn't already use (other than gitlab.com), because `GITLAB_TOKEN` is sent to that host.
+Add a new GitLab instance in the relay's own Settings first.
+
 The relay moves plain JSON over TLS; for a bundle that travels by other means
 (email, a chat), use `pitwall export --encrypt` and `pitwall import`, which
 age-encrypts it with a passphrase (README's Team sync section).
