@@ -730,6 +730,7 @@ test("PITWALL_OIDC_ISSUER and PITWALL_OIDC_AUDIENCE let a bearer use the bundle 
     const get = (token) =>
       fetch(`${srv.url}/api/bundle`, { headers: token === null ? {} : { Authorization: `Bearer ${token}` } });
     assert.equal((await get(oidc.token())).status, 200, "a valid bearer reads");
+    assert.equal((await get(null)).status, 401, "no bearer, no read");
     const bad = await get(oidc.token({ aud: "another-service" }));
     assert.equal(bad.status, 401, "the wrong audience");
     assert.match((await bad.json()).error, /^OIDC token rejected: /);

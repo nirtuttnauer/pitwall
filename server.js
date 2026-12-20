@@ -1113,7 +1113,10 @@ const server = createServer(async (req, res) => {
       if (error) return json(res, 401, { error: `OIDC token rejected: ${error}` });
       oidcOk = true;
     }
-    if (!syncAllowed(req) && !oidcOk) return json(res, 401, { error: SYNC_AUTH });
+    // With OIDC configured, a read needs a credential too ("reads need only a valid token",
+    // docs/relay.md): no bearer at all is a 401, not an open read.
+    if ((!syncAllowed(req) || (OIDC_ISSUER && !syncTokenOk(req))) && !oidcOk)
+      return json(res, 401, { error: SYNC_AUTH });
   }
 
   // The plain reads: one table, so a new one is a row and its method is decided once.
