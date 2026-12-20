@@ -2027,7 +2027,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pitwall-cli"
-version = "0.2.0"
+version = "0.2.19"
 dependencies = [
  "age",
  "pitwall-core",
@@ -2036,7 +2036,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-core"
-version = "0.2.0"
+version = "0.2.19"
 dependencies = [
  "serde",
  "serde_json",
@@ -2046,7 +2046,7 @@ dependencies = [
 
 [[package]]
 name = "pitwall-tui"
-version = "0.2.0"
+version = "0.2.19"
 dependencies = [
  "pitwall-core",
  "ratatui",

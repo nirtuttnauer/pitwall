@@ -372,6 +372,10 @@ Everything since 0.2.0. The first release published on GitHub.
   target shows its own last finished job; the demo no longer lists this machine's real runners.
 - The app keeps its local network permission on macOS across builds.
 
+## [0.2.19] - 2026-12-20
+
+- Merge the pending local work: GitLab, bundle relay with OIDC, Rust parity (#58)
+
 ## [0.2.0] - 2026-12-01
 
 Not tagged or published: the version the app reported before releases began.
