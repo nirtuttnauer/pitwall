@@ -47,6 +47,7 @@
 <p align="center">
   <a href="https://tutn.io/projects/pitwall">Website</a> ·
   <a href="#try-it-in-a-minute">Try the demo</a> ·
+  <a href="docs/quickstart.md">Quickstart</a> ·
   <a href="#install">Install</a> ·
   <a href="#what-you-get">What you get</a> ·
   <a href="#set-up">Set up</a> ·
@@ -162,6 +163,9 @@ anywhere, with no server, and plays back with a scrubber and speed control. See
 | `⌘ ,` (`Ctrl ,` off a Mac) | Settings |
 
 ## Set up
+
+**First time?** [docs/quickstart.md](docs/quickstart.md) goes from install to your own jobs on
+the screen, step by step.
 
 **Runners without Kubernetes?** Runners installed straight on a Mac, Linux, Windows or Pi host
 need no setup on the machines: add a target in **Settings**, pick **Any machine**, and list the
@@ -417,6 +421,9 @@ The dashboard shows each target's error under its name. Common ones:
 | `No runner scale sets … is Actions Runner Controller installed?` | Install ARC and a scale set, or point the target at the right cluster. |
 | A target works but shows no jobs | The runner label must match your workflows' `runs-on`, and `gh` needs access to those repos. |
 | No CPU or memory on nodes | metrics-server isn't running; everything else still works. |
+
+[More problems and fixes](docs/quickstart.md#troubleshooting): starting it, ports, GitHub logins
+and limits, Docker, Helm and GitLab.
 
 ## Working on Pitwall
 
