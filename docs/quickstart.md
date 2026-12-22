@@ -19,7 +19,7 @@ What you need depends on where your runners live:
 | ------------ | ----------------------- | -------- |
 | The `actions/runner` service on a Mac, PC, Linux box or Pi | GitHub | A GitHub login that is an **admin** of the repos |
 | Actions Runner Controller (ARC) on Kubernetes | The cluster, over SSH or from inside it | The same login with access to the repos' Actions, and SSH to the cluster or Helm |
-| GitLab runners | GitLab | A token in `GITLAB_TOKEN`: follow [gitlab.md](gitlab.md) instead of steps 2 and 4 |
+| GitLab runners | GitLab | A token in `GITLAB_TOKEN`: follow [gitlab.md](gitlab.md) instead of steps 2 and 4, and in step 3 use Docker, Helm or source (the desktop app doesn't read a GitLab token yet) |
 
 No runners yet? [`runner-setup/`](../runner-setup/) sets up ARC on k3s, and
 [this-machine.md](this-machine.md) makes the computer Pitwall runs on a runner.
@@ -149,7 +149,7 @@ table. These are the rest.
 | `no answer within 20s` | The host answered too slowly, or not at all. Run the [check from step 4](#4-add-your-runners) and see how long it takes. |
 | `Could not resolve hostname` in Docker, while `ssh` works in a terminal | The container can't look up `.local` names. Put the host's IP address in `~/.ssh/config` or in **SSH hosts**, and restart the container if you changed the file. |
 | `kubectl isn't installed on …`, but it is | A command over SSH can have a shorter `PATH` than your terminal. If `ssh my-pi 'command -v kubectl'` prints nothing, link `kubectl` into a folder on that `PATH`, such as `/usr/bin`. |
-| `my-pi: ENOENT` | The computer Pitwall runs on has no `ssh` command. Install the OpenSSH client. |
+| `my-pi: ENOENT`, or `ssh isn't installed on this machine` in the desktop app | The computer Pitwall runs on has no `ssh` command. Install the OpenSSH client. |
 | `this host only works when Pitwall runs inside Kubernetes` | The SSH host `in-cluster` is for the Helm chart. Anywhere else, use the cluster's SSH host. |
 | A new `target.label` in Helm changes nothing | The chart's `target.*` values are used only the first time. Change the target in **Settings**. |
 
