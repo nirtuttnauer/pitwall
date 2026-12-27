@@ -392,6 +392,10 @@ test("state starts empty with no targets", async () => {
   assert.deepEqual(s.targets, []);
   assert.deepEqual(s.jobs, {});
   assert.ok(s.now > 0);
+  // A page that holds the current job list isn't sent it again; any other tag gets it.
+  const held = await (await fetch(`${base}/api/state?jobs=${encodeURIComponent(s.jobsTag)}`)).json();
+  assert.equal("jobs" in held, false);
+  assert.deepEqual((await (await fetch(`${base}/api/state?jobs=old`)).json()).jobs, {});
 });
 
 test("only this page may save targets", async () => {
