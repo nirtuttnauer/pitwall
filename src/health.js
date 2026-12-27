@@ -179,22 +179,64 @@ export const healthLines = (samples) => samples.map((s) => JSON.stringify(s));
 export const pruneHealth = (samples, now) => samples.filter((s) => s.t >= now - KEEP_MS);
 
 /**
+ * What a target's host went through in a span (see during).
+ * @typedef {{ samples: number, maxLoad: number, restarted: boolean, under: boolean }} Span
+ */
+
+/**
+ * during() for many spans over the same samples: each target's samples are sorted once, so a
+ * span costs a search instead of a pass over the whole month. Explaining every failed job
+ * otherwise rereads all 43,000 of a target's samples per failure.
+ * @param {HealthEntry[]} samples
+ * @returns {(target: string, from: number, to: number) => Span}
+ */
+export function healthSpans(samples) {
+  /** @type {Map<string, HealthEntry[]>} */
+  const byTarget = new Map();
+  for (const s of samples) {
+    const own = byTarget.get(s.target);
+    if (own) own.push(s);
+    else byTarget.set(s.target, [s]);
+  }
+  // Stored in time order already, except after a bundle was merged in.
+  for (const own of byTarget.values()) own.sort((a, b) => a.t - b.t);
+  return (target, from, to) => {
+    const own = byTarget.get(target) ?? [];
+    // The first sample at or after `from`, less the minute a sample stands for.
+    let lo = 0;
+    let hi = own.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (own[mid].t < from - EVERY_MS) lo = mid + 1;
+      else hi = mid;
+    }
+    /** @type {Span} */
+    const span = { samples: 0, maxLoad: 0, restarted: false, under: false };
+    /** @type {number | undefined} */
+    let count;
+    for (let i = lo; i < own.length && own[i].t <= to + EVERY_MS; i++) {
+      const s = own[i];
+      span.samples++;
+      if (typeof s.load === "number") span.maxLoad = Math.max(span.maxLoad, s.load);
+      if (typeof s.restarts === "number" && Number.isFinite(s.restarts)) {
+        count ??= s.restarts;
+        if (s.restarts !== count) span.restarted = true;
+      }
+      if (s.under) span.under = true;
+    }
+    return span;
+  };
+}
+
+/**
  * What the host went through between two times on one target:
  * { samples, maxLoad (per core), restarted (k3s restarted in the span), under (any under-voltage) }.
  * The restart counter resets when the host reboots, so any change counts.
+ * For more than one span over the same samples, use healthSpans.
  * @param {HealthEntry[]} samples
  * @param {string} target
  * @param {number} from
  * @param {number} to
- * @returns {{ samples: number, maxLoad: number, restarted: boolean, under: boolean }}
+ * @returns {Span}
  */
-export function during(samples, target, from, to) {
-  const inside = samples.filter((s) => s.target === target && s.t >= from - EVERY_MS && s.t <= to + EVERY_MS);
-  const counts = inside.map((s) => s.restarts).filter(Number.isFinite);
-  return {
-    samples: inside.length,
-    maxLoad: Math.max(0, ...inside.map((s) => (typeof s.load === "number" ? s.load : 0))),
-    restarted: counts.some((c) => c !== counts[0]),
-    under: inside.some((s) => s.under),
-  };
-}
+export const during = (samples, target, from, to) => healthSpans(samples)(target, from, to);

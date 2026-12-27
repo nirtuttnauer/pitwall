@@ -338,6 +338,11 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Fixed
 
+- **The page no longer freezes while it works out why jobs failed.** Opening the page or Insights,
+  and every refresh after that, reread the host's whole month of health samples for each failed
+  job. With 100 jobs a day that held the page for about half a second at a time; it now takes a
+  few milliseconds and gives the same reasons. Times and dates on the Activity timeline are also
+  much cheaper to draw.
 - **The bundle relay can't send `GITLAB_TOKEN` to a new host.** `POST /api/bundle?config=1`
   is refused when the bundle names a GitLab host the relay doesn't already use, and every
   relayed config write (or refusal) now shows in Recent changes. An `https` issuer's OIDC

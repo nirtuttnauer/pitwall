@@ -6,6 +6,7 @@ import {
   healthLines,
   healthSample,
   healthSince,
+  healthSpans,
   KEEP_MS,
   parseHealth,
   pruneHealth,
@@ -133,4 +134,31 @@ test("during says what one host went through in a span", () => {
     restarted: false,
     under: false,
   });
+});
+
+test("healthSpans finds the same samples as a pass over all of them, in any order", () => {
+  // Two targets interleaved, with gaps, missing readings and a reboot, then shuffled as a merged bundle can be.
+  const samples = Array.from({ length: 400 }, (_, i) => ({
+    t: NOW + (i + (i % 7 === 0 ? 3 : 0)) * EVERY_MS,
+    target: i % 3 ? "pi" : "nuc",
+    ...(i % 5 ? { load: (i * 37) % 11 } : {}),
+    ...(i % 4 ? { restarts: i < 250 ? 2 : 0 } : {}),
+    under: i % 41 === 0,
+  }));
+  const mixed = samples.map((_, i) => samples[(i * 149) % samples.length]);
+  const spans = healthSpans(mixed);
+  for (const target of ["pi", "nuc", "gone"])
+    for (let a = -5; a < 410; a += 13)
+      for (const len of [0, 1, 20, 500]) {
+        const from = NOW + a * EVERY_MS;
+        const to = from + len * EVERY_MS;
+        const inside = samples.filter((s) => s.target === target && s.t >= from - EVERY_MS && s.t <= to + EVERY_MS);
+        const counts = new Set(inside.map((s) => s.restarts).filter(Number.isFinite));
+        assert.deepEqual(spans(target, from, to), {
+          samples: inside.length,
+          maxLoad: Math.max(0, ...inside.map((s) => s.load ?? 0)),
+          restarted: counts.size > 1,
+          under: inside.some((s) => s.under),
+        });
+      }
 });

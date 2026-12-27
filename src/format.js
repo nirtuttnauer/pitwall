@@ -62,32 +62,48 @@ export function ago(ms, now) {
   return `${Math.floor(d / 864e5)}d ago`;
 }
 
+// toLocaleTimeString builds a formatter per call, which costs far more than formatting: a
+// screenful of jobs spent more time there than on drawing. So keep each formatter, but only
+// for a minute: one made before the machine changed time zone would show the old zone's times.
+const FORMATTER_MS = 60_000;
+/**
+ * @param {string | string[]} locale
+ * @param {Intl.DateTimeFormatOptions} options
+ * @returns {(ms: number) => string}
+ */
+function formatter(locale, options) {
+  /** @type {Intl.DateTimeFormat | undefined} */
+  let format;
+  let madeAt = 0;
+  return (ms) => {
+    if (Number.isNaN(new Date(ms).getTime())) return "Invalid Date"; // as toLocaleTimeString says; format() throws
+    const age = Date.now() - madeAt;
+    if (!format || age < 0 || age >= FORMATTER_MS) {
+      format = new Intl.DateTimeFormat(locale, options);
+      madeAt = Date.now();
+    }
+    return format.format(ms);
+  };
+}
+
 // Timeline ticks: "3pm" on 12-hour clocks, "15:00" on 24-hour ones.
 const hour12 = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
+const hour12Label = formatter("en-US", { hour: "numeric" });
+const hour24Label = formatter([], { hour: "2-digit", minute: "2-digit", hour12: false });
 /**
  * @param {number} ms
  * @returns {string}
  */
-export const hourLabel = (ms) =>
-  hour12
-    ? new Date(ms).toLocaleTimeString("en-US", { hour: "numeric" }).replace(/\s/g, "").toLowerCase()
-    : new Date(ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-/**
- * @param {number} ms
- * @returns {string}
- */
-export const timeLabel = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export const hourLabel = (ms) => (hour12 ? hour12Label(ms).replace(/\s/g, "").toLowerCase() : hour24Label(ms));
+// A time of day: "3:07 PM" or "15:07".
+export const timeLabel = formatter([], { hour: "numeric", minute: "2-digit" });
 /**
  * @param {number} x
  * @returns {string}
  */
 export const pct = (x) => (Number.isFinite(x) ? `${Math.round(x * 100)}%` : "—");
 // A short day label: "Dec 7".
-/**
- * @param {number} ms
- * @returns {string}
- */
-export const dayLabel = (ms) => new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
+export const dayLabel = formatter([], { month: "short", day: "numeric" });
 // Millicores as cores: two decimals below one core, one above.
 /**
  * @param {number} m

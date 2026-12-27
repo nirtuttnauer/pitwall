@@ -2,7 +2,7 @@
 // Why a job failed, as far as the stored history and the host's health can tell.
 // Records are history records (see historyRecord in poller.js); samples are health samples.
 
-import { during } from "./health.js";
+import { healthSpans } from "./health.js";
 
 /**
  * A history record (see historyRecord in poller.js), as far as reasons read it.
@@ -58,12 +58,13 @@ export function failureReasons(history, samples = []) {
   }
   /** @type {Map<number, "starved" | "flaky" | "broken">} */
   const reasons = new Map();
+  const during = healthSpans(samples);
   for (const records of byJob.values()) {
     records.sort((a, b) => (a.completed ?? 0) - (b.completed ?? 0));
     const passedOn = new Set(records.filter((r) => r.result === "success" && r.sha).map((r) => r.sha));
     for (const [i, r] of records.entries()) {
       if (!failed(r)) continue;
-      const host = r.started && r.completed ? during(samples, r.target ?? "", r.started, r.completed) : null;
+      const host = r.started && r.completed ? during(r.target ?? "", r.started, r.completed) : null;
       if (host && (host.restarted || host.maxLoad > STARVED_LOAD)) {
         reasons.set(r.id, "starved");
         continue;
@@ -73,10 +74,13 @@ export function failureReasons(history, samples = []) {
         continue;
       }
       // The run before it on a different commit of the same branch.
-      const before = records
-        .slice(0, i)
-        .reverse()
-        .find((p) => p.branch === r.branch && p.sha !== r.sha && p.result !== "cancelled");
+      let k = i - 1;
+      while (
+        k >= 0 &&
+        (records[k].branch !== r.branch || records[k].sha === r.sha || records[k].result === "cancelled")
+      )
+        k--;
+      const before = records[k];
       if (before && failed(before) && before.failed && before.failed === r.failed) reasons.set(r.id, "broken");
     }
   }
