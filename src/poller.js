@@ -1524,7 +1524,8 @@ export function createPoller({
     }
     if (state.github.pausedUntil && now() < state.github.pausedUntil) {
       // Still rate limited: GitHub keeps its last list, and GitLab (another API) keeps updating.
-      withGitLab(state.jobs);
+      // A new object, as every other change to the list: what is sent to the page goes by it.
+      state.jobs = withGitLab({ ...state.jobs });
       return;
     }
     state.github.pausedUntil = null;

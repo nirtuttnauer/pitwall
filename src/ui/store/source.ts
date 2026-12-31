@@ -7,6 +7,7 @@ import { validateConfig } from "../../config.js";
 import { PREVIEW_KEY, previewRequested } from "../../layout.js";
 import { runnerPodFor } from "../../livelog.js";
 import * as registry from "../../registry.js";
+import { stateReader } from "../../state-feed.js";
 import type { CreatePoller, HistoryFile } from "../logic";
 import { healthLines, healthSince, parseHealth, pruneHealth } from "../logic";
 import { tauri } from "../tauri";
@@ -222,6 +223,7 @@ function serverSource(): Source {
     return res.json();
   };
   const getJson = async (path: string) => readJson(await get(path));
+  const readServerState = stateReader((query) => getJson(`/api/state${query}`)) as unknown as Source["readState"];
   const sendJson = async (path: string, method: string, body: unknown) => readJson(await send(path, method, body));
   const text = async (path: string) => {
     const res = await get(path);
@@ -248,7 +250,7 @@ function serverSource(): Source {
     return done.message ?? "";
   };
   return {
-    readState: () => getJson("/api/state"),
+    readState: readServerState,
     readHistory: () => list("/api/history"),
     readHealth: (since) => list(since ? `/api/health?since=${since}` : "/api/health"),
     readAudit: async (limit = 20) => {

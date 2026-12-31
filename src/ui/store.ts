@@ -4,6 +4,7 @@
 
 import { errorText } from "@/lib/utils";
 import { emptyConfig } from "../config.js";
+import { sameState } from "../state-feed.js";
 import { failureReasons, parseReplayHash } from "./logic";
 import { sendPanel } from "./store/chrome";
 import { notifyFinished, notifyTargets, setupNotifications } from "./store/notify";
@@ -94,7 +95,11 @@ async function poll() {
     const nextSkew = data.now - Date.now();
     const curSkew = getState().skew;
     const skew = Math.abs(nextSkew - curSkew) > 1000 ? nextSkew : curSkew;
-    set({ data, skew, serverDown: false });
+    const cur = getState();
+    // Nothing new: leave the screen alone. The desktop app's poller changes its state in place,
+    // so there it can't be told this way.
+    if (tauri || !sameState(cur.data, data)) set({ data, skew, serverDown: false });
+    else if (skew !== cur.skew || cur.serverDown) set({ skew, serverDown: false });
     sendPanel();
     // Sample data's made-up jobs mustn't pop up as real notifications.
     if (!preview) {

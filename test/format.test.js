@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ago, approx, clock, dur, esc, pct } from "../src/format.js";
+import { ago, approx, clock, dayLabel, dur, esc, pct, timeLabel } from "../src/format.js";
 
 test("dur", () => {
   assert.equal(dur(42_000), "42s");
@@ -36,4 +36,25 @@ test("pct and esc", () => {
   assert.equal(pct(0.456), "46%");
   assert.equal(pct(NaN), "—");
   assert.equal(esc(`<a href="x">&'`), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;");
+});
+
+test("timeLabel and dayLabel read as the locale's own, and follow a change of time zone", (t) => {
+  const zone = process.env.TZ;
+  t.after(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  const at = Date.parse("2026-01-10T23:30:00Z");
+  t.mock.timers.enable({ apis: ["Date"], now: at });
+  const time = () => new Date(at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const day = () => new Date(at).toLocaleDateString([], { month: "short", day: "numeric" });
+  process.env.TZ = "America/New_York";
+  t.mock.timers.tick(60_000);
+  assert.deepEqual([timeLabel(at), dayLabel(at)], [time(), day()]);
+  const before = timeLabel(at);
+  process.env.TZ = "Asia/Tokyo";
+  t.mock.timers.tick(60_000); // a formatter is kept for a minute
+  assert.deepEqual([timeLabel(at), dayLabel(at)], [time(), day()]);
+  assert.notEqual(timeLabel(at), before);
+  assert.equal(timeLabel(NaN), "Invalid Date");
 });

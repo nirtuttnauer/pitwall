@@ -35,6 +35,7 @@ import { loadPlugins, pluginSpecs } from "./src/plugins.js";
 import { createPoller } from "./src/poller.js";
 import { addableRepos, checkRepoChange, lineSplitter, REPO_CHANGE_TIMEOUT_MS, repoCommand } from "./src/registry.js";
 import { replayFileName, replayHtml } from "./src/replay-export.js";
+import { stateAnswers } from "./src/state-feed.js";
 import { checksDisabled, newerRelease } from "./src/updates.js";
 
 /**
@@ -563,6 +564,9 @@ async function readBody(req, limit = 64 * 1024) {
   }
   return Buffer.concat(chunks).toString("utf8");
 }
+
+// /api/state, without the job list when the page already holds it (src/state-feed.js).
+const stateAnswer = stateAnswers((text) => createHash("sha1").update(text).digest("base64url"));
 
 /** @param {string} s */
 const sha = (s) => createHash("sha256").update(s).digest();
@@ -1168,7 +1172,7 @@ const server = createServer(async (req, res) => {
   /** @typedef {[string, string | null, () => unknown]} ReadRow */
   /** @type {ReadRow[]} */
   const reads = [
-    ["/api/state", null, () => ({ ...poller.state, now: Date.now() })], // any method, as before
+    ["/api/state", null, () => stateAnswer(poller.state, Date.now(), url.searchParams.get("jobs"))], // any method, as before
     ["/api/info", null, () => info(false)],
     ["/api/config", "GET", () => config],
     ["/api/history", "GET", () => history],
