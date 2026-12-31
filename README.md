@@ -274,7 +274,7 @@ the first time:
 SSH keys and your GitHub CLI login, and keeps targets and history in a `pitwall` volume:
 
 ```bash
-docker run -d --name pitwall --restart unless-stopped -p 127.0.0.1:4377:4377 \
+docker run -d --init --name pitwall --restart unless-stopped -p 127.0.0.1:4377:4377 \
   -v pitwall:/data -v ~/.ssh:/ssh:ro -e GH_TOKEN="$(gh auth token)" \
   ghcr.io/nirtuttnauer/pitwall
 ```

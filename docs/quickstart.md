@@ -53,7 +53,7 @@ README says [how to open it anyway](../README.md#run).
 **Docker.** For plain runners, which need no SSH:
 
 ```bash
-docker run -d --name pitwall --restart unless-stopped -p 127.0.0.1:4377:4377 \
+docker run -d --init --name pitwall --restart unless-stopped -p 127.0.0.1:4377:4377 \
   -v pitwall:/data -e GH_TOKEN="$(gh auth token)" ghcr.io/nirtuttnauer/pitwall
 ```
 
