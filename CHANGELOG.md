@@ -14,6 +14,9 @@ Everything since 0.2.0. The first release published on GitHub.
 
 ### Added
 
+- **A Quickstart page.** [docs/quickstart.md](docs/quickstart.md) goes from install to your own
+  jobs on the screen in four steps, then lists the messages Pitwall shows when something is
+  wrong (starting it, ports, GitHub, clusters, Docker, Helm, GitLab) with what to do about each.
 - **OIDC bearer tokens for the bundle relay.** With `PITWALL_OIDC_ISSUER` and
   `PITWALL_OIDC_AUDIENCE` set (both together), the browser version's `/api/bundle` (read and
   write) also accepts an RS256 JWT from that issuer for that audience, beside

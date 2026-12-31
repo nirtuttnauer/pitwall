@@ -47,6 +47,7 @@
 <p align="center">
   <a href="https://tutn.io/projects/pitwall">Website</a> ·
   <a href="#try-it-in-a-minute">Try the demo</a> ·
+  <a href="docs/quickstart.md">Quickstart</a> ·
   <a href="#install">Install</a> ·
   <a href="#what-you-get">What you get</a> ·
   <a href="#set-up">Set up</a> ·
@@ -70,7 +71,7 @@ npm run demo
 ```
 
 Then open http://localhost:4377. Or, with only Docker:
-`docker run --rm -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtuttnauer/pitwall`.
+`docker run --rm --init -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtuttnauer/pitwall`.
 
 ## Install
 
@@ -162,6 +163,9 @@ anywhere, with no server, and plays back with a scrubber and speed control. See
 | `⌘ ,` (`Ctrl ,` off a Mac) | Settings |
 
 ## Set up
+
+**First time?** [docs/quickstart.md](docs/quickstart.md) goes from install to your own jobs on
+the screen, step by step.
 
 **Runners without Kubernetes?** Runners installed straight on a Mac, Linux, Windows or Pi host
 need no setup on the machines: add a target in **Settings**, pick **Any machine**, and list the
@@ -257,22 +261,26 @@ Pitwall uses the OpenSSH client that ships with Windows 10 and 11 and your keys 
 **Desktop app, downloaded.** Builds are published on
 [Releases](https://github.com/nirtuttnauer/pitwall/releases). Every change is released, and the
 app updates itself from there over the air: by itself when its window is in the background, or
-with a click (Settings › About). The macOS build isn't notarized by Apple, so the first
-time, right-click the app and choose **Open**, or run
-`xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
+with a click (Settings › About). The macOS build isn't notarized by Apple, so macOS blocks it
+the first time:
+
+- **macOS 15 (Sequoia) or later:** try to open the app once, then go to **System Settings ›
+  Privacy & Security**, scroll down and choose **Open Anyway**.
+- **macOS 14 or earlier:** right-click the app and choose **Open**.
+- **Any version, in a terminal:** `xattr -dr com.apple.quarantine /Applications/Pitwall.app`.
 
 <a id="in-a-browser-with-docker"></a>
 **In a browser, with Docker.** One command, nothing to install but Docker. It uses your
 SSH keys and your GitHub CLI login, and keeps targets and history in a `pitwall` volume:
 
 ```bash
-docker run -d --name pitwall --restart unless-stopped -p 127.0.0.1:4377:4377 \
+docker run -d --init --name pitwall --restart unless-stopped -p 127.0.0.1:4377:4377 \
   -v pitwall:/data -v ~/.ssh:/ssh:ro -e GH_TOKEN="$(gh auth token)" \
   ghcr.io/nirtuttnauer/pitwall
 ```
 
 Then open http://localhost:4377 and add a target in Settings. To try it on fictional data
-first: `docker run --rm -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtuttnauer/pitwall`.
+first: `docker run --rm --init -p 127.0.0.1:4377:4377 -e PITWALL_DEMO=1 ghcr.io/nirtuttnauer/pitwall`.
 
 - The image runs on Intel and ARM (a Mac, a PC or the Pi itself). To update, run
   `docker pull ghcr.io/nirtuttnauer/pitwall`, then remove and re-run the container.
@@ -417,6 +425,9 @@ The dashboard shows each target's error under its name. Common ones:
 | `No runner scale sets … is Actions Runner Controller installed?` | Install ARC and a scale set, or point the target at the right cluster. |
 | A target works but shows no jobs | The runner label must match your workflows' `runs-on`, and `gh` needs access to those repos. |
 | No CPU or memory on nodes | metrics-server isn't running; everything else still works. |
+
+[More problems and fixes](docs/quickstart.md#troubleshooting): starting it, ports, GitHub logins
+and limits, Docker, Helm and GitLab.
 
 ## Working on Pitwall
 
